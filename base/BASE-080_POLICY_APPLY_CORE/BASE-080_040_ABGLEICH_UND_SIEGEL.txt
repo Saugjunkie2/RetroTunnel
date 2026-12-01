@@ -25,15 +25,19 @@ ZWECK:
   aktiv, Dauer eines Laufs hoechstens 60 s (Annahme E-PA-06), kein Lauf
   abgebrochen. GRENZFALL:
   Laeuft ein Lauf noch, wenn der naechste faellig wird (moeglich nur bei
-  einem Takt unter 70 s), beginnt der Folgelauf am ersten
-  Rasterpunkt nach seinem Ende - bis zu ein Raster spaeter als der Takt.
+  einem Takt unter 60 s plus R, mit R = 10 s also unter 70 s), beginnt
+  der Folgelauf am ersten Rasterpunkt nach seinem Ende - bis zu ein
+  Raster spaeter als der Takt.
   Behoben ist eine Abweichung spaetestens nach Takt plus 60 s - das
   ist die Frist der Plattform (BASE-005 PF-18) und der Nachbarn
   (BASE-040_030 Abschnitt 6, BASE-050_070) -, im GRENZFALL nach Takt
-  plus Raster plus 60 s. Die Frist von PF-18 kann also bei einem Takt
-  unter 70 s um ein Raster (10 s) ueberschritten werden; das ist offen
+  plus R plus 60 s. Die Frist von PF-18 kann also bei einem Takt
+  unter 60 s plus R um ein Raster ueberschritten werden; das ist offen
   ausgewiesen. Mit dem Vorschlagswert von 300 s tritt der Grenzfall
-  nicht ein. Ist eine der Voraussetzungen
+  nicht ein. R ist das RASTER des Zeitgebers des Abgleichs
+  (BASE-080_070 Abschnitt 2; Vorschlag 10 s); mit ihm rechnen auch F-2
+  und MB-7. Die Zeitgeber feuern im Raster mit einer Streuung von
+  hoechstens 1 s (Annahme E-PA-12). Ist eine der Voraussetzungen
   verletzt, gilt die Schranke nicht, und das wird gemeldet: ein
   ausbleibender Lauf als POLICY_RECONCILE_OVERDUE, ein Lauf von mehr als
   60 s als POLICY_RECONCILE_SLOW (Abschnitt 9). Die Frist ist dann Takt
@@ -93,8 +97,9 @@ ZWECK:
     Starter                      Aufruf
     ---------------------------- --------------------------------------------
     Zeitgeber des Abgleichs      Unit des Abgleichs (--reconcile-all
-                                 --if-due), im festen Raster von 10 s
-                                 (BASE-080_070 Abschnitt 2)
+                                 --if-due), im festen Raster R
+                                 (Vorschlag 10 s; BASE-080_070
+                                 Abschnitt 2)
     wer eine Anforderung         dieselbe Unit, gleich nach dem Anlegen,
     recover, db-return,          ohne zu warten. Gelingt der Start nicht,
     wg-restart oder total        laeuft schon ein Abgleich oder fehlt eine
@@ -105,10 +110,12 @@ ZWECK:
     Betreiber                    --reconcile-all ohne --if-due, von Hand
                                  oder ueber den privilegierten
                                  Auftragsweg (Regel MB-5)
+  ZIELZUSTAND (ANF-PA-07 k, ANF-PA-08 b; BASE-080_050 Schritt AL7):
   AUSSER DEM BETREIBER RUFT KEIN NACHBAR UND KEIN ANDERER LAUF DEN
-  ABGLEICH SELBST AUF ODER PRUEFT SEINE FAELLIGKEIT (ANF-PA-07 k,
-  ANF-PA-08 b; BASE-080_050 Schritt AL7). Die Anforderung no-order
-  bedient allein der Zeitgeber.
+  ABGLEICH SELBST AUF ODER PRUEFT SEINE FAELLIGKEIT. HEUTE rufen die
+  Start-Aktion und der Controller von BASE-040 --reconcile-all noch
+  selbst; was bis zum Nachzug gilt, steht in BASE-080_080 Abschnitt 6a
+  (ANF-PA-07 k). Die Anforderung no-order bedient allein der Zeitgeber.
 
   OB EIN LAUF BEGINNT, ENTSCHEIDET ALLEIN DER ABGLEICH BEI SEINEM BEGINN
   (Schritt V0) - fuer jeden Starter nach derselben Regel. DIE REGEL
@@ -127,7 +134,7 @@ ZWECK:
            c) der Zustand der Firewall ist VERSIEGELT, oder
            d) der letzte Lauf ist GESCHEITERT oder ABGEBROCHEN (Abschnitt
               9).
-         DER ABSTAND ist das Raster des Zeitgebers (10 s) mal 2 hoch n,
+         DER ABSTAND ist das Raster R mal 2 hoch n,
          hoechstens vpn_reconcile_interval_seconds - im Zustand
          VERSIEGELT hoechstens 60 s (fester Wert). n ist die Zahl der
          Laeufe in Folge, die gescheitert oder abgebrochen sind
@@ -264,10 +271,12 @@ ZWECK:
             nicht: Ein stehender Auftragslauf haelt den Abgleich nicht
             auf.
          c) Zustand der Firewall BETRIEB oder VERSIEGELT, sonst Code 8.
-         EIN START OHNE LAUF haelt allein den Zeitpunkt und den Grund
-         dieser Pruefung fest (Abschnitt 9). Er nimmt keine Anforderung
-         an sich und laesst Beginn, Ende und n, wie sie sind; die
-         Anforderungen bleiben liegen, und der naechste Start prueft neu.
+         EIN START OHNE LAUF haelt - ausser einem nach 3. nachgetragenen
+         Ende - allein den Zeitpunkt und den Grund dieser Pruefung fest
+         (Abschnitt 9). Er nimmt keine Anforderung an sich und laesst
+         Beginn und n, wie sie sind, und das Ende, wie es nach 3. steht;
+         die Anforderungen bleiben liegen, und der naechste Start prueft
+         neu.
       5. FAELLIGKEIT nach Abschnitt 2 (F-1 bis F-3). Nicht faellig: Ende
          mit Code 9, ein Start ohne Lauf wie in 4.
       6. BEGINN in der Statusdatei festhalten (n waechst um 1) und die
@@ -279,6 +288,15 @@ ZWECK:
          es keinen Abstand, und es folgte Lauf auf Lauf; so bleibt der
          Zustand, wie er ist, und das Ausbleiben wird gemeldet
          (Abschnitt 9, POLICY_RECONCILE_OVERDUE).
+         LAESST SICH EINE ANFORDERUNG NICHT AN SICH NEHMEN (taken/ nicht
+         beschreibbar, die Datei nicht verschiebbar): Der Lauf laeuft -
+         sein Beginn steht -, und die Datei gilt danach NICHT MEHR ALS
+         NEU: Er fuehrt ihren Namen in der Statusdatei (nicht_annehmbar),
+         F-1 und F-2 a uebergehen sie, und POLICY_RECONCILE_REQUEST_STUCK
+         steht, bis sie fort ist (Eingriff: BASE-080_070 Abschnitt 9).
+         Sonst waere sie an jedem Rasterpunkt wieder neu, und es folgte
+         Lauf auf Lauf. Bis dahin loest ihr Anlass keinen sofortigen Lauf
+         aus; es bleiben Abstand und Takt (F-2 b bis d, F-3).
       7. LADESTAND des Regelwerks merken (L0): das Paar aus Generation
          und Kennung des letzten Ladens laut Statusdatei der Firewall
          (BASE-050_070 Abschnitt 7.3: generation_aktiv,
@@ -618,6 +636,15 @@ ZWECK:
               freigegebene Sitzungen beendet (Datenbank fehlte, Daemon
               neu gestartet), bis zu einer Stunde lang jede Korrektur
               an L2TP auf.
+              FOLGE DES RUECKFALLS IM BETRIEB (offen ausgewiesen):
+              Scheitert der Fluss-Schnitt in Masse - das Werkzeug ist
+              da, seine Aufrufe scheitern -, beendet der Rueckfall die
+              Sitzungen aller dabei eingeschraenkten Connections
+              ungebremst. Einschraenken geht dem Erhalt einer Sitzung
+              vor; jedes Beenden ist je Connection gemeldet
+              (POLICY_HARDCUT mit session_kill; BASE-080_030 Schritt
+              F5). Fuer das fehlende Werkzeug nach recover gilt dasselbe
+              (Abschnitt 8).
               PRUEFEN UND VORMERKEN IN EINEM SCHRITT: Wer als Korrektur
               ohne Auftrag beenden will, meldet dem Kern die SITZUNGEN
               vorher an (der Abgleich in Schritt V1 d). Der Kern prueft
@@ -703,9 +730,10 @@ ZWECK:
          Lauf, der den Fehler zaehlt - bis dahin haetten sie Ziel um
          Ziel geschlossen. So gibt es fuer jedes Schliessen ohne Auftrag
          EINEN Weg und EINE Bremse (DEC-PA-28). DER PREIS ist eine
-         Verzoegerung: in der Regel hoechstens zwei Raster des
-         Zeitgebers des Abgleichs (je 10 s: der Abstand ab dem Ende des
-         letzten Laufs und der Rasterpunkt; Abschnitt 2, Regel F-2 a) -
+         Verzoegerung: in der Regel hoechstens zwei Raster R des
+         Zeitgebers des Abgleichs (beim Vorschlag je 10 s: der Abstand
+         ab dem Ende des letzten Laufs und der Rasterpunkt; Abschnitt 2,
+         Regel F-2 a) -
          laeuft gerade ein Abgleich, ab seinem Ende - und die Dauer des
          Laufs. Nach gescheiterten Laeufen - ein einziges
          dauerhaft scheiterndes Ziel genuegt - wartet ein neues Ziel
@@ -866,7 +894,10 @@ ZWECK:
       setzt sie auf null, ein Ende ZURUECKGESTELLT auf den Stand vor
       diesem Lauf;
     - Zeitpunkt und GRUND des letzten Starts ohne Lauf (NICHT_FAELLIG,
-      DATENBANK, BEWERTER, FIREWALL).
+      DATENBANK, BEWERTER, FIREWALL);
+    - die Namen der Anforderungen, die sich nicht an sich nehmen liessen
+      (nicht_annehmbar, Schritt V0, 6.), mit dem Zeitpunkt; ein Name
+      entfaellt, sobald seine Datei fort ist.
   UHR: Diese Zeitpunkte stammen von der monotonen Uhr des Systems - sie
   springt nicht mit der Wanduhr - und werden nur untereinander und mit
   dieser Uhr verglichen, nie mit einer Marke. Zur Anzeige steht je die
@@ -917,6 +948,7 @@ ZWECK:
   POLICY_RECONCILE_SLOW (Dauer eines Laufs ueber 60 s; WARN),
   POLICY_RECONCILE_FAILED (n ab 2: Laeufe in Folge gescheitert oder
   abgebrochen), POLICY_RECONCILE_REQUEST_UNKNOWN (Abschnitt 2; WARN),
+  POLICY_RECONCILE_REQUEST_STUCK (Schritt V0, 6.; ALERT),
   POLICY_RECONCILE_MASS_HOLD, POLICY_KILL_WINDOW_UNKNOWN (Abschnitt 7),
   POLICY_UNSEAL_TIMEOUT,
   CONNECT_PURGE_DEFERRED; als Information POLICY_UNSEALED und

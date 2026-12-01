@@ -95,6 +95,12 @@ ZWECK:
     vpn-policy-eval.timer          Zeitgeber  festes Raster (Vorschlag 30 s)
     vpn-policy-eval.service        Lauf       Bewerter, wenn faellig
                                               (BASE-080_020)
+  RASTER: Jeder Zeitgeber feuert in seinem festen Raster mit einer
+  Genauigkeit von hoechstens 1 s (ausdruecklich gesetzt; Annahme
+  E-PA-12). Das Raster des Abgleichs heisst R; mit ihm rechnen
+  BASE-080_040 Abschnitte 1 und 2 und Regel MB-7 sowie PA-36 - die
+  Zahlen dort gelten fuer den Vorschlag R = 10 s. Wer R aendert,
+  rechnet sie neu.
 
   REGELN FUER UNITS:
     UP-1  ZEITGEBER FEST, TAKT AUS SETTINGS (DEC-PA-21): Der Lauf
@@ -142,6 +148,9 @@ ZWECK:
                                    keiner Unit: Die aeussere Grenze
                                    setzt dort der Aufrufer (ANF-PA-04 c;
                                    ANF-PA-03 e, ANF-PA-07 j, ANF-PA-14 j)
+                                   - fuer einen Aufruf --reconcile-all
+                                   mindestens das Zeitlimit des
+                                   Abgleichs (unten)
             Auftragslauf           ein Raster (Zeitbudget, BASE-080_050
                                    Schritt AL3) zuzueglich des Zeitlimits
                                    eines Einzelauftrags (der letzte
@@ -155,7 +164,8 @@ ZWECK:
             Bewerter               vpn_policy_eval_interval_seconds; was
                                    ein Lauf nicht schafft, setzt der
                                    naechste fort (BASE-080_020 Abschnitt
-                                   6)
+                                   6); sein erster Durchgang hat davon
+                                   die Haelfte (Schritt BL5)
             Rollenwechsel          die Frist seiner Sperren (Schritt
             (vpn-role-change)      RC2; Key
                                    vpn_session_lock_operation_ttl_seconds
@@ -177,7 +187,8 @@ ZWECK:
   WERKZEUGE (/usr/local/bin):
     vpn-policy-apply      Herstellung, Auftragslauf, Abgleich, Hooks,
                           Helfer (BASE-080_030, _040, _050)
-    vpn-policy-eval       Bewerter (BASE-080_020)
+    vpn-policy-eval       Bewerter (BASE-080_020; Ergebnis eines
+                          Aufrufs fuer ein Ziel: Schritt BL5)
     vpn-role-change       Rollenwechsel-Kaskade (BASE-080_060)
 
   PFADE:
@@ -408,8 +419,9 @@ ZWECK:
 
   Der Bewerter und die Herstellung benutzen den DB-User system.
   Empfohlen (wie BASE-070 ANF-SC-02): je Komponente ein eigener Zugang -
-  der Bewerter mit dem Recht, die Uebergangsroutinen auszufuehren und zu
-  lesen; die Herstellung mit Leserecht, dem Schreibrecht am
+  der Bewerter mit dem Recht, die Uebergangsroutinen auszufuehren, zu
+  lesen und seine Pruefvermerke (vpn_policy_restore_checks) und Marken
+  zu schreiben; die Herstellung mit Leserecht, dem Schreibrecht am
   Auftragsbuch und den Rechten des WG-Treibers an Gruppe D.
   Das Panel schreibt weder das Auftragsbuch noch einen Status direkt;
   seine Handlungen laufen ueber den privilegierten Auftragsweg (BASE-110).
@@ -433,7 +445,10 @@ ZWECK:
                             fruehestes_ende},
                             zurueckgestellt: {anzahl, bedingung},
                             ungezaehlt_verschoben: {anzahl,
-                            laeufe_in_folge},
+                            laeufe_in_folge, connections},
+                            zaehlung_unvollstaendig: {laeufe_in_folge,
+                            gezaehlt, offen},
+                            zurueckgegeben: {anzahl, im_halt},
                             halt: {seit, restzeit, anstehend je Art},
                             notwerte_in_gebrauch, dauer
 
@@ -449,8 +464,14 @@ ZWECK:
     ungezaehlt_verschoben: unumkehrbare Uebergaenge, die sich erst im
     zweiten Durchgang ergaben - die Lage der Connection aenderte sich
     nach der Zaehlung - und deshalb dem naechsten Lauf bleiben
-    (BASE-080_020 Schritt BL5): ihre Zahl und in wie vielen Laeufen in
-    Folge sie ueber null lag.
+    (BASE-080_020 Schritt BL5): ihre Zahl, in wie vielen Laeufen in
+    Folge sie ueber null lag, und bis zu 20 von ihnen als
+    connection_ref.
+    zaehlung_unvollstaendig: Laeufe in Folge, deren erster Durchgang sein
+    Zeitbudget ueberschritt (BASE-080_020 Schritt BL5), mit der Zahl der
+    gezaehlten und der offenen Kandidaten des letzten.
+    zurueckgegeben: Fenster, denen der letzte Lauf die Nachfrist
+    zurueckgab (BASE-080_020 Schritt E4 a2), darunter die im Halt.
 
   Eine Statusdatei, die aelter ist als das Dreifache des Takts ihres
   Laufs, gilt im Panel als "Lauf antwortet nicht".
@@ -560,6 +581,12 @@ ZWECK:
                                              ein einzelnes Ereignis
                                              behandelt (BASE-080_040
                                              Abschnitt 2)
+  POLICY_RECONCILE_REQUEST_STUCK   ALERT     eine Anforderung liess sich
+                                             nicht an sich nehmen; sie
+                                             gilt nicht mehr als neu
+                                             (BASE-080_040 Schritt V0,
+                                             6.); steht, bis die Datei
+                                             fort ist
   POLICY_KILL_WINDOW_UNKNOWN       ALERT     Hard-Cut-Kern hat beim
                                              Vormerken nicht geantwortet;
                                              an L2TP-Zielen ohne Auftrag
@@ -588,8 +615,13 @@ ZWECK:
                                              nicht mehr eingeschraenkt
                                              sind
   POLICY_EVAL_REVOKE_DEFERRED      ALERT     Restore-Fenster neu begonnen
-                                             statt Widerruf; mit dem
-                                             neuen restore_until und dem
+                                             statt Widerruf - EINE
+                                             Meldung je Lauf und Anlass,
+                                             mit der Zahl und bis zu 20
+                                             connection_ref (den neuen
+                                             restore_until haelt je
+                                             Fenster das
+                                             Lifecycle-Ereignis fest);
                                              Anlass: AUSKUNFT (eine
                                              Wiederherstellung scheiterte
                                              an einer nicht lesbaren
@@ -615,7 +647,15 @@ ZWECK:
                                              Uebergaenge erst bei der
                                              Bearbeitung und blieben
                                              liegen (Schritt BL5); mit
-                                             der Zahl
+                                             der Zahl und bis zu 20
+                                             connection_ref
+  POLICY_EVAL_COUNT_INCOMPLETE     ALERT     der erste Durchgang
+                                             ueberschritt sein
+                                             Zeitbudget; der Lauf fuehrte
+                                             nichts Unumkehrbares aus
+                                             (Schritt BL5); mit
+                                             gezaehlten und offenen
+                                             Kandidaten
   POLICY_EVAL_HOLD_CLOCK           ALERT     Marke eines Halts lag in der
                                              Zukunft und wurde auf jetzt
                                              gesetzt
@@ -752,12 +792,24 @@ ZWECK:
                   alle); oder die Connection widerrufen (Panel, Klasse
                   C; BASE-010, ANF-PA-01 s)
     Abweichung    POLICY_EVAL_COUNT_MISMATCH (BASE-080_020 Schritt BL5):
-    der Zaehlung  die genannten Connections einzeln bewerten ("Bewertung
-                  jetzt", Panel) - der Aufruf zaehlt seine eigenen
-                  Uebergaenge und fuehrt sie unter dem Schutz aus. Bleibt
-                  die Abweichung auch dort, aendert sich die Lage der
-                  Connection laufend: die Ursache beheben oder die
-                  Connection widerrufen (Panel, Klasse C; ANF-PA-01 s)
+    der Zaehlung  die in Meldung und Statusdatei genannten Connections
+                  (ungezaehlt_verschoben, bis zu 20) einzeln bewerten
+                  ("Bewertung jetzt", Panel) - der Aufruf zaehlt seine
+                  eigenen Uebergaenge, fuehrt sie unter dem Schutz aus
+                  und nennt im Ergebnis, was er nicht gezaehlt hat.
+                  Bleibt die Abweichung auch dort, aendert sich die Lage
+                  der Connection laufend: die Ursache beheben oder den
+                  Uebergang als Handlung ausfuehren - den Widerruf (E4 b)
+                  ueber ANF-PA-01 s, den Tombstone (E2) mit dem Vollzug
+                  der Loeschung (Klasse C, BASE-080_060), bei der Frist
+                  ohne Claim (E3) und der Finalisierung (E7) die
+                  Sperrung von Hand ueber BASE-010 (umkehrbar; nie
+                  offener)
+    Zaehlung      POLICY_EVAL_COUNT_INCOMPLETE (BASE-080_020 Schritt
+    unvoll-       BL5): den Takt verlaengern
+    staendig      (vpn_policy_eval_interval_seconds) oder die Ursache
+                  langsamer Auskuenfte beheben. Die Betreiber-Freigabe
+                  hilft nicht: Auch sie zaehlt zuerst (Aufrufart A6)
 
   AUFTRAGSLAUF (vpn-policy-apply --pending) UND AUFSICHT
     anstossen     "Zustand jetzt herstellen" je Connection (Panel)
@@ -771,6 +823,11 @@ ZWECK:
     ueberstimmen  Betreiber-Freigabe einer zurueckgestellten
                   Massenkorrektur: --confirm-mass-close <Zahl> (Panel,
                   Klasse C; BASE-080_040 Regel MB-5)
+    Anforderung   POLICY_RECONCILE_REQUEST_STUCK (BASE-080_040 Schritt
+    nicht         V0, 6.): die genannte Datei als root aus dem
+    annehmbar     Verzeichnis der Anforderungen entfernen und die Rechte
+                  von taken/ pruefen; bis dahin laeuft der Abgleich nach
+                  Abstand und Takt
 
   EINZELNE CONNECTION (kein Automatismus, aber der Notaus)
     Verwaltungs-Einschraenkung (nicht ADMIN) bzw. Sperren; Aufheben und
@@ -804,8 +861,11 @@ ZWECK:
   handeln und sieht dort die Alarme; aus dem Panel ist es nicht
   erreichbar (wie "Auftrag loeschen" und "Siegel loesen", Abschnitt 8).
 
-  ZURUECKSETZEN: Dieses Modul haelt ausser Auftragsbuch und Marken keinen
-  eigenen Zustand. Ein Abgleich stellt den Kernel-Zustand vollstaendig
+  ZURUECKSETZEN: Dieses Modul haelt ausser Auftragsbuch, Pruefvermerken
+  (BASE-080_020 Abschnitt 12) und Marken keinen eigenen Zustand. Gehen
+  die Pruefvermerke verloren, erhaelt jedes abgelaufene, nicht
+  widerrufene Fenster einmal die Nachfrist (BASE-080_020 Schritt E4,
+  OHNE VERMERKE). Ein Abgleich stellt den Kernel-Zustand vollstaendig
   neu her; ein Auftrag der Art GESAMT fordert ihn an. Marken werden
   nicht von Hand bearbeitet (BASE-070_070 Regel M-1); eine verlorene
   Marke behandelt der Leser als "noch nie" - beim Bewerter beginnt damit
