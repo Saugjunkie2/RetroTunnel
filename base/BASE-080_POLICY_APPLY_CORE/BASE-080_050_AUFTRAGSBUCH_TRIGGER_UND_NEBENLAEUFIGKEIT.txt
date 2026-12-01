@@ -63,7 +63,11 @@ ZWECK:
                                                        RETRY (vom Werkzeug
                                                        selbst eingetragen)
   attempts            INT UNSIGNED      NOT NULL       gescheiterte
-                                        DEFAULT 0      Versuche
+                                        DEFAULT 0      Versuche; beim
+                                                       Auftrag der Art
+                                                       GESAMT: 1 heisst
+                                                       "Abgleich
+                                                       angefordert" (AL5)
   last_result         TINYINT UNSIGNED  NULL           letzter Ergebniscode
   last_try_at         TIMESTAMP(6)      NULL
   next_try_at         TIMESTAMP(6)      NOT NULL       fruehester naechster
@@ -272,8 +276,9 @@ ZWECK:
          Statusdatei gefuehrt. RUECKKEHR (beim vorigen Durchgang
          gestoert, jetzt erreichbar): den Zeitpunkt der festgestellten
          Rueckkehr in der Statusdatei festhalten; die Unit des Bewerters
-         starten, ohne zu warten; den Abgleich anfordern (BASE-080_040
-         Abschnitt 2), sobald policy_eval_last_run_at juenger ist als
+         starten, ohne zu warten; den Abgleich anfordern (Anlass
+         db-return; BASE-080_040 Abschnitt 2; seine Unit startet AL7),
+         sobald policy_eval_last_run_at juenger ist als
          die festgestellte Rueckkehr - spaetestens nach
          vpn_policy_eval_interval_seconds. Der Vermerk der Rueckkehr
          entfaellt, sobald der Bewerter gelaufen oder diese Zeit um ist.
@@ -316,7 +321,7 @@ ZWECK:
          gestellt (AB-3), und ein gescheiterter Versuch am alten Stand
          schiebt die neue Aenderung nicht nach hinten.
     AL5  AUFTRAG DER ART GESAMT: ERST den Abgleich anfordern (Anlass
-         total; gestartet wird er nach AL7), DANN pruefen, ob der Auftrag
+         total; seine Unit startet AL7), DANN pruefen, ob der Auftrag
          erledigt werden darf.
          ANGEFORDERT WIRD JE ANWEISUNG EINMAL: nur solange attempts = 0
          ist. Mit der Anforderung bucht der Lauf attempts := 1 und
@@ -343,9 +348,9 @@ ZWECK:
          Auftrag offen und in jedem Durchgang faellig - die Pruefung
          kostet eine Lesung der Statusdatei -, OHNE erneut anzufordern.
          Endet der angeforderte Lauf nicht fehlerfrei, bringt den
-         naechsten die Wiederholung nach AL7 oder der Takt. Ein offener
-         Auftrag der Art GESAMT fuehrt so nie zu einem Abgleich in jedem
-         Durchgang.
+         naechsten die Regel des Abgleichs (BASE-080_040 Abschnitt 2:
+         Abstand oder Takt). Ein offener Auftrag der Art GESAMT fuehrt
+         so nie zu einem Abgleich nach dem anderen.
     AL6  AUFSICHT OHNE DATENBANK (BASE-080_030 Abschnitt 6.5): nicht
          freigegebene L2TP-Sitzungen pruefen, Reste beendeter Sitzungen
          raeumen (Freigabe-Elemente ohne passende Schnittstelle). Dieser
@@ -358,78 +363,27 @@ ZWECK:
          Einzelauftrags; die Grenze des Laufs schliesst es ein
          (BASE-080_070 Regel UP-5), damit dieser Schritt und die
          folgenden auch nach einem langen letzten Auftrag laufen.
-    AL7  ABGLEICH STARTEN, falls keiner laeuft:
-         SOFORT, wenn eine NEUE Anforderung eines der Anlaesse recover,
-         db-return, wg-restart oder total liegt (BASE-080_040 Abschnitt
-         2). NEU ist eine Anforderung im Verzeichnis, die noch kein Lauf
-         an sich genommen hat. Diese Anlaesse sind einzelne Ereignisse;
-         ihre Haeufigkeit begrenzt, was sie ausloest - total fordert der
-         Auftragslauf je Anweisung nur einmal an (AL5).
-         NACH DEM ABSTAND, wenn
-           a) eine Anforderung des Anlasses no-order liegt,
-           b) eine Anforderung in taken/ liegt (ein Lauf hat sie an sich
-              genommen und nicht abgeschlossen),
-           c) der Zustand der Firewall VERSIEGELT ist oder
-           d) der letzte Lauf nicht zu Ende kam (Ende in V0, Abbruch)
-              oder in ihm ein Schritt GESCHEITERT ist (Wiederholung).
-         DER ABSTAND zaehlt vom Ende des letzten Laufs - gleich, wie er
-         endete, auch wenn er schon in V0 endete (Code 2 oder 8): Raster
-         mal 2 hoch (Zahl der Laeufe in Folge, die nicht mit Ergebnis 0
-         endeten; ein Ende in V0 zaehlt mit), hoechstens
-         vpn_reconcile_interval_seconds - im Zustand VERSIEGELT
-         hoechstens 60 s (fester Wert). Ein Lauf mit Ergebnis 0 setzt die
-         Zaehlung zurueck. Der Abgleich fuehrt beides in seiner
-         Statusdatei (BASE-080_040 Abschnitt 9): Er haelt seinen BEGINN
-         fest, sobald feststeht, dass er laeuft (vor den uebrigen
-         Pruefungen von V0; die Zahl in Folge waechst dabei um 1), und
-         sein ENDE mit dem Ergebnis (Ergebnis 0: Zahl 0). Ein Lauf, der
-         abbricht, ohne sein Ende festzuhalten, zaehlt so als nicht
-         fehlerfrei. SEIN ENDE TRAEGT NACH, WER DEN ABBRUCH FESTSTELLT:
-         Findet der Auftragslauf oder ein Start des Abgleichs einen
-         Beginn ohne Ende vor, waehrend kein Lauf den Lauf-Lock haelt,
-         traegt er als Ende den Zeitpunkt dieser Feststellung ein
-         (Ergebnis ABGEBROCHEN). Der Abstand zaehlt von dort, nicht vom
-         Beginn: Sonst folgte auf einen Lauf, der erst an seinem
-         Zeitlimit endet, sofort der naechste.
-         NIE ZWEI STARTS OHNE BEGINN: Der Auftragslauf haelt jeden
-         Start, den er ausloest, in seiner Statusdatei fest (AL8). Nennt
-         die Statusdatei des Abgleichs danach weder einen neueren Beginn
-         noch eine neuere Pruefung der Faelligkeit - der Start ist
-         gescheitert, oder die Datei fehlt oder ist nicht lesbar -,
-         startet er aus KEINEM Anlass erneut, bevor seit diesem Start
-         der Hoechstwert des Abstands vergangen ist. Ein Start, den der
-         Abgleich als nicht faellig beendet hat, ist angekommen: Er
-         sperrt nichts.
-         KEINE WIEDERHOLUNG WEGEN DER BREMSE: Hat ein Lauf nur
-         ZURUECKGESTELLT (Mengenbremse, BASE-080_040 Abschnitt 7), folgt
-         daraus kein Start nach d). Die Bremse wartet auf den Betreiber
-         oder auf das Ende ihrer Bedingung und wird mit jedem Lauf im
-         Takt neu geprueft.
-         KEIN START OHNE AUSSICHT: Hat dieser Durchgang die Datenbank
-         nicht erreicht (AL2), meldet die Firewall RIEGEL oder
-         KEIN_REGELWERK (AL1) oder steht nach einer Datenbankstoerung
-         der Lauf des Bewerters noch aus (BASE-080_040 Schritt V0: bis
-         hoechstens einen Bewertungstakt nach der Rueckkehr), startet er
-         keinen Abgleich; die Anforderungen bleiben liegen.
-         ZUSAGE: Ein Abgleich, der dauerhaft nicht fehlerfrei endet -
-         auch einer, der immer wieder in V0 endet oder abbricht -,
-         laeuft zuletzt im Takt und nie in jedem Durchgang. Die Zahl der
-         Anforderungen ist durch die Zahl der Anlaesse begrenzt.
-         SCHEITERT SCHON DER START der Unit, bevor ein Beginn
-         festgehalten ist, gibt es keinen Lauf: Den Auftragslauf
-         begrenzt dann NIE ZWEI STARTS OHNE BEGINN; der eigene Zeitgeber
-         des Abgleichs stoesst weiter in seinem Raster an, und der
-         ausbleibende Lauf ist gemeldet (POLICY_RECONCILE_OVERDUE).
-         DIE REGEL GILT FUER JEDEN START: Der Abgleich prueft Takt,
-         SOFORT und ABSTAND bei seinem Beginn selbst (BASE-080_040
-         Abschnitt 2 und Schritt V0) - gleich ob ihn der Auftragslauf,
-         sein eigener Zeitgeber, vpn-fw-load recover oder der Controller
-         startet. Ein Start, der danach nicht faellig ist, endet sofort
-         und haelt nur den Zeitpunkt seiner Pruefung fest. Der Aufruf
-         von Hand und der Startabgleich laufen immer.
-    AL8  STATUSDATEI schreiben - mit dem Zeitpunkt des letzten Starts des
-         Abgleichs, den der Auftragslauf ausgeloest hat (von Durchgang zu
-         Durchgang uebernommen); Alarme nach Abschnitt 9.
+    AL7  ABGLEICH ANSTOSSEN: Hat dieser Durchgang eine Anforderung des
+         Abgleichs angelegt (AL2: db-return; AL5: total), startet er
+         jetzt die Unit des Abgleichs, ohne zu warten - wie jeder, der
+         anfordert (BASE-080_040 Abschnitt 2).
+         MEHR TUT DER AUFTRAGSLAUF FUER DEN ABGLEICH NICHT: Er prueft
+         dessen Faelligkeit nicht, wiederholt keinen Start und schreibt
+         dessen Statusdatei nie. OB UND WANN EIN LAUF BEGINNT,
+         entscheidet allein der Abgleich bei seinem Beginn (BASE-080_040
+         Schritt V0) - auch, ob die Datenbank lesbar ist, der Bewerter
+         nach einer Stoerung gelaufen ist und der Zustand der Firewall
+         das Schreiben erlaubt. Eine Anforderung, die liegen bleibt -
+         der Start der Unit ist gescheitert, es lief schon ein Abgleich,
+         eine Voraussetzung fehlte -, bedient der Zeitgeber des
+         Abgleichs in seinem Raster. Wiederholung nach einem
+         gescheiterten Lauf, Abstand und Takt stehen allein in
+         BASE-080_040 Abschnitt 2.
+    AL8  STATUSDATEI schreiben; Alarme nach Abschnitt 9. Dazu liest der
+         Auftragslauf die Statusdatei des Abgleichs und meldet
+         POLICY_RECONCILE_OVERDUE, wenn dessen letzter Beginn aelter ist
+         als das Doppelte des Takts (BASE-080_040 Abschnitt 9): Der
+         Abgleich kann sein eigenes Ausbleiben nicht melden.
 
   EIGENSCHAFTEN:
     - Ein Durchgang ohne faellige Auftraege kostet eine Lesung und die
@@ -695,8 +649,13 @@ ZWECK:
   Heute beendet er Sitzungen ohne Berechtigung selbst (BASE-080_080
   Abschnitt 6a).
   WG-Schnittstelle neu gestartet  Anforderung des Abgleichs     Pflicht
+                                  (wg-restart) und Start der    (ANF-PA-07 k)
+                                  Unit
   Regelwerk neu geladen           Anforderung des Abgleichs     Pflicht
-  (vpn-fw-load recover)
+  (vpn-fw-load recover)           (recover) und Start der Unit  (ANF-PA-08 b)
+  Beide Zeilen beschreiben den ZIELZUSTAND: Heute ruft BASE-040 den
+  Abgleich direkt, und BASE-050 nennt fuer seine Anforderung einen
+  eindeutigen Namen (BASE-080_080 Abschnitt 6a).
   Systemstart                     Unit des Startabgleichs       Pflicht
   Datenbank wieder erreichbar     Auftragslauf AL2: Bewerter,    Pflicht
                                   dann Anforderung des
@@ -728,9 +687,9 @@ ZWECK:
   Statusdatei /run/retrotunnel/policy/status-pending.json (je Durchgang,
   ohne personenbezogene Daten): offene Auftraege gesamt und nach
   last_result; Alter des aeltesten (first_queued_at); schliessende
-  Auftraege offen; Datenbank gestoert seit; Zustand der Firewall;
-  nicht freigegebene L2TP-Sitzungen; letzter ausgeloester Start des
-  Abgleichs (Schritt AL7); Dauer des Durchgangs.
+  Auftraege offen; Datenbank gestoert seit bzw. festgestellte
+  Rueckkehr (Schritt AL2); Zustand der Firewall; nicht freigegebene
+  L2TP-Sitzungen; Dauer des Durchgangs.
 
   ALARME:
     POLICY_OUTBOX_STUCK        aeltester Auftrag aelter als
@@ -746,6 +705,10 @@ ZWECK:
                                (Statusdatei aelter als das Dreifache des
                                Rasters; erkannt von der Ueberwachung,
                                MOD-007)
+    POLICY_RECONCILE_OVERDUE   der Abgleich laeuft nicht: sein letzter
+                               Beginn laut seiner Statusdatei ist aelter
+                               als das Doppelte des Takts (ALERT;
+                               Schritt AL8, BASE-080_040 Abschnitt 9)
 
   Ein Auftrag ist damit zugleich Arbeitsvorrat und Fehleranzeige: Was
   nicht hergestellt ist, steht sichtbar im Buch (SZ-9).

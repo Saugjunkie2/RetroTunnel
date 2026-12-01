@@ -500,9 +500,9 @@ ZWECK:
     Lokal lesbares Signal "Systemzeit synchronisiert" (_020 Abschnitt 7,
     Bedingung U-1). (Gleichlautend: BASE-070 ANF-SC-14 b.)
 
-  ANF-PA-07 (BASE-040) - a bis c, e und f sind in BASE-040 umgesetzt; d
-  ist im Verhalten umgesetzt, im Wortlaut anzugleichen; g, i und j sind
-  offen; h ist zurueckgenommen
+  ANF-PA-07 (BASE-040) - a bis c, e und f sind in BASE-040 umgesetzt; d,
+  g, i, j und k sind offen (von d ist allein das Ergebnis 6 bei
+  zurueckgehaltener Massenkorrektur umgesetzt); h ist zurueckgenommen
     a) Die Remove-Sequenz raeumt conntrack und Sets fuer die Adressen,
        die der entfernte Peer TATSAECHLICH fuehrte - nicht nur fuer die
        aktuellen Adressen der Connection (Adresswechsel, _050 Merkmal
@@ -523,14 +523,10 @@ ZWECK:
        anzugleichen. NACH ERGEBNIS 6 ruft der Controller fuer diesen
        Peer nicht in jedem Zyklus erneut, sondern mit wachsendem Abstand
        - zuletzt im Takt des Abgleichs; ein neuer Auftrag fuer die
-       Connection hebt den Abstand auf. Sonst belegen die
-       Wiederholungen bei gehaltener Mengenbremse den Kernel-Lock
-       (Abschnitt 6a).
-       NEU ANGEFORDERT (v1.5): Nach Ergebnis 6 wiederholt der Controller
-       den Aufruf fuer diesen Peer nicht in jedem Zyklus, sondern mit
-       wachsendem Abstand, hoechstens im Takt des Abgleichs. Schliessen
-       kann den Peer nur der Abgleich; jeder weitere Aufruf nimmt nur
-       den Kernel-Lock (Uebergang: Abschnitt 6a).
+       Connection hebt den Abstand auf. Schliessen kann den Peer nur
+       der Abgleich; jeder weitere Aufruf nimmt nur den Kernel-Lock,
+       und bei gehaltener Mengenbremse belegen die Wiederholungen ihn
+       (Uebergang: Abschnitt 6a).
     e) Die Soll-Funktion des Treibers ordnet eine Connection, deren
        Adressen nicht der Ableitung aus access_role und ip_slot
        entsprechen oder deren Pool-Zeile ungueltig ist, als UNBESTIMMT
@@ -555,6 +551,15 @@ ZWECK:
        hart - wie ANF-PA-04 c. BASE-040_050 sagt allgemein, der Zyklus
        enthalte keinen blockierenden Aufruf ohne Zeitlimit; fuer diesen
        Aufruf ist die Grenze zu nennen.
+    k) ANSTOSS DES ABGLEICHS NUR UEBER EINE ANFORDERUNG: Wo BASE-040
+       nach einem Neustart oder einer neuen Generation von awg0 den
+       vollstaendigen Abgleich anstoesst (Start-Aktion BASE-040_060
+       Schritt T3; Controller BASE-040_050 Schritt Z2 und START;
+       Kaltstart BASE-040_020; Aufruferliste BASE-040_030 Abschnitt 2),
+       legt es die Anforderung wg-restart an und startet die Unit des
+       Abgleichs, ohne zu warten - statt --reconcile-all selbst zu
+       rufen (_040 Abschnitt 2). Der Controller wartet dann nicht auf
+       einen ganzen Abgleich.
 
   ANF-PA-08 (BASE-050)
     a) vpn-fw-load unseal uebernimmt den vom Aufrufer gehaltenen
@@ -562,9 +567,13 @@ ZWECK:
        (_040 Schritt SG3). Wie unseal prueft, dass der Lock geerbt und
        gehalten ist - und nicht frei und eben erworben -, ist dort
        festzulegen.
-    b) Die Anforderung des Abgleichs (Datei mit eindeutigem Namen im
-       Verzeichnis reconcile.request.d) und das Anstossen nach recover
-       wie in _040 Abschnitt 2.
+    b) Die Anforderung des Abgleichs nach recover traegt den NAMEN DES
+       ANLASSES: eine leere Datei recover im Verzeichnis
+       reconcile.request.d - kein eindeutiger Name je Vorgang; liegt
+       sie schon, bleibt es bei ihr. Danach startet vpn-fw-load die
+       Unit des Abgleichs, ohne zu warten (_040 Abschnitt 2).
+       BASE-050_070 Abschnitt 3 nennt heute "eine leere Datei mit
+       eindeutigem Namen"; der Wortlaut dort ist anzugleichen.
     c) LADESTAND: Die Statusdatei der Firewall fuehrt eine Kennung des
        letzten Ladens, die sich bei JEDEM Laden aendert - auch bei
        recover mit unveraenderter Generation (Zeitpunkt in ausreichender
@@ -965,7 +974,7 @@ ZWECK:
             erneut (BASE-040_050 Schritt B2; Takt 5 s).
     FOLGE:  Je Zyklus und Peer ein Aufruf mit Ergebnis 6, der den
             Kernel-Lock nimmt. Anforderungen und Laeufe wachsen dadurch
-            nicht (_040 Abschnitt 2 und MB-7; _050 Schritt AL7). Haelt
+            nicht (_040 Abschnitt 2 und Regel MB-7). Haelt
             aber die Mengenbremse viele Ziele zurueck (bei 5.000 Peers
             sind es ueber 500), ergibt das bis zu rund 100 Aufrufe je
             Sekunde unter dem Kernel-Lock - fuer die Dauer der Bremse,
@@ -984,6 +993,31 @@ ZWECK:
             (gegen _060 Abschnitt 9 und D002 7.3). Es oeffnet nichts:
             Der Peer ist nicht eingetragen. PA-58 gilt fuer gesperrte
             Connections erst mit dem Nachzug.
+  ANF-PA-07 k  Anstoss des Abgleichs nur ueber eine Anforderung    Art R
+    HEUTE:  Start-Aktion und Controller rufen vpn-policy-apply
+            --reconcile-all selbst (BASE-040_060 Schritt T3;
+            BASE-040_050 Schritt Z2 und START); eine Anforderung
+            wg-restart legt niemand an.
+    FOLGE:  Der Aufruf ohne --if-due ist die Form des Aufrufs von Hand:
+            Er legt die Anforderung direct an und fuehrt immer zu einem
+            Lauf - auch waehrend des Abstands nach gescheiterten Laeufen
+            (_040 Regel F-1). Laeuft schon ein Abgleich, endet der
+            Aufruf mit Code 9, und der weitere Lauf folgt am naechsten
+            Rasterpunkt. Nie seltener als im Zielzustand, nie offener.
+            Der Rufende wartet aber auf einen ganzen Abgleich, und
+            begrenzt ist die Zahl der Laeufe nur durch die Haeufigkeit
+            der Neustarts. Die aeussere Zeitgrenze dieses Aufrufs steht
+            unter ANF-PA-07 j.
+  ANF-PA-08 b  Anforderung nach recover heisst recover             Art R
+    HEUTE:  vpn-fw-load legt nach recover "eine leere Datei mit
+            eindeutigem Namen" an (BASE-050_070 Abschnitt 3).
+    FOLGE:  Eine Datei mit anderem Namen zaehlt als neue Anforderung
+            eines einzelnen Ereignisses (_040 Regel F-1): Der Abgleich
+            laeuft sofort, nimmt und loescht sie wie jede andere und
+            meldet sie (POLICY_RECONCILE_REQUEST_UNKNOWN). "Je Anlass
+            hoechstens eine" gilt fuer sie nicht: Je recover entsteht
+            eine Datei mehr - begrenzt durch die Zahl der Vorgaenge.
+            PA-44 gilt in diesem Punkt erst mit dem Nachzug.
   ANF-PA-08 c  Kennung des Ladens aendert sich bei jedem Laden     Art R
     HEUTE:  BASE-050_070 fuehrt letzte_aktivierung ohne Zusage, dass
             recover sie setzt, und ohne Angabe der Aufloesung.

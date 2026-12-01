@@ -86,11 +86,12 @@ ZWECK:
     ------------------------------ ---------- ------------------------------
     vpn-policy-pending.timer       Zeitgeber  festes Raster (Vorschlag 5 s)
     vpn-policy-pending.service     Lauf       Auftragslauf (BASE-080_050)
-    vpn-policy-reconcile.timer     Zeitgeber  festes Raster (Vorschlag 30 s)
-    vpn-policy-reconcile.service   Lauf       Abgleich, wenn faellig
-                                              (BASE-080_040)
+    vpn-policy-reconcile.timer     Zeitgeber  festes Raster (Vorschlag 10 s)
+    vpn-policy-reconcile.service   Lauf       Abgleich mit --if-due: nur,
+                                              wenn faellig (BASE-080_040
+                                              Abschnitt 2)
     boot-reconcile.service         Lauf       Startabgleich (einmalig je
-                                              Systemstart)
+                                              Systemstart; ohne --if-due)
     vpn-policy-eval.timer          Zeitgeber  festes Raster (Vorschlag 30 s)
     vpn-policy-eval.service        Lauf       Bewerter, wenn faellig
                                               (BASE-080_020)
@@ -100,26 +101,23 @@ ZWECK:
           entscheidet aus seinem Setting und seiner Marke "zuletzt
           begonnen", ob er faellig ist. Eine Aenderung des Takts braucht
           keine neue Unit-Datei.
-          DER ABGLEICH ist ausserdem faellig, wenn eine Anforderung
-          vorliegt, der Zustand der Firewall VERSIEGELT ist oder der
-          letzte Lauf nicht fehlerfrei zu Ende kam - SOFORT oder NACH
-          DEM ABSTAND (BASE-080_040 Abschnitt 2; BASE-080_050 Schritt
-          AL7). Sonst bliebe ein Start aus diesen Anlaessen wirkungslos,
-          solange der Takt nicht abgelaufen ist. ER PRUEFT DAS BEI
-          SEINEM BEGINN SELBST: Dieselbe Regel gilt fuer den Start durch
-          den Auftragslauf, durch seinen eigenen Zeitgeber und durch
-          jeden anderen, der die Unit startet - der Zeitgeber umgeht den
-          Abstand nicht. Der Startabgleich und der Aufruf von Hand
-          laufen immer.
+          DER ABGLEICH hat dafuer EINE Regel an EINER Stelle
+          (BASE-080_040 Abschnitt 2, F-1 bis F-3: Anforderung, Abstand,
+          Takt) und prueft sie bei seinem Beginn selbst (Schritt V0) -
+          fuer jeden Start gleich. Er rechnet mit Beginn und Ende laut
+          seiner Statusdatei; die Marke dient ihm nur, wenn die
+          Statusdatei fehlt. Die Units werten die Codes 2, 8 und 9 eines
+          Starts ohne Lauf nicht als Fehlschlag.
     UP-2  KEIN TUNNEL-DIENST HAENGT VON EINER UNIT DIESES MODULS AB, und
           keine Unit dieses Moduls verlangt die Datenbank als harte
           Startbedingung. Ohne Datenbank enden die Laeufe ohne Wirkung;
           der Schutz steht durch Siegel und fehlende Freigabe.
     UP-3  DER STARTABGLEICH laeuft nach dem Laden des Regelwerks
           (Zustand VERSIEGELT), nach dem Start der WG-Schnittstelle und
-          des L2TP-Daemons. Gelingt er nicht (Datenbank fehlt), bleibt
-          das Siegel; der Auftragslauf wiederholt den Abgleich
-          (BASE-080_050 Schritt AL7).
+          des L2TP-Daemons. Kann er nicht laufen (Datenbank fehlt),
+          bleibt das Siegel; seine Anforderung bleibt liegen, und der
+          Zeitgeber startet den Abgleich in seinem Raster, bis er laufen
+          kann (BASE-080_040 Abschnitte 2 und 8).
     UP-4  vpn-policy-apply laeuft als root (Sets, Peers, conntrack,
           Sitzungen). vpn-policy-eval laeuft OHNE root-Rechte unter
           einem eigenen Systembenutzer; es hat keinen Zugriff auf
@@ -178,7 +176,7 @@ ZWECK:
     /run/vpn-policy-apply.lock            Kernel-Lock (flock; BASE-005)
     /run/retrotunnel/policy/              root:root 0755
       status-pending.json                 0644, je Lauf atomar ersetzt
-      status-reconcile.json               0644
+      status-reconcile.json               0644 (Schreiber: Abgleich)
       status-eval.json                    0644 (Schreiber: Bewerter)
       reconcile.request.d/                Anforderungen des Abgleichs:
                                           je Anlass hoechstens eine
@@ -546,13 +544,20 @@ ZWECK:
   POLICY_RECONCILE_MASS_RELEASED   INFO      Mengenbremse beendet; mit
                                              gemeldeter und vorgefundener
                                              Zahl
-  POLICY_RECONCILE_FAILED          ALERT     Abgleich wiederholt nicht
-                                             fehlerfrei
+  POLICY_RECONCILE_FAILED          ALERT     Abgleich in Folge
+                                             gescheitert oder abgebrochen
+                                             (BASE-080_040 Abschnitt 9)
   POLICY_RECONCILE_OVERDUE         ALERT     letzter Beginn eines
                                              Abgleichs aelter als das
                                              Doppelte des Takts (aus der
                                              Statusdatei, auch ohne
-                                             Datenbank)
+                                             Datenbank); festgestellt vom
+                                             Auftragslauf
+  POLICY_RECONCILE_REQUEST_UNKNOWN WARN      Anforderung des Abgleichs
+                                             mit unbekanntem Namen; wie
+                                             ein einzelnes Ereignis
+                                             behandelt (BASE-080_040
+                                             Abschnitt 2)
   POLICY_RECONCILE_SLOW            WARN      ein Abgleich hat laenger als
                                              60 s gedauert; die Frist
                                              "Takt plus 60 s" galt fuer
@@ -778,8 +783,8 @@ ZWECK:
     - Die Alarme stehen, solange angehalten ist; sie lassen sich nicht
       abbestellen.
     - Wiederanlauf: Der Auftragslauf arbeitet das Buch ab (schliessende
-      Auftraege zuerst); der Abgleich ist faellig, weil seine Marke alt
-      ist.
+      Auftraege zuerst); der Abgleich ist faellig, weil sein letzter
+      Lauf laenger als der Takt zurueckliegt.
   WARUM KEIN SCHALTER: Eine angehaltene Durchsetzung macht
   festgeschriebene Sperrungen wirkungslos. Wer das will, muss am System
   handeln und sieht dort die Alarme; aus dem Panel ist es nicht

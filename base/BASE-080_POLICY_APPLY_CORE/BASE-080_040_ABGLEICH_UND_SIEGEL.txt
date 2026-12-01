@@ -19,18 +19,19 @@ ZWECK:
   ZUSAGE: Jede Abweichung zwischen SQL und Kernel, die kein Einzelauftrag
   behebt, ist spaetestens mit dem naechsten Lauf erkannt und - soweit sie
   sich beheben laesst - behoben. Zwischen den Anfaengen zweier Laeufe
-  liegen hoechstens vpn_reconcile_interval_seconds, also nie mehr als
-  fuenf Minuten (DEC-PA-24; PF-18).
+  liegen hoechstens vpn_reconcile_interval_seconds - im GRENZFALL unten
+  ein Raster mehr -, also nie mehr als fuenf Minuten (DEC-PA-24; PF-18).
   DIE ZUSAGE GILT IM UNGESTOERTEN BETRIEB: Datenbank lesbar, Zeitgeber
-  aktiv, Dauer eines Laufs hoechstens 60 s (Annahme E-PA-06). GRENZFALL:
+  aktiv, Dauer eines Laufs hoechstens 60 s (Annahme E-PA-06), kein Lauf
+  abgebrochen. GRENZFALL:
   Laeuft ein Lauf noch, wenn der naechste faellig wird (moeglich nur bei
-  einem Takt nahe dem Minimum von 60 s), beginnt der Folgelauf am ersten
+  einem Takt unter 70 s), beginnt der Folgelauf am ersten
   Rasterpunkt nach seinem Ende - bis zu ein Raster spaeter als der Takt.
   Behoben ist eine Abweichung spaetestens nach Takt plus 60 s - das
   ist die Frist der Plattform (BASE-005 PF-18) und der Nachbarn
   (BASE-040_030 Abschnitt 6, BASE-050_070) -, im GRENZFALL nach Takt
   plus Raster plus 60 s. Die Frist von PF-18 kann also bei einem Takt
-  unter 90 s um ein Raster (30 s) ueberschritten werden; das ist offen
+  unter 70 s um ein Raster (10 s) ueberschritten werden; das ist offen
   ausgewiesen. Mit dem Vorschlagswert von 300 s tritt der Grenzfall
   nicht ein. Ist eine der Voraussetzungen
   verletzt, gilt die Schranke nicht, und das wird gemeldet: ein
@@ -58,70 +59,150 @@ ZWECK:
   Takt                           Zeitgeber im festen Raster; faellig,
                                  sobald bis zum naechsten Rasterpunkt mehr
                                  als vpn_reconcile_interval_seconds seit
-                                 policy_reconcile_last_run_at vergangen
-                                 waere (DEC-PA-21, DEC-PA-24)
+                                 dem Beginn des letzten Laufs vergangen
+                                 waere (Regel F-3; DEC-PA-21, DEC-PA-24)
   Systemstart                    Unit des Startabgleichs (Phase 5 der
                                  Startfolge, BASE-050_070 Abschnitt 8)
-  Regelwerk neu geladen          vpn-fw-load recover stoesst an
-  (recover)                      (Anforderung und Start der Unit, ohne zu
-                                 warten)
+  Regelwerk neu geladen          vpn-fw-load recover: Anforderung recover
+  (recover)                      und Start der Unit, ohne zu warten
   Firewall VERSIEGELT            solange der Zustand VERSIEGELT ist, folgt
                                  Lauf auf Lauf mit Abstand - hoechstens
-                                 60 s (BASE-080_050 Schritt AL7)
-  Datenbank wieder erreichbar    Auftragslauf stellt die Rueckkehr fest
-                                 (BASE-080_050); zuvor laeuft der Bewerter
-  WG-Schnittstelle neu           Start-Aktion des Controllers
-  gestartet                      (BASE-040_060 Abschnitt 5)
+                                 60 s und ein Raster (Regel F-2)
+  Datenbank wieder erreichbar    Auftragslauf: Anforderung db-return und
+                                 Start der Unit, sobald der Bewerter
+                                 gelaufen ist (BASE-080_050 Schritt AL2)
+  WG-Schnittstelle neu           Controller: Anforderung wg-restart und
+  gestartet                      Start der Unit (ANF-PA-07 k; heute ein
+                                 direkter Aufruf, BASE-080_080 Abschnitt
+                                 6a)
   Auftrag der Art GESAMT         Verwaltungshandlung "jetzt abgleichen",
                                  Wartungsmodus an/aus, geaenderte
-                                 Einstellungen mit Wirkung auf alle
-  Betreiber                      Aufruf von Hand (root)
+                                 Einstellungen mit Wirkung auf alle:
+                                 Auftragslauf, Anforderung total und
+                                 Start der Unit (BASE-080_050 Schritt
+                                 AL5)
+  Zulassung ohne Auftrag zu      Herstellung fuer ein Einzelziel:
+  entziehen                      Anforderung no-order (Regel MB-7)
+  Betreiber                      Aufruf von Hand (root) oder ueber den
+                                 privilegierten Auftragsweg (Freigabe
+                                 einer Massenkorrektur, Regel MB-5):
+                                 Anforderung direct
 
-  FAELLIGKEIT: Ein Abgleich ist faellig,
-    - wenn der TAKT abgelaufen ist. Kam der letzte Lauf nicht zu Ende
-      (Ende in V0, Abbruch), zaehlt der Takt von SEINEM ENDE laut
-      Statusdatei - sonst liefe ein Abgleich, der immer wieder in V0
-      endet oder an seinem Zeitlimit abbricht, Lauf an Lauf;
-    - SOFORT, wenn eine neue Anforderung eines einzelnen Ereignisses
-      liegt (recover, db-return, wg-restart, total);
-    - NACH DEM ABSTAND, wenn eine Anforderung no-order oder eine in
-      taken/ liegt, der Zustand der Firewall VERSIEGELT ist, der letzte
-      Lauf nicht zu Ende kam oder in ihm ein Schritt gescheitert ist.
-  Im Einzelnen: BASE-080_050 Schritt AL7. DER ABGLEICH PRUEFT DAS BEI
-  SEINEM BEGINN SELBST (Schritt V0), gleich wer ihn startet - der
-  Auftragslauf, sein eigener Zeitgeber (BASE-080_070 Regel UP-1),
-  vpn-fw-load recover oder der Controller. Ein Start, der nicht faellig
-  ist, endet sofort: Er ist kein Lauf und haelt nur fest, DASS er
-  geprueft hat (Abschnitt 9). So laeuft
-  ein Start aus einem Anlass dieser Tabelle auch dann, wenn der Takt
-  noch nicht abgelaufen ist - und kein Zeitgeber umgeht den Abstand.
-  Der Aufruf von Hand und der Startabgleich laufen immer. Ein Auftrag
-  der Art GESAMT wirkt allein ueber seine Anforderung total, die der
-  Auftragslauf je Anweisung einmal stellt (BASE-080_050 Schritt AL5).
+  WER DEN ABGLEICH STARTET: Es sind vier, und alle starten dasselbe
+  Werkzeug.
+    Starter                      Aufruf
+    ---------------------------- --------------------------------------------
+    Zeitgeber des Abgleichs      Unit des Abgleichs (--reconcile-all
+                                 --if-due), im festen Raster von 10 s
+                                 (BASE-080_070 Abschnitt 2)
+    wer eine Anforderung         dieselbe Unit, gleich nach dem Anlegen,
+    recover, db-return,          ohne zu warten. Gelingt der Start nicht,
+    wg-restart oder total        laeuft schon ein Abgleich oder fehlt eine
+    anlegt                       Voraussetzung, bleibt die Anforderung
+                                 liegen; der Zeitgeber bedient sie
+    Systemstart                  Unit des Startabgleichs (--reconcile-all
+                                 ohne --if-due), einmal
+    Betreiber                    --reconcile-all ohne --if-due, von Hand
+                                 oder ueber den privilegierten
+                                 Auftragsweg (Regel MB-5)
+  AUSSER DEM BETREIBER RUFT KEIN NACHBAR UND KEIN ANDERER LAUF DEN
+  ABGLEICH SELBST AUF ODER PRUEFT SEINE FAELLIGKEIT (ANF-PA-07 k,
+  ANF-PA-08 b; BASE-080_050 Schritt AL7). Die Anforderung no-order
+  bedient allein der Zeitgeber.
+
+  OB EIN LAUF BEGINNT, ENTSCHEIDET ALLEIN DER ABGLEICH BEI SEINEM BEGINN
+  (Schritt V0) - fuer jeden Starter nach derselben Regel. DIE REGEL
+  STEHT NUR HIER; alle anderen Stellen des Moduls verweisen auf sie.
+  FAELLIG ist ein Abgleich, wenn eine der drei Bedingungen gilt:
+    F-1  SOFORT: Im Verzeichnis der Anforderungen liegt eine NEUE
+         Anforderung eines einzelnen Ereignisses - recover, db-return,
+         wg-restart, total oder direct. NEU ist eine Anforderung, die
+         noch kein Lauf an sich genommen hat. Fuer sie gilt kein Abstand:
+         Die Haeufigkeit des Ereignisses begrenzt, was sie ausloest.
+    F-2  NACH DEM ABSTAND: Seit dem ENDE des letzten Laufs ist der
+         Abstand vergangen, UND
+           a) eine Anforderung no-order liegt, oder
+           b) eine Anforderung liegt in taken/ (ein Lauf hat sie an sich
+              genommen und nicht abgeschlossen), oder
+           c) der Zustand der Firewall ist VERSIEGELT, oder
+           d) der letzte Lauf ist GESCHEITERT oder ABGEBROCHEN (Abschnitt
+              9).
+         DER ABSTAND ist das Raster des Zeitgebers (10 s) mal 2 hoch n,
+         hoechstens vpn_reconcile_interval_seconds - im Zustand
+         VERSIEGELT hoechstens 60 s (fester Wert). n ist die Zahl der
+         Laeufe in Folge, die gescheitert oder abgebrochen sind
+         (Abschnitt 9); nach einem Lauf mit Ergebnis 0 ist n null.
+         KEINE WIEDERHOLUNG WEGEN DER BREMSE: Ein Lauf, der allein
+         ZURUECKGESTELLT hat (Mengenbremse, Abschnitt 7), faellt nicht
+         unter d) und laesst n, wie es war. Die Bremse wartet auf den
+         Betreiber oder auf das Ende ihrer Bedingung und wird mit jedem
+         Lauf im Takt neu geprueft.
+         n UNTERSCHEIDET KEINE URSACHEN (offen ausgewiesen): Scheitert ein
+         Ziel dauerhaft, steht der Abstand auf dem Takt. Eine NEUE
+         Anforderung laeuft trotzdem sofort (F-1); erst wenn ihr Lauf
+         nach dem Beginn abbricht, wartet ihre Wiederholung den vollen
+         Abstand ab - hoechstens den Takt. Fehlt dagegen eine
+         Voraussetzung, beginnt kein Lauf, und die Anforderung bleibt neu
+         (Schritt V0).
+    F-3  TAKT: Bis zum naechsten Rasterpunkt des Zeitgebers waere seit
+         dem BEGINN des letzten Laufs mehr als
+         vpn_reconcile_interval_seconds vergangen. Nach einem
+         ABGEBROCHENEN Lauf zaehlt der Takt ab dessen ENDE - sonst
+         folgte auf einen Lauf, der erst an seinem Zeitlimit endet,
+         sofort der naechste.
+  WOMIT GERECHNET WIRD: Beginn, Ende, Art des Endes und n stehen in der
+  Statusdatei des Abgleichs (Abschnitt 9), der Takt in den Settings.
+  FEHLT DIE STATUSDATEI ODER IST SIE NICHT LESBAR (nach einem Systemstart;
+  nach einem Verlust), kennt der Abgleich Ende und Art des letzten Laufs
+  nicht. Dann gilt: F-1 unveraendert; F-2 ist erfuellt, sobald a, b oder
+  c vorliegt (der Abstand gilt als vergangen); F-3 rechnet mit der Marke
+  policy_reconcile_last_run_at, und ohne Marke ist der Abgleich faellig.
+  Mit dem ersten Lauf steht die Datei wieder.
+  WANN GEPRUEFT WIRD: bei jedem Start - also spaetestens am naechsten
+  Rasterpunkt des Zeitgebers. Ein Lauf nach F-2 und ein Lauf fuer eine
+  Anforderung, die waehrend eines laufenden Abgleichs eintraf, beginnen
+  deshalb bis zu ein Raster nach dem Zeitpunkt, den die Regel nennt; F-3
+  rechnet den naechsten Rasterpunkt schon ein.
+  WAS DARAUS FOLGT:
+    - Ein Anlass der Tabelle fuehrt auch dann zu einem Lauf, wenn der
+      Takt noch nicht abgelaufen ist.
+    - Ein Abgleich, der dauerhaft scheitert oder abbricht, laeuft mit
+      wachsendem Abstand und zuletzt im Takt - nie Lauf an Lauf. Kein
+      Zeitgeber und kein Anfordernder umgeht das: Jeder Start
+      durchlaeuft V0.
+    - Der Aufruf von Hand und der Startabgleich fuehren immer zu einem
+      Lauf, sobald er arbeiten kann: Sie legen zuerst die Anforderung
+      direct an (F-1).
+    - Ein Auftrag der Art GESAMT wirkt allein ueber seine Anforderung
+      total, die der Auftragslauf je Anweisung einmal stellt
+      (BASE-080_050 Schritt AL5).
 
   ANFORDERUNG: Verzeichnis /run/retrotunnel/policy/reconcile.request.d/
   (nur root schreibbar). Wer den Abgleich anfordert, legt darin eine
   leere Datei an, deren Name allein den ANLASS nennt: recover, db-return,
-  wg-restart, total (Auftrag der Art GESAMT) oder no-order (Regel MB-7).
+  wg-restart, total (Auftrag der Art GESAMT), direct (Aufruf ohne
+  --if-due) oder no-order (Regel MB-7).
   JE ANLASS GIBT ES HOECHSTENS EINE ANFORDERUNG: Liegt sie schon, aendert
   ein weiteres Anfordern nichts. Das macht den Anstoss unabhaengig von
   der Datenbank und von der Dienstverwaltung - und die Zahl der
   Anforderungen ist durch die Zahl der Anlaesse begrenzt, gleich wie oft
-  angefordert wird. Der Auftragslauf prueft das Verzeichnis bei jedem
-  Durchgang und startet den Abgleich nach BASE-080_050 Schritt AL7.
+  angefordert wird.
+  EINE DATEI MIT ANDEREM NAMEN zaehlt als neue Anforderung eines
+  einzelnen Ereignisses (F-1). Der Lauf nimmt und loescht sie wie jede
+  andere und meldet sie (POLICY_RECONCILE_REQUEST_UNKNOWN): So geht kein
+  Anstoss verloren, dessen Name nicht passt (BASE-080_080 Abschnitt 6a
+  zu ANF-PA-08 b).
   Der Abgleich NIMMT die vorhandenen Anforderungen bei seinem BEGINN AN
-  SICH: Er verschiebt sie in den Unterordner taken/. Hat der Lauf V1
-  erreicht und endet er mit Ergebnis 0 oder 1, loescht er sie - ein
-  Lauf, der NACH ihnen begonnen hat, hat gelesen, was sie meldeten.
-  Endet er anders (V0, Abbruch), bleiben sie in taken/ und gelten weiter
-  als Anforderung. Eine Anforderung, die waehrend eines Laufs eintrifft,
-  liegt wieder im Verzeichnis und fuehrt zu einem weiteren Lauf: Ihr
-  Anlass kann nach den Lesungen des laufenden Abgleichs liegen.
-  WAS AUF EINEN NICHT FEHLERFREIEN LAUF FOLGT, regelt nicht die
-  Anforderung, sondern die Wiederholung mit wachsendem Abstand
-  (BASE-080_050 Schritt AL7). Ein Ziel, das immer wieder scheitert, und
-  eine Mengenbremse, die haelt, fuehren deshalb nie zu einem Lauf nach
-  dem anderen - auch nicht ein Lauf, der immer wieder in V0 endet.
+  SICH (Schritt V0): Er verschiebt sie in den Unterordner taken/ (eine
+  gleichnamige dort wird ersetzt). Endet der Lauf mit Ergebnis 0 oder 1,
+  loescht er, was in taken/ liegt - ein Lauf, der NACH einer Anforderung
+  begonnen hat, hat gelesen, was sie meldete. Endet er anders (Ergebnis
+  2, 7 oder 8 nach dem Beginn, Abbruch), bleiben sie in taken/; den
+  naechsten Lauf bringt dann Regel F-2. Eine Anforderung, die waehrend
+  eines Laufs eintrifft, liegt wieder im Verzeichnis und fuehrt nach ihm
+  zu einem weiteren Lauf (F-1): Ihr Anlass kann nach den Lesungen des
+  laufenden Abgleichs liegen. EIN START OHNE LAUF (Schritt V0) nimmt
+  keine Anforderung an sich.
 
 ================================================================================
 3) ABLAUF (verbindlich)
@@ -157,41 +238,56 @@ ZWECK:
   Handlungen, die Zugang entziehen oder einschraenken, kommen vor allen
   Handlungen, die Zugang geben.
 
-  V0  VORBEDINGUNGEN (ohne Lock)
-      FAELLIGKEIT nach Abschnitt 2 - ausser beim Aufruf von Hand und
-      beim Startabgleich. Nicht faellig: Ende ohne Wirkung; das ist
-      kein Lauf - vermerkt wird nur der Zeitpunkt der Pruefung
-      (Abschnitt 9). Ist die Datenbank dabei nicht lesbar,
-      rechnet der Abgleich mit dem Notwert des Takts (BASE-080_070
-      Abschnitt 3). Fehlt die Statusdatei oder ist sie nicht lesbar,
-      kennt er den Abstand nicht und prueft nur den Takt (nach der
-      Marke) und SOFORT; kann er auch den Takt nicht pruefen, gilt er
-      als faellig. Ist er faellig, haelt er seinen BEGINN in der
-      Statusdatei fest (Abschnitt 9) und nimmt die Anforderungen an
-      sich (Abschnitt 2).
-      Datenbank lesbar, sonst Ende mit Code 2 ohne Wirkung.
-      NACH EINER DATENBANKSTOERUNG ERST DER BEWERTER: Der Auftragslauf
-      haelt in seiner Statusdatei fest, dass die Datenbank gestoert ist
-      bzw. wann er ihre Rueckkehr festgestellt hat (T; BASE-080_050
-      Schritt AL2). Solange dort eine Stoerung steht oder
-      policy_eval_last_run_at aelter ist als T, endet der Lauf mit Code
-      2 ohne Wirkung - hoechstens bis T plus
-      vpn_policy_eval_interval_seconds; danach laeuft er auch ohne
-      Bewerterlauf. Das gilt fuer JEDEN Anlass, auch fuer Takt und
-      Siegel (Abschnitt 8). Fehlt die Statusdatei oder ist sie aelter
-      als das Dreifache des Rasters des Auftragslaufs, zaehlt sie dabei
-      nicht: Ein stehender Auftragslauf haelt den Abgleich nicht auf.
-      Zustand der Firewall BETRIEB oder VERSIEGELT, sonst Ende mit Code
-      8 ohne Wirkung.
-      LADESTAND des Regelwerks merken (L0): das Paar aus
-      Generation und Kennung des letzten Ladens laut Statusdatei der
-      Firewall (BASE-050_070 Abschnitt 7.3: generation_aktiv,
-      letzte_aktivierung). Die Generation allein genuegt nicht: Sie ist
-      ein Hash ueber das Regelwerk und bleibt gleich, wenn dasselbe
-      Regelwerk neu geladen wird (recover). Dass sich die Kennung bei
-      JEDEM Laden aendert, ist bei BASE-050 angefordert (ANF-PA-08 c) -
-      der ZIELZUSTAND. Was bis zur Umsetzung gilt, steht in BASE-080_080
-      Abschnitt 6a.
+  V0  BEGINN (ohne Kernel-Lock) - fuer JEDEN Start derselbe Ablauf
+      1. ANFORDERUNG direct anlegen - nur ein Aufruf OHNE --if-due
+         (Abschnitt 2).
+      2. LAUF-LOCK des Abgleichs erwerben, ohne zu warten. Ist er belegt,
+         laeuft schon ein Abgleich: Ende mit Code 9. Dieser Start liest
+         und schreibt nichts weiter.
+      3. STATUSDATEI lesen (Abschnitt 9). Nennt sie einen Beginn ohne
+         Ende, ist jener Lauf hart beendet worden: Sein Ende wird JETZT
+         nachgetragen - Art ABGEBROCHEN, als Ende der Zeitpunkt dieser
+         Feststellung. NUR HIER, unter dem Lauf-Lock, wird ein Ende
+         nachgetragen.
+      4. VORAUSSETZUNGEN - fehlt eine, beginnt KEIN Lauf:
+         a) Datenbank lesbar, sonst Code 2.
+         b) NACH EINER DATENBANKSTOERUNG ERST DER BEWERTER: Der
+            Auftragslauf haelt in seiner Statusdatei fest, dass die
+            Datenbank gestoert ist bzw. wann er ihre Rueckkehr
+            festgestellt hat (T; BASE-080_050 Schritt AL2). Solange dort
+            eine Stoerung steht oder policy_eval_last_run_at aelter ist
+            als T, beginnt kein Lauf (Code 2) - hoechstens bis T plus
+            vpn_policy_eval_interval_seconds; danach genuegt a). Das
+            gilt fuer JEDEN Anlass, auch fuer Takt und Siegel (Abschnitt
+            8). Fehlt die Statusdatei des Auftragslaufs oder ist sie
+            aelter als das Dreifache seines Rasters, zaehlt sie dabei
+            nicht: Ein stehender Auftragslauf haelt den Abgleich nicht
+            auf.
+         c) Zustand der Firewall BETRIEB oder VERSIEGELT, sonst Code 8.
+         EIN START OHNE LAUF haelt allein den Zeitpunkt und den Grund
+         dieser Pruefung fest (Abschnitt 9). Er nimmt keine Anforderung
+         an sich und laesst Beginn, Ende und n, wie sie sind; die
+         Anforderungen bleiben liegen, und der naechste Start prueft neu.
+      5. FAELLIGKEIT nach Abschnitt 2 (F-1 bis F-3). Nicht faellig: Ende
+         mit Code 9, ein Start ohne Lauf wie in 4.
+      6. BEGINN in der Statusdatei festhalten (n waechst um 1) und die
+         Anforderungen an sich nehmen (Abschnitt 2). AB HIER IST ES EIN
+         LAUF: Er endet mit einem festgehaltenen Ende (Abschnitt 9) -
+         oder der naechste Start traegt es nach (3.). Laesst sich der
+         Beginn nicht festhalten, beginnt KEIN Lauf: Ende mit Code 7, die
+         Anforderungen bleiben liegen. Ohne festgehaltenen Beginn gaebe
+         es keinen Abstand, und es folgte Lauf auf Lauf; so bleibt der
+         Zustand, wie er ist, und das Ausbleiben wird gemeldet
+         (Abschnitt 9, POLICY_RECONCILE_OVERDUE).
+      7. LADESTAND des Regelwerks merken (L0): das Paar aus Generation
+         und Kennung des letzten Ladens laut Statusdatei der Firewall
+         (BASE-050_070 Abschnitt 7.3: generation_aktiv,
+         letzte_aktivierung). Die Generation allein genuegt nicht: Sie
+         ist ein Hash ueber das Regelwerk und bleibt gleich, wenn
+         dasselbe Regelwerk neu geladen wird (recover). Dass sich die
+         Kennung bei JEDEM Laden aendert, ist bei BASE-050 angefordert
+         (ANF-PA-08 c) - der ZIELZUSTAND. Was bis zur Umsetzung gilt,
+         steht in BASE-080_080 Abschnitt 6a.
 
   V1  ABSCHNITT "SCHLIESSEN"
       a) SQL mengenweise lesen (kein Zugriff je Zeile): fuer alle
@@ -268,7 +364,7 @@ ZWECK:
       V3 und V4 laufen NUR im Zustand BETRIEB - nach erfuelltem V2 oder
       weil kein Siegel bestand. Bleibt das Siegel (Abschnitt 6, NICHT
       ERFUELLT), entfallen sie in diesem Lauf: Er endet mit Ergebnis 1
-      und bleibt faellig.
+      (Art GESCHEITERT) und wird mit Abstand wiederholt (Abschnitt 2).
       1. L2TP: fehlende Freigaben zugelassener Sitzungen herstellen
          (l2tp_ensure, Fall L-B - Policy und Nachweis vor Freigabe);
          traegt der Laufzeit-Spiegel der Sitzung die Kennung der
@@ -296,11 +392,15 @@ ZWECK:
       Operation "sync"); Laufzeit-Spiegel ohne Schnittstelle melden
       (Owner BASE-030).
 
-  V5  ABSCHLUSS (ohne Lock)
+  V5  ABSCHLUSS (ohne Kernel-Lock)
       Ladestand des Regelwerks erneut lesen: weicht er von L0 ab, hat
       waehrend des Laufs ein Neuladen stattgefunden - der Lauf gilt als
-      NICHT fehlerfrei und der Abgleich wird sofort erneut angefordert.
-      Zaehler, Statusdatei, Marken (Abschnitt 9), Ergebniscode.
+      GESCHEITERT (Ergebnis 1) und legt die Anforderung recover an,
+      falls sie nicht schon liegt: Der naechste Start fuehrt sofort zu
+      einem Lauf (Abschnitt 2, F-1).
+      Zaehler und Marken (Abschnitt 9); die genommenen Anforderungen
+      nach Abschnitt 2 loeschen; ENDE mit Ergebniscode und Art in der
+      Statusdatei festhalten; Lauf-Lock loesen.
 
   ZUORDNUNG ZUM MASSENABGLEICH DES WG-TREIBERS (BASE-040_030 Abschnitt 6):
     S1 bis S3  = V1 a bis c        S6  = V1 e4 und V3 Schritt 2
@@ -409,7 +509,8 @@ ZWECK:
        des Siegels waere fuer sie ein Oeffnen (DEC-PA-22).
 
   PRUEFUNG UND AUFRUF (ein Abschnitt, Lock durchgehend gehalten):
-    SG1 Ladestand des Regelwerks = L0, sonst Abbruch des Laufs.
+    SG1 Ladestand des Regelwerks = L0, sonst endet der Lauf hier ohne
+        Loesen (weiter mit V5).
     SG2 Kernel erneut lesen und a) und b) Peer fuer Peer nachweisen -
         nicht aus den Ergebnissen von V1 schliessen.
     SG3 vpn-fw-load unseal aufrufen und dabei den gehaltenen Lock
@@ -430,8 +531,9 @@ ZWECK:
   bei der Zielgroesse weit unter der Obergrenze bleibt, ist eine zu
   messende Annahme (E-PA-06).
 
-  NICHT ERFUELLT: Das Siegel bleibt. Der Abgleich bleibt faellig
-  (Abschnitt 2); nach vpn_fw_seal_alert_seconds meldet die Firewall die
+  NICHT ERFUELLT: Das Siegel bleibt. Der Abgleich wird mit Abstand
+  wiederholt (Abschnitt 2, Regel F-2); nach vpn_fw_seal_alert_seconds
+  meldet die Firewall die
   Stoerung (BASE-050_070). Es gibt keinen Weg, das Siegel ohne Nachweis
   zu loesen - auch nicht fuer den Betreiber ueber dieses Werkzeug.
 
@@ -550,8 +652,11 @@ ZWECK:
          zurueckgestellten Connections.
     MB-5 BETREIBER-FREIGABE: vpn-policy-apply --reconcile-all
          --confirm-mass-close <Zahl> ueber den privilegierten Auftragsweg
-         (Klasse C). Die Zahl muss der gemeldeten entsprechen; die
-         Betreiber-Freigabe gilt fuer einen Lauf.
+         (Klasse C), ohne --if-due. Die Zahl muss der gemeldeten
+         entsprechen; die Betreiber-Freigabe gilt fuer den Lauf DIESES
+         Aufrufs. Endet der Aufruf ohne Lauf (Schritt V0: Code 9, 2 oder
+         8), ist sie weder verbraucht noch vorgemerkt - der Betreiber
+         ruft erneut.
     MB-6 DIE BREMSE OEFFNET NICHTS. Im Zustand VERSIEGELT erhalten Peers,
          deren Entfernen zurueckgestellt ist, vor dem Loesen des Siegels
          ein Gate-Element: Sie bleiben so geschlossen, wie sie es unter
@@ -579,13 +684,16 @@ ZWECK:
          Lauf, der den Fehler zaehlt - bis dahin haetten sie Ziel um
          Ziel geschlossen. So gibt es fuer jedes Schliessen ohne Auftrag
          EINEN Weg und EINE Bremse (DEC-PA-28). DER PREIS ist eine
-         Verzoegerung: in der Regel bis zum naechsten Start des
-         Abgleichs (ein Durchgang des Auftragslaufs) und die Dauer des
-         Laufs. Nach nicht fehlerfreien Laeufen - ein einziges dauerhaft
-         scheiterndes Ziel genuegt - oder bei stehender Marke wartet ein
-         neues Ziel ohne Auftrag bis zum naechsten Lauf im Abstand,
-         zuletzt im Takt: hoechstens Takt plus Laufdauer, innerhalb der
-         Frist von BASE-005 PF-18. Fuer eine Abweichung, die ohnehin
+         Verzoegerung: in der Regel hoechstens zwei Raster des
+         Zeitgebers des Abgleichs (je 10 s: der Abstand ab dem Ende des
+         letzten Laufs und der Rasterpunkt; Abschnitt 2, Regel F-2 a) -
+         laeuft gerade ein Abgleich, ab seinem Ende - und die Dauer des
+         Laufs. Nach gescheiterten Laeufen - ein einziges
+         dauerhaft scheiterndes Ziel genuegt - wartet ein neues Ziel
+         ohne Auftrag den Abstand ab, zuletzt den Takt; bei stehender
+         Marke wartet es bis zum naechsten Lauf im Takt: hoechstens Takt
+         plus Laufdauer, innerhalb der Frist von BASE-005 PF-18. Fuer
+         eine Abweichung, die ohnehin
          erst ein Waechter oder der Abgleich findet, ist das hingenommen.
          WER SO RUFT: der WireGuard-Waechter (BASE-040_050 Schritt B2)
          schon heute. Fuer L2TP ist es angefordert (ANF-PA-14 f): Der
@@ -626,8 +734,10 @@ ZWECK:
     ohne Peers; L2TP-Sitzungen entstehen erst nach dem Start des
     Daemons. Der Startabgleich fuehrt V1 (nichts zu schliessen), loest
     das Siegel (b ist ohne Peers erfuellt) und traegt die Peers ueber das
-    Gate ein. Ist die Datenbank nicht erreichbar, bleibt das Siegel; der
-    Auftragslauf wiederholt den Abgleich, bis er gelingt.
+    Gate ein. Ist die Datenbank nicht erreichbar, beginnt der
+    Startabgleich keinen Lauf (Schritt V0), und das Siegel bleibt. Seine
+    Anforderung direct bleibt liegen; der Zeitgeber startet den Abgleich
+    in seinem Raster, und der erste Start, der arbeiten kann, laeuft.
 
   REGELWERK NEU GELADEN (recover)
     Alle dynamischen Sets sind leer, das Siegel ist aktiv; die Peers
@@ -671,7 +781,8 @@ ZWECK:
     ohne Freigabe gesperrt und werden in dieser Zeit NICHT beendet (die
     Frist ruht). Der Zustand ist geschlossen und alarmiert
     (vpn_fw_seal_alert_seconds, BASE-050_070) - nie still. Der Abgleich
-    bleibt bei jedem Durchgang des Auftragslaufs faellig.
+    wird wiederholt, mit einem Abstand, der bis auf 60 s waechst
+    (Abschnitt 2, Regel F-2).
 
   ABGLEICH BRICHT AB
     Alles Erreichte ist gueltig und nie offener als der Vorzustand
@@ -683,38 +794,66 @@ ZWECK:
     schneidet erneut fuer jedes Soll-Mitglied (Schritt V1 e4).
 
   ZWEI ABGLEICHE ZUGLEICH
-    Der Lauf-Lock des Abgleichs (nicht der Kernel-Lock) verhindert das;
-    der zweite endet sofort ohne Wirkung.
+    Der Lauf-Lock des Abgleichs (nicht der Kernel-Lock) verhindert das.
+    Jeder Start erwirbt ihn, bevor er die Statusdatei liest oder
+    schreibt oder eine Anforderung an sich nimmt (Schritt V0); der
+    zweite Start endet mit Code 9 und schreibt nichts. War er ein Aufruf
+    ohne --if-due, bleibt seine Anforderung direct liegen und fuehrt
+    nach dem laufenden Abgleich zu einem weiteren (Abschnitt 2, F-1).
 
 ================================================================================
 9) ERGEBNIS, MARKEN, STATUS
 ================================================================================
 
-  Ergebniscode: 0, wenn kein Schritt gescheitert ist und nichts
-  zurueckgestellt wurde; 1 (PARTIAL_OK), wenn einzelne Ziele gescheitert
-  oder zurueckgestellt sind; 2 bzw. 8, wenn der Lauf in V0 endet - und
-  ebenso, wenn NACH V1 die Datenbank ausfaellt (2) oder die Firewall in
-  RIEGEL oder KEIN_REGELWERK wechselt (8): Der Lauf bricht dann ab,
-  ohne weitere Ziele zu bearbeiten. An diesen Codes haengt, ob die
-  Anforderungen in taken/ bleiben (Abschnitt 2: geloescht wird nur nach
-  V1 mit 0 oder 1).
-  FUER FAELLIGKEIT UND ABSTAND (Abschnitt 2; BASE-080_050 Schritt AL7)
-  fuehrt die Statusdatei: den BEGINN des letzten Laufs gleich welchen
-  Endes (festgehalten in V0), sein ENDE mit dem Ergebniscode und die
-  ZAHL der Laeufe in Folge, die nicht mit Ergebnis 0 endeten - sie
-  waechst am Beginn um 1 und faellt nur durch ein Ende mit Ergebnis 0
-  auf null. Ein Lauf ohne festgehaltenes Ende ist abgebrochen:
-  Erreicht das Werkzeug sein Zeitlimit selbst, haelt es sein Ende noch
-  fest. Nach einem harten Ende traegt es nach, wer den Abbruch
-  feststellt - der Auftragslauf oder der naechste Start, sobald kein
-  Lauf mehr den Lauf-Lock haelt: Ergebnis ABGEBROCHEN, als Ende der
-  Zeitpunkt der Feststellung. Ein
-  Start, der an der Faelligkeit endet, laesst Beginn, Ende und Zahl
-  unberuehrt; er haelt allein den ZEITPUNKT SEINER PRUEFUNG fest. Daran
-  erkennt der Auftragslauf, dass ein von ihm ausgeloester Start
-  angekommen ist (BASE-080_050 Schritt AL7, NIE ZWEI STARTS OHNE
-  BEGINN). Daneben fuehrt sie - wie die Marke - den Beginn des letzten
-  Laufs, der V1 erreicht hat.
+  ERGEBNISCODE EINES LAUFS: 0, wenn kein Schritt gescheitert ist und
+  nichts zurueckgestellt wurde; 1 (PARTIAL_OK), wenn einzelne Ziele
+  gescheitert oder zurueckgestellt sind; 2 bzw. 8, wenn NACH dem Beginn
+  die Datenbank ausfaellt (2) oder die Firewall in RIEGEL oder
+  KEIN_REGELWERK wechselt (8): Der Lauf endet dann, ohne weitere Ziele
+  zu bearbeiten.
+  ERGEBNISCODE EINES STARTS OHNE LAUF (Schritt V0): 9, wenn schon ein
+  Abgleich laeuft oder keiner faellig ist; 2 bzw. 8, wenn eine
+  Voraussetzung fehlt; 7 bei einem unerwarteten Fehler (etwa einer
+  fehlenden Lock-Datei, BASE-080_070 Regel UP-6). Die Units des Betriebs
+  werten 2, 8 und 9 nicht als Fehlschlag (BASE-080_070 Regel UP-1).
+
+  ART DES ENDES - sie steht neben dem Ergebniscode in der Statusdatei,
+  und an ihr haengt die Regel aus Abschnitt 2:
+    OK               Ergebnis 0
+    ZURUECKGESTELLT  Ergebnis 1, und KEIN Schritt ist gescheitert: Der
+                     Lauf hat nur zurueckgestellt (Mengenbremse,
+                     Abschnitt 7)
+    GESCHEITERT      jedes andere Ende, das der Lauf selbst festhaelt:
+                     Ergebnis 1 mit einem gescheiterten Schritt, einem
+                     Siegel, das bleibt, oder geaendertem Ladestand
+                     (V5); Ergebnis 2 oder 8 nach dem Beginn; Ergebnis 7
+    ABGEBROCHEN      der Lauf hat sein Zeitlimit erreicht (er haelt sein
+                     Ende dann noch selbst fest) oder wurde hart
+                     beendet, ohne ein Ende festzuhalten (dann traegt es
+                     der naechste Start nach, Schritt V0)
+  Die genommenen Anforderungen loescht ein Lauf nur nach Ergebnis 0 oder
+  1 (Abschnitt 2).
+
+  DIE STATUSDATEI /run/retrotunnel/policy/status-reconcile.json SCHREIBT
+  ALLEIN DER ABGLEICH, und nur unter seinem Lauf-Lock. Kein anderer Lauf
+  und kein Nachbar schreibt sie; der Auftragslauf liest sie nur
+  (BASE-080_050 Schritte AL5 und AL8). Fuer die Regel aus Abschnitt 2
+  fuehrt sie:
+    - den BEGINN des letzten Laufs (Schritt V0, 6.) und sein ENDE mit
+      Ergebniscode und Art;
+    - n, die ZAHL DER LAEUFE IN FOLGE, die GESCHEITERT oder ABGEBROCHEN
+      sind. Sie waechst am BEGINN eines Laufs um 1 - so zaehlt auch ein
+      Lauf, der hart endet, ohne sein Ende festzuhalten. Ein Ende OK
+      setzt sie auf null, ein Ende ZURUECKGESTELLT auf den Stand vor
+      diesem Lauf;
+    - Zeitpunkt und GRUND des letzten Starts ohne Lauf (NICHT_FAELLIG,
+      DATENBANK, BEWERTER, FIREWALL).
+  UHR: Diese Zeitpunkte stammen von der monotonen Uhr des Systems - sie
+  springt nicht mit der Wanduhr - und werden nur untereinander und mit
+  dieser Uhr verglichen, nie mit einer Marke. Zur Anzeige steht je die
+  Weltzeit daneben. Nach einem Systemstart beginnt die Uhr neu; die
+  Statusdatei unter /run ist dann ebenfalls fort (Abschnitt 2, FEHLT
+  DIE STATUSDATEI).
 
   Marken (vpn_runtime_marks, BASE-070_070; Verzeichnis dieses Moduls:
   BASE-080_070 Abschnitt 5):
@@ -748,14 +887,20 @@ ZWECK:
   auswertbare Zeilen; zurueckgestellte Handlungen; Dauer je Abschnitt
   und laengste Haltedauer des Locks.
 
-  ALARME: POLICY_RECONCILE_OVERDUE (Beginn des letzten Laufs, der V1
-  erreicht hat, aelter als das Doppelte des Takts - gelesen aus der
-  Statusdatei, damit die Meldung auch ohne Datenbank entsteht; ein
-  Lauf, der in V0 endet, stillt sie nicht), POLICY_RECONCILE_SLOW (Dauer
-  eines Laufs ueber 60 s; WARN), POLICY_RECONCILE_FAILED (Code
-  ungleich 0 in Folge), POLICY_RECONCILE_MASS_HOLD,
-  POLICY_UNSEAL_TIMEOUT, CONNECT_PURGE_DEFERRED; als Information
-  POLICY_UNSEALED und POLICY_RECONCILE_MASS_RELEASED.
+  ALARME: POLICY_RECONCILE_OVERDUE (Beginn des letzten Laufs aelter als
+  das Doppelte des Takts; ohne Beginn zaehlt die Zeit seit dem
+  Systemstart. Ein Start ohne Lauf stillt die Meldung nicht. Der
+  Abgleich kann sein eigenes Ausbleiben nicht melden: Festgestellt wird
+  es vom Auftragslauf, der dazu die Statusdatei liest - ohne Datenbank
+  mit dem Notwert des Takts; BASE-080_050 Schritt AL8. Steht auch der
+  Auftragslauf, meldet die Ueberwachung dessen Ausbleiben:
+  POLICY_PENDING_OVERDUE, BASE-080_050 Abschnitt 9),
+  POLICY_RECONCILE_SLOW (Dauer eines Laufs ueber 60 s; WARN),
+  POLICY_RECONCILE_FAILED (n ab 2: Laeufe in Folge gescheitert oder
+  abgebrochen), POLICY_RECONCILE_REQUEST_UNKNOWN (Abschnitt 2; WARN),
+  POLICY_RECONCILE_MASS_HOLD, POLICY_UNSEAL_TIMEOUT,
+  CONNECT_PURGE_DEFERRED; als Information POLICY_UNSEALED und
+  POLICY_RECONCILE_MASS_RELEASED.
 
 ================================================================================
 10) LEISTUNG
@@ -785,7 +930,7 @@ ZWECK:
                                   Wirkung; Code 2; Erreichtes bleibt
   Regelwerk wird im Lauf neu      SG1 bzw. V5 erkennt den geaenderten
   geladen                         Ladestand; Lauf zaehlt als gescheitert;
-                                  sofort neuer Abgleich
+                                  der naechste Start laeuft (F-1)
   Einfuegen in restricted         Vorbedingung a) nicht erfuellt; Siegel
   scheitert                       bleibt; die betroffene Connection wird
                                   NICHT geoeffnet (kein Peer, keine Freigabe)
