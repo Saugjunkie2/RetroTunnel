@@ -43,7 +43,7 @@ ZWECK:
         kein Budget. Sie zaehlt vom Claim an gegen das Budget dessen, der
         sie uebernimmt (D003 T-D003-06a).
   ZR-6  Eine Connection, die die Verwaltung FUER einen Kunden anlegt,
-        zaehlt sofort (D003 T-D003-06b).
+        zaehlt sofort (D003 T-D003-06b; Weg "Fuer User", ZL-1).
 
   Zusammen mit BASE-010 INV-63 ist das EINE Regel an zwei Stellen: INV-63
   nennt sie als Invariante des Datenmodells; hier steht, wie gezaehlt und
@@ -66,8 +66,12 @@ ZWECK:
   BU-4  DER PUFFER IST EIN SETTING, kein Recht (D003-E06 b:
         "Systemverhalten, nicht Kundenrecht"): Er gilt fuer alle Kunden
         gleich. Fehlt er oder ist er ungueltig, liefert die Aufloesung
-        der Settings seinen Notwert (BASE-090_060: 2). Scheitert sie als
-        Ganzes, hat MG keinen Wert.
+        der Settings seinen Notwert. ALS EIGENTUEMER verlangt dieses
+        Modul den Notwert 0, den strengsten Wert (ANF-PO-05 b): Eine
+        Stoerung gibt keinem Kunden mehr gesperrte Connections, als der
+        Betreiber erlaubt hat; sie kann nur eine Anlage verwehren (SZ-2).
+        HEUTE fuehrt BASE-090_060 den Notwert 2. Scheitert die Aufloesung
+        der Settings als Ganzes, hat MG keinen Wert.
 
   WOZU DER PUFFER: Eine gesperrte Connection belegt weiter Adresse und
   Platz und kann wiederhergestellt werden. Der Puffer sagt, wie viele
@@ -87,14 +91,20 @@ ZWECK:
            Connection ohne Kunden
            (T-01)
   RESTORE  Wiederherstellung       A + 1 <= MA
-           (T-08)
+           (T-08) einer
+           Connection mit Kunden
   ROLE_    Rollenwechsel des       A <= MA'  UND  G <= MG'  - mit den
   CHANGE   Kunden (T-09)           Werten der ZIELROLLE
 
-  ZL-1  ANLAGE (DOMAIN_MODEL 6.4, Weg "Fuer User"; BASE-010_070 Weg B):
-        Die Pruefung steht VOR dem Anlegen und in derselben Transaktion.
+  ZL-1  ANLAGE FUER EINEN KUNDEN (DOMAIN_MODEL 6.4, Weg "Fuer User": Die
+        Verwaltung legt eine Connection fuer einen bestehenden Kunden an;
+        spaeter auch die Selbstbedienung, BASE-010_070 Weg B): Die
+        Pruefung steht VOR dem Anlegen und in derselben Transaktion.
         Schlaegt sie fehl, entsteht nichts - kein Anmeldename, kein
-        Schluessel, kein Adressplatz.
+        Schluessel, kein Adressplatz. STAND: BASE-010_070 fuehrt heute
+        nur die Anlage OHNE Kunden (Weg A, PREPROVISIONED); der Weg
+        "Fuer User" ist angefordert (ANF-PO-02 h). Bis dahin entsteht
+        eine Connection mit Kunden nur durch den Claim.
   ZL-2  CLAIM: Die uebernommene Connection ist ACTIVE oder RESTRICTED und
         zaehlt danach aktiv und gesamt.
   ZL-3  WIEDERHERSTELLUNG: G aendert sich nicht; geprueft wird allein das
@@ -108,14 +118,17 @@ ZWECK:
   ZL-5  NICHT GEPRUEFT werden: Pause und ihr Aufheben, jede Bewertung
         (T-02, T-03, T-05, T-06), Sperren (T-04, T-07), Widerruf,
         Loeschen, das Aufheben der Sperrung eines Kunden (es stellt
-        keine Connection von selbst wieder her, BASE-080 ANF-PA-01 e)
-        und die Anlage OHNE Kunden. Keiner dieser Vorgaenge erhoeht A
-        oder G.
+        keine Connection von selbst wieder her, BASE-080 ANF-PA-01 e),
+        die Anlage OHNE Kunden und die Wiederherstellung (T-08) einer
+        Connection OHNE Kunden - sie belastet kein Budget (ZR-5). Keiner
+        dieser Vorgaenge erhoeht A oder G eines Kunden; die Pruefung BA
+        verlangt einen Kunden (BP-1).
   ZL-6  PLANWECHSEL: Ihn prueft MOD-010 - auch den Beginn einer
         Anschlussbuchung mit anderem Plan, den niemand schreibt. Senkt
-        er ein Limit unter den Bestand, entsteht eine Ueberbelegung,
-        die ueber die Auskunft AK-1 zur Einschraenkung fuehrt
-        (BASE-100_050 Abschnitt 4; MOD-010 DEC-PL-15).
+        er das Aktiv-Budget, das der PLAN selbst festlegt, unter den
+        Bestand, fuehrt das ueber die Auskunft AK-1 zur Einschraenkung
+        der ueberzaehligen Connections (BASE-100_050 Abschnitt 4;
+        MOD-010 DEC-PL-15) - die eine Ausnahme von UE-3.
   ZL-7  OHNE WERT KEINE ZULASSUNG: Hat ein benoetigtes Budget keinen
         Wert, wird das Vorhaben abgelehnt (Grund LIMIT_UNKNOWN;
         DEC-PO-05).
@@ -126,7 +139,7 @@ ZWECK:
 
   AUFRUF: ein Kunde; wahlweise ein VORHABEN (CREATE, CLAIM, RESTORE,
     ROLE_CHANGE mit Zielrolle) und sein AUSLOESER (CUSTOMER oder
-    OPERATOR).
+    OPERATOR); wahlweise das "jetzt" (BASE-100_030 AZ-1).
   ERGEBNIS:
     a, g            die Zaehlungen
     ma, mg          die Budgets - je Wert oder "unbegrenzt", mit Zustand
@@ -135,8 +148,9 @@ ZWECK:
     over            ja, wenn a > ma oder g > mg (Ueberbelegung)
     created_1h, mr  Anlagen der letzten Stunde und das Limit der Rate
     verdict         nur mit Vorhaben: ALLOWED oder DENIED
-    deny_reason     BUDGET_ACTIVE | BUDGET_TOTAL | RATE | LIMIT_UNKNOWN |
-                    SUBJECT_UNKNOWN
+    deny_reason     SUBJECT_UNKNOWN | LIMIT_UNKNOWN | BUDGET_ACTIVE |
+                    BUDGET_TOTAL | RATE - trifft mehr als einer zu, gilt
+                    der erste in dieser Reihenfolge
   Die Zahlen genuegen fuer die Meldung an den Kunden (DOMAIN_MODEL 6.5):
   "Du hast g Verbindungen (a aktive, g - a deaktivierte). Maximum: ma
   aktive, mg gesamt."
@@ -149,14 +163,25 @@ ZWECK:
                veraltet sein, sobald sie angezeigt wird, und laesst
                nichts zu.
 
-  ABLAUF DER PRUEFUNG (der Aufrufer hat seine Transaktion geoeffnet):
+  ABLAUF DER PRUEFUNG:
+    BP-0  ISOLATION. Eine zulassende Transaktion laeuft mit der Isolation
+          READ COMMITTED; der Aufrufer beginnt sie mit der Routine der
+          Bibliothek, die das festlegt (ANF-PO-02 a). Jede Lesung sieht
+          dann den zuletzt festgeschriebenen Stand und die eigenen
+          Schreibvorgaenge der Transaktion - keine haengt an einem
+          Schnappschuss von vor dem Warten auf eine Sperre (Annahme
+          E-PO-01).
     BP-1  SPERREN. BA sperrt die Zeile des Kunden in web_customers
           (SELECT ... FOR UPDATE). Gibt es ihn nicht: DENIED,
           SUBJECT_UNKNOWN.
-    BP-2  WERTE. BA loest max_active_connections und - bei CREATE durch
-          den Kunden - max_connection_creates_per_hour in DIESER
-          Transaktion auf (Auskunft AW; bei ROLE_CHANGE mit der
-          Zielrolle) und den Puffer ueber BASE-090.
+    BP-2  WERTE. NACH BP-1 und in DIESER Transaktion loest BA
+          max_active_connections und - bei CREATE durch den Kunden -
+          max_connection_creates_per_hour auf (Auskunft AW mit Bezug
+          CUSTOMER; bei ROLE_CHANGE mit Bezug CUSTOMER AS ROLE und der
+          Zielrolle, BASE-100_030 Abschnitt 1) - samt der Plan-Auskunft,
+          die so auch einen in dieser Transaktion eben gebuchten Plan
+          sieht (Claim mit Gutschrift, MOD-010_030 GU-2) - und den Puffer
+          ueber BASE-090.
     BP-3  ZAEHLEN. BA zaehlt A und G - und, wo noetig, die Anlagen der
           letzten Stunde - mit SPERRENDEM Lesen der Connection-Zeilen
           des Kunden.
@@ -169,18 +194,25 @@ ZWECK:
     BZ-1  NACHEINANDER JE KUNDE: Zwei Zulassungen fuer denselben Kunden
           laufen an der Sperre aus BP-1 nacheinander. Die zweite zaehlt
           die Connection der ersten mit (SZ-7).
-    BZ-2  SPERRENDES LESEN IST PFLICHT: Die Zaehlung liest den Stand, der
-          NACH dem Erhalt der Sperre festgeschrieben ist - nicht einen
-          Schnappschuss, den die Transaktion vor dem Warten begonnen
-          hat. Sonst saehe die zweite Zulassung die Connection der
-          ersten nicht (Annahme E-PO-01).
+    BZ-2  DER STAND NACH DER SPERRE: Zaehlung UND Werte lesen den Stand,
+          der NACH dem Erhalt der Sperre festgeschrieben ist, samt den
+          eigenen Schreibvorgaengen der Transaktion - nicht einen
+          Schnappschuss, den die Transaktion vor dem Warten begonnen hat
+          (BP-0). Sonst saehe die zweite Zulassung die Connection der
+          ersten nicht, und eine Zulassung rechnete mit dem alten Wert
+          einer Ausnahme, die der Schreibkern unter derselben Sperre eben
+          geaendert hat (BASE-100_060 ZS-4). Die Zaehlung liest zudem
+          SPERREND (Annahme E-PO-01).
     BZ-3  REIHENFOLGE DER SPERREN: Pools, dann Kunde, dann Connections -
           wie beim Rollenwechsel (BASE-080_060 Schritt RC3 a). Ein
           zulassender Vorgang sperrt die Zeile des Kunden, BEVOR er eine
           Connection-Zeile sperrt; braucht er einen Pool, sperrt er ihn
           vor dem Aufruf von BA. Laeufe, die nur EINE Connection sperren
           (der Bewerter), nehmen die Sperre des Kunden nicht und koennen
-          deshalb mit einer Zulassung keinen Kreis bilden.
+          deshalb mit einer Zulassung keinen Kreis bilden. Unter READ
+          COMMITTED setzt das sperrende Lesen ueber customer_id keine
+          Lueckensperren (Annahme E-PO-02): Zulassungen fuer verschiedene
+          Kunden halten sich nicht gegenseitig auf.
     BZ-4  BA SCHREIBT NICHTS und fuehrt nichts aus.
     BZ-5  NUR ZULASSUNGEN ERHOEHEN A ODER G, und jede Zulassung ruft BA
           (ZL-1 bis ZL-4). Ein Vorgang, der A oder G erhoeht, ohne BA zu
@@ -200,8 +232,10 @@ ZWECK:
 ================================================================================
 
     MR(k)  der wirksame Wert von max_connection_creates_per_hour
-    R(k)   Zahl der Connections, die in den letzten 3.600 Sekunden FUER
-           den Kunden k angelegt wurden (Datenbankzeit)
+    R(k)   Zahl der Connections, die FUER den Kunden k mit einem
+           Zeitpunkt der Anlage SPAETER als "jetzt minus 3.600 Sekunden"
+           angelegt wurden (Datenbankzeit; eine Anlage genau 3.600 s
+           zuvor zaehlt nicht mehr)
 
   RT-1  GEPRUEFT wird die Rate nur, wenn der KUNDE die Anlage ausloest
         (Selbstbedienung, BASE-010_070 Weg B): zulaessig, wenn
@@ -232,11 +266,21 @@ ZWECK:
 
   UE-1  UEBERBELEGT ist ein Kunde, wenn A > MA oder G > MG gilt und
         beide Budgets einen Wert haben (DEC-PO-10).
-  UE-2  SIE ENTSTEHT NUR DURCH EINEN GESENKTEN WERT: Standard der Rolle,
-        Ausnahme (auch ihr Loeschen), Plan-Wert, Puffer. Keine Zulassung
-        fuehrt in sie hinein (Abschnitt 3).
+  UE-2  SIE ENTSTEHT NUR, WENN EIN BUDGET SINKT: durch einen gesenkten
+        Wert (Standard der Rolle, Ausnahme - auch ihr Loeschen -,
+        Plan-Wert, Puffer) oder einen Wechsel der Ebene, die entscheidet
+        (Ablauf des laufenden Plans: es gelten die Werte der Rolle;
+        Beginn einer Anschlussbuchung mit anderem Plan, ZL-6). Keine
+        Zulassung fuehrt in sie hinein (Abschnitt 3).
   UE-3  NICHTS WIRD WEGGENOMMEN: Kein Status aendert sich, keine Sitzung
-        endet. BASE-100 stoesst keinen Uebergang an.
+        endet. BASE-100 stoesst keinen Uebergang an. EINE AUSNAHME
+        (DEC-PO-10): Hat das Aktiv-Budget die Herkunft PLAN - der
+        laufende Plan legt max_active_connections selbst fest -, nennt
+        die Auskunft AK-1 die ueberzaehligen Connections, und der
+        Bewerter schraenkt sie ein (BASE-100_050 Abschnitt 4). Davon
+        getrennt das KONTINGENT: Ein gesunkenes Aktiv-Budget senkt auch
+        den Deckel (DEC-PO-11 b); liegt der Kundenverbrauch darueber,
+        gelten seine Connections als erschoepft (BASE-100_050 QA-6).
   UE-4  NICHTS WIRD ZUGELASSEN, was die Bedingung aus Abschnitt 3 nicht
         erfuellt - bis der Kunde wieder im Budget ist.
   UE-5  SIE IST SICHTBAR: Die Auskunft BA nennt sie (over); die
@@ -246,8 +290,10 @@ ZWECK:
   UE-6  SIE ENDET, wenn Connections wegfallen (Widerruf, Loeschen; fuer
         das Aktiv-Budget auch Sperren) oder der Wert steigt.
   UE-7  DER SCHREIBKERN WARNT VORHER: Vor dem Senken eines Wertes zeigt
-        er, wie viele Kunden danach ueberbelegt waeren, und verlangt die
-        Bestaetigung (BASE-100_060 Abschnitt 4).
+        er, wie viele Kunden danach ueberbelegt waeren - bei einem
+        Plan-Wert dazu, wie viele Connections AK-1 dann nennt - und wie
+        viele Connections ueber einen kleineren Deckel erschoepft waeren,
+        und verlangt die Bestaetigung (BASE-100_060 Abschnitt 4).
 
 ================================================================================
 7) VERHAELTNIS ZU D003, DOMAIN_MODEL UND D002
@@ -266,8 +312,10 @@ ZWECK:
   technisch ... 'Ist der Slot noch       Abschnitt 1; sie folgt der
   belegt?'"                              fachlichen: Belegt ist, was
                                          nicht widerrufen ist
-  DOMAIN_MODEL 6.4 zwei Wege der         uebernommen (ZR-5, ZR-6, ZL-1)
-  Anlage; Pruefung vor der Erstellung
+  DOMAIN_MODEL 6.4 zwei Wege der         uebernommen (ZR-5, ZR-6, ZL-1);
+  Anlage; Pruefung vor der Erstellung    der Weg "Fuer User" ist bei
+                                         BASE-010 angefordert
+                                         (ANF-PO-02 h)
   DOMAIN_MODEL 6.5 Panel-Meldung         die Zahlen liefert BA
                                          (Abschnitt 4); den Wortlaut das
                                          Panel

@@ -30,11 +30,17 @@ ZWECK:
         bestellt wurde. Beides ist null: ohne Bestellung; fuer eine
         Connection ohne Kunden; fuer einen Kunden OHNE LAUFENDEN PLAN -
         also auch fuer jeden Kunden der Rollen VIP, MODERATOR und
-        ADMIN; und solange MOD-010 nicht in Betrieb ist.
+        ADMIN; und solange das Merkmal der Ebene PLAN nicht IN_BETRIEB
+        sagt (DEC-PO-16 h).
 
   KQ-1  DAS KONTINGENT GEHOERT DEM KUNDEN, NICHT DER CONNECTION: Es gibt
         keinen Wert je Connection. Alle Connections eines Kunden haben
-        dasselbe L.
+        dasselbe L. WAS L MISST, sagt die Geltung: ohne Plan und mit
+        einem Plan der Geltung DEDICATED das Volumen JE CONNECTION (mit
+        dem Deckel N * L je Kunde), mit einem Plan der Geltung SHARED
+        das Volumen ALLER Connections des Kunden zusammen (NP-5). Eine
+        Ausnahme folgt der Geltung des laufenden Plans; der Schreibkern
+        zeigt, welche gerade gilt (BASE-100_060 FV-1).
   KQ-2  "Unbegrenzt" heisst: Nichts ist je erschoepft. Die Null heisst:
         Jede Connection ist sofort erschoepft.
   KQ-2a ZUSATZVOLUMEN ERHOEHT DAS LIMIT DER PERIODE, NICHT DEN WERT
@@ -63,9 +69,12 @@ ZWECK:
                period_start = P; je Connection die Zeile mit der
                hoechsten Folgenummer)
              NACH EINEM ZURUECKSETZEN (KQ-3a) zaehlt aus diesem zweiten
-               Teil nur, was NACH dem letzten Zuruecksetzen des Kunden
-               in P abgeschlossen wurde; die Zeilen des Zuruecksetzens
-               selbst zaehlen nie
+               Teil nur ein Abschluss, dessen Zeile NACH dem letzten
+               Zuruecksetzen des Kunden in P eingetragen wurde (groessere
+               Kennung id in log_quota_period; die Reihenfolge sichert
+               die Sperrdisziplin aus ANF-PO-03 e) - die Folge der
+               Eintraege entscheidet, nicht die Uhr; die Zeilen des
+               Zuruecksetzens selbst zaehlen nie
 
   KQ-3  DER KUNDENVERBRAUCH VERGISST NICHTS: Eine Connection, die in der
         Periode gesperrt, widerrufen oder geloescht wurde, zaehlt mit
@@ -79,7 +88,9 @@ ZWECK:
         beginnt bei null, die Periode bleibt. Von da an zaehlen V(c)
         und U(k, P) nur, was SEITHER verbraucht wurde - auch fuer den
         Deckel. Nichts anderes setzt zurueck (NP-7). BASE-100 schreibt
-        dabei nichts; es liest, was BASE-070 fuehrt.
+        dabei nichts; es liest, was BASE-070 fuehrt. Das letzte
+        Zuruecksetzen haelt BASE-070 je Kunde und Periode fest - auch
+        wenn der Kunde dann keine Connection mehr hat (ANF-PO-03 e).
   KQ-4  U WIRD BEI DER AUSKUNFT GEBILDET UND NIRGENDS GESPEICHERT.
         quota_used bleibt das einzige Aggregat (D004-E05; BASE-070
         SC-36).
@@ -107,7 +118,9 @@ ZWECK:
     limit_bytes   das Limit, gegen das zu rechnen ist (nur bei OK und
                   nicht unbegrenzt)
     extra_bytes   das in limit_bytes enthaltene Zusatzvolumen der
-                  Periode (fuer die Anzeige; sonst 0)
+                  Periode (fuer die Anzeige; sonst 0) - oder "unbekannt",
+                  wenn es nicht lesbar war und das Ergebnis nicht davon
+                  abhaengt (KQ-8)
     used_bytes    der Verbrauch, der dagegen zu rechnen ist
     basis         CONNECTION | CUSTOMER_CAP | CUSTOMER_SHARED - worauf
                   sich limit_bytes und used_bytes beziehen
@@ -122,7 +135,10 @@ ZWECK:
   Zusatzvolumen der Periode (Abschnitt 1) - ohne Bestellung null:
     QA-1  L hat keinen Wert            -> state wie der Zustand von L
     QA-2  L ist unbegrenzt             -> OK, unlimited; used_bytes = V(c)
-    QA-2a Zusatzvolumen nicht lesbar   -> PLAN_UNKNOWN
+    QA-2a Zusatzvolumen nicht lesbar   -> PLAN_UNKNOWN, wenn das
+                                          Ergebnis davon abhaengt; sonst
+                                          weiter ohne Zusatzvolumen
+                                          (KQ-8)
     QA-3  V(c) >= L + ZC               -> OK; limit L + ZC; used V(c);
                                           basis CONNECTION
     QA-4  Connection ohne Kunden       -> OK; limit L + ZC; used V(c);
@@ -141,10 +157,12 @@ ZWECK:
         heute 1.000 mal 10 hoch 15). Das Zusatzvolumen je Kunde und
         Periode ist auf 10 hoch 15 Bytes begrenzt (NP-11); auch die
         Summe bleibt darunter.
-  KQ-6  DER DECKEL TRIFFT ALLE: Ist er erreicht (QA-6), liefert die
-        Auskunft fuer JEDE Connection des Kunden in dieser Periode
-        dasselbe Paar - sie gelten gemeinsam als erschoepft, auch eine
-        eben angelegte.
+  KQ-6  DER DECKEL TRIFFT ALLE: Ist er erreicht, gilt JEDE Connection
+        des Kunden in dieser Periode als erschoepft, auch eine eben
+        angelegte. Die Auskunft liefert dafuer je Connection ein Paar mit
+        used_bytes >= limit_bytes: fuer eine Connection, die ihr eigenes
+        Kontingent schon erreicht hat, das eigene (QA-3), fuer jede
+        andere das Paar des Deckels (QA-6).
   KQ-7  UNBEKANNT BLEIBT UNBEKANNT: Ein Ergebnis mit state ungleich OK
         hat kein Limit. Der Bewerter behandelt die Bedingung als
         UNBEKANNT (BASE-080 AK-4) - nicht als erschoepft und nicht als
@@ -153,8 +171,14 @@ ZWECK:
         erreicht, steht das Ergebnis fest, auch wenn der Deckel gerade
         nicht bestimmbar ist. So bleibt eine erschoepfte Connection
         nicht wegen eines fehlenden ANDEREN Wertes offen. QA-2a STEHT
-        DAVOR: Ist das Zusatzvolumen nicht lesbar, steht das Limit
-        selbst nicht fest. QA-2a trifft nur einen Kunden mit laufendem
+        DAVOR - aber nur, wo das Zusatzvolumen das Ergebnis aendern
+        kann: Ist es nicht lesbar, rechnet die Auskunft QA-3 bis QA-7
+        mit ZC = ZK = 0. Traefe dann QA-3 oder QA-6 zu ("erschoepft"),
+        koennte das Zusatzvolumen es aufheben: PLAN_UNKNOWN. Sonst steht
+        "nicht erschoepft" fest, gleich wie gross das Zusatzvolumen ist;
+        die Auskunft liefert das Limit ohne Zusatzvolumen und extra_bytes
+        "unbekannt". Bei SHARED gilt dasselbe mit U gegen L (NP-5).
+        QA-2a trifft nur einen Kunden mit laufendem
         Plan: Fuer alle anderen ist das Zusatzvolumen null, ohne dass
         dafuer etwas gelesen wird (NP-11) - eine Stoerung der Daten des
         Zusatzvolumens beruehrt sie nicht.
@@ -196,15 +220,26 @@ ZWECK:
         Daten der Plaene sind (BASE-080_020 Regel AK-1; BASE-080
         ANF-PA-02). Fuer einen Kunden der Rolle USER OHNE laufenden
         Plan ist es ebenfalls "nein".
-  LM-2  MIT LAUFENDEM PLAN entscheidet die Regel von MOD-010 (Abschnitt
-        6, NP-6; MOD-010 DEC-PL-15: Die zuletzt angelegten Connections
-        sind ueberzaehlig). Ist fuer einen Kunden der Rolle USER nicht
-        lesbar oder nicht bestimmbar, ob und welchen Plan er hat, ist
-        das Ergebnis PLAN_UNKNOWN.
-  LM-3  AK-1 schreibt nichts und liest nur festgeschriebene Daten.
+  LM-2  MIT LAUFENDEM PLAN gilt, in dieser Reihenfolge:
+          a) Ist fuer den Kunden nicht lesbar oder nicht bestimmbar, ob
+             und welchen Plan er hat (auch: Merkmal der Ebene PLAN nicht
+             bestimmbar, NP-9): PLAN_UNKNOWN.
+          b) Hat MA keinen Wert (Zustand nicht OK): state wie der
+             Zustand von MA.
+          c) Ist MA unbegrenzt, oder hat MA nicht die Herkunft PLAN -
+             eine Ausnahme oder der Standard der Rolle entscheidet -:
+             OK und "nein". Ein solches Budget nimmt nichts weg
+             (DEC-PO-10; BASE-100_040 UE-3).
+          d) Sonst entscheidet die Regel von MOD-010 (Abschnitt 6, NP-6;
+             MOD-010 DEC-PL-15: die zuletzt angelegten Connections sind
+             ueberzaehlig).
+  LM-3  AK-1 schreibt nichts und liest nur festgeschriebene Daten - in
+        der Transaktion eines Aufrufers dazu dessen eigene
+        Schreibvorgaenge (BASE-100_040 BP-0).
 
-  STAND HEUTE: MOD-010 ist nicht in Betrieb; kein Kunde hat einen
-  laufenden Plan (DEC-PO-16). AK-1 liefert fuer jede Connection "nein".
+  STAND HEUTE: Solange das Merkmal der Ebene PLAN nicht IN_BETRIEB sagt,
+  hat kein Kunde einen laufenden Plan (DEC-PO-16 h). AK-1 liefert dann
+  fuer jede Connection "nein".
 
 ================================================================================
 4a) DIE AUSKUNFT AK-6 (PLAN FEHLT)
@@ -234,22 +269,27 @@ ZWECK:
         das Ergebnis OK und "nein" - gleich in welchem Zustand die Daten
         der Plaene sind. Diese Rollen tragen keinen Plan (BASE-010
         INV-41).
-  PF-5  UNBEKANNT BLEIBT UNBEKANNT: Ist der Plan-Stand eines Kunden der
-        Rolle USER nicht lesbar oder nicht bestimmbar, ist state fuer
-        seine Connections PLAN_UNKNOWN. Ist die Datenbank nicht lesbar:
-        DB_UNKNOWN. Der Bewerter behandelt die Bedingung dann als
-        UNBEKANNT (BASE-080 AK-4): Er oeffnet nichts und schraenkt
-        deshalb nichts ein. Solange MOD-010 nicht in Betrieb ist, gibt
-        es keine Buchung; der Plan-Stand jedes Kunden der Rolle USER
-        ist dann OHNE PLAN - bekannt, nicht unbekannt (NP-9).
+  PF-5  UNBEKANNT BLEIBT UNBEKANNT: Ist das Merkmal der Ebene PLAN
+        nicht bestimmbar oder der Plan-Stand eines Kunden der Rolle USER
+        nicht lesbar oder nicht bestimmbar, ist state fuer seine
+        Connections PLAN_UNKNOWN (Abbildung in NP-10). Ist die Datenbank
+        fuer dieses Modul nicht lesbar: DB_UNKNOWN (BASE-100_030 AF-3).
+        Der Bewerter behandelt die Bedingung dann als UNBEKANNT (BASE-080
+        AK-4): Er oeffnet nichts und schraenkt deshalb nichts ein.
+        Solange das Merkmal nicht IN_BETRIEB sagt, wird keine Buchung
+        befragt; der Plan-Stand jedes Kunden der Rolle USER ist dann OHNE
+        PLAN - bekannt, nicht unbekannt (NP-9).
   PF-6  AK-6 schreibt nichts, sperrt nichts und liest nur
         festgeschriebene Daten; ein Aufruf braucht eine feste Zahl von
         Abfragen (SZ-9).
-  PF-7  NUR DIESE EINE FOLGE: Die Plan-Pflicht aendert keinen Wert der
+  PF-7  KEIN WERT AENDERT SICH: Die Plan-Pflicht aendert keinen Wert der
         Aufloesung. Ein USER ohne gueltigen Plan behaelt die Werte, die
         fuer ihn gelten (Ausnahme, sonst Standard der Rolle USER) - etwa
         die Zahl seiner Connections. Im Internet nuetzen sie ihm nichts,
-        solange er eingeschraenkt ist.
+        solange er eingeschraenkt ist. Bleibt er ohne Plan, werden seine
+        Connections nach einer Frist freigegeben (DEC-PO-18, WEITERE
+        FOLGE; MOD-010 DEC-PL-10) - das folgt aus den Gruenden von
+        BASE-010 im Bewerter, nicht aus dieser Auskunft.
   PF-8  ZWEI GRUENDE, EINE WIRKUNG: plan_state sagt dem Bewerter, welcher
         Grund gilt - RESTRICT_PLAN_MISSING bei NONE,
         RESTRICT_PLAN_EXPIRED bei EXPIRED (MOD-010 DEC-PL-09). Ein Kunde
@@ -266,17 +306,22 @@ ZWECK:
   EINZELNEN Connection. Die Laufzeit eines Plans gehoert dem Kunden; ihr
   Ende meldet AK-6. MOD-010 schreibt expiry_date nie (dort DEC-PL-09).
 
-  BIS ES PLAENE GIBT: Solange MOD-010 nicht in Betrieb ist, traegt kein
-  Kunde einen Plan, und AK-6 meldet fuer JEDEN Kunden der Rolle USER
-  "ja". Das ist die Regel, kein Fehler: ohne Plan kein Internet. Will
-  der Betreiber in dieser Zeit Kunden der Rolle USER ins Internet
-  lassen, setzt er die Bedingung beim Bewerter aus (BASE-080 AK-5 mit
-  der Quelle PLAN_REQUIRED; ANF-PO-04 g). AK-6 antwortet weiter gleich:
-  Wer wissen will, wen das Ende der Aussetzung traefe, fragt AK-6.
+  BIS ES PLAENE GIBT: Solange das Merkmal der Ebene PLAN nicht
+  IN_BETRIEB sagt, traegt kein Kunde einen Plan, und AK-6 meldet fuer
+  JEDEN Kunden der Rolle USER "ja". Das ist die Regel, kein Fehler: ohne
+  Plan kein Internet. Will der Betreiber in dieser Zeit Kunden der Rolle
+  USER ins Internet lassen, setzt er die Bedingung beim Bewerter aus
+  (BASE-080 AK-5 mit der Quelle PLAN_REQUIRED; ANF-PO-04 g). AK-6
+  antwortet weiter gleich: Wer wissen will, wen das Ende der Aussetzung
+  traefe, fragt AK-6 - und das Ende der Aussetzung verlangt die
+  Vorschau dieser Zahl und ihre Bestaetigung (ANF-PO-04 h).
 
   STAND HEUTE: Die Gruende und die Bedingung sind bei BASE-010 und
   BASE-080 angefordert; bis zu diesen Nachzuegen setzt kein Programm
-  die Plan-Pflicht durch (BASE-100_080 OPEN-PO-07).
+  die Plan-Pflicht durch (BASE-100_080 OPEN-PO-07): Jeder USER ohne
+  Plan ist bis dahin im Internet, mit den Werten der Rolle USER. Was
+  bis dahin gilt und in welcher Reihenfolge die Nachzuege in Betrieb
+  gehen, steht in BASE-100_080 Abschnitt 6a.
 
 ================================================================================
 5) ANTWORTEN AUF DIE ANFORDERUNGEN DER NACHBARN
@@ -331,11 +376,15 @@ ZWECK:
   Was HIER feststeht (DEC-PO-16):
 
     NP-1  ORT DER WERTE: policy_plan_values, in der Form von BASE-100_020
-          Abschnitt 5. Die Tabelle entsteht mit MOD-010; ihr
-          Fremdschluessel zeigt auf die Tabelle der Plaene.
+          Abschnitt 5. Die Tabelle gehoert diesem Modul (Form, Regeln,
+          Schreiber). Angelegt wird sie, wenn das Merkmal der Ebene PLAN
+          auf EINGERICHTET geht - sobald es die Tabelle der Plaene von
+          MOD-010 gibt, auf die ihr Fremdschluessel zeigt (ohne
+          Loeschweitergabe).
     NP-2  EIN SCHREIBKERN: Plan-Werte schreibt der Schreibkern dieses
           Moduls - mit denselben Pruefungen, demselben Protokoll, der
-          Ebene PLAN (BASE-100_060). Die Verwaltung der Plaene ruft ihn.
+          Ebene PLAN (BASE-100_060) - erst, wenn das Merkmal mindestens
+          EINGERICHTET sagt. Die Verwaltung der Plaene ruft ihn.
     NP-3  EIN PLAN DEFINIERT, WAS ER WILL: Jeden Key des Katalogs kann ein
           Plan festlegen oder auslassen. Was er auslaesst, kommt vom
           Standard der Rolle USER (DEC-PO-03).
@@ -345,22 +394,34 @@ ZWECK:
     NP-5  GELTUNG DES KONTINGENTS ist eine Eigenschaft des Plans
           (DOMAIN_MODEL 6.8: SHARED oder DEDICATED). AK-2 erhaelt sie als
           Eingabe je Plan:
-            DEDICATED  wie ohne Plan (Abschnitt 3, QA-1 bis QA-7)
-            SHARED     limit L + ZK, used U(k, P), basis CUSTOMER_SHARED
-                       - fuer jede Connection des Kunden; ist das
-                       Zusatzvolumen nicht lesbar: PLAN_UNKNOWN
+            DEDICATED  wie ohne Plan (Abschnitt 3, QA-1 bis QA-7); L ist
+                       das Volumen je Connection
+            SHARED     erst QA-1, QA-2 und QA-2a wie in Abschnitt 3; dann
+                       limit L + ZK, used U(k, P), basis CUSTOMER_SHARED
+                       - fuer jede Connection des Kunden; L ist das
+                       Volumen ALLER Connections zusammen (KQ-1)
           In beiden Faellen zaehlt der Kundenverbrauch nach KQ-3 und
-          KQ-3a.
+          KQ-3a. EIN PLAN DER GELTUNG SHARED LEGT L SELBST FEST: Der
+          Standard der Rolle USER meint das Volumen je Connection und
+          taugt nicht als geteiltes Volumen. Hat L bei SHARED die
+          Herkunft ROLE_DEFAULT, ist das Ergebnis INVALID (Grund
+          RIGHTS_SCOPE_VALUE_MISSING) - kein Ausweichen; MOD-010 laesst
+          einen solchen Plan nicht entstehen (ANF-PO-07). WECHSELT DIE
+          GELTUNG mit einer Anschlussbuchung in der Periode, rechnet AK-2
+          von da an in der neuen Geltung mit dem ganzen Kundenverbrauch
+          der Periode (NP-7).
     NP-6  REGEL DES PLAN-LIMITS: MOD-010 liefert fuer AK-1 die Auswahl
           der ueberzaehligen Connections. Sie
-            a) greift nur, wenn A > MA gilt - mit dem WIRKSAMEN Wert des
-               Kunden (eine Ausnahme geht dem Plan vor),
+            a) greift nur, wenn A > MA gilt und MA die Herkunft PLAN hat
+               (LM-2 c): Eine Ausnahme geht dem Plan vor und nimmt - wie
+               jeder Wert ausserhalb des Plans - nichts weg (DEC-PO-10),
             b) nennt genau A - MA Connections,
             c) ist deterministisch und bestaendig: Dieselben Daten
                ergeben dieselbe Auswahl, und eine Auswahl aendert sich
                nicht dadurch, dass sie vollzogen wurde,
             d) liest nur festgeschriebene Daten und schreibt nichts.
-          WELCHE Connections sie nennt, bestimmt MOD-010.
+          WELCHE Connections sie nennt, bestimmt MOD-010. A, MA und die
+          Herkunft von MA erhaelt sie von diesem Modul (PO-53).
     NP-7  NICHTS SETZT DEN VERBRAUCH VON SELBST ZURUECK: weder ein
           Planwechsel noch eine Buchung, ein Zusatzvolumen, eine
           Ausnahme, ein Rollenwechsel oder eine neue Connection
@@ -370,18 +431,32 @@ ZWECK:
           Periode (KQ-3a; MOD-010 DEC-PL-19).
     NP-8  SICHERHEIT IST KEIN PLANMERKMAL (SZ-10, R-07): Kein Plan-Wert
           kann etwas schalten, was der Katalog nicht als Key fuehrt.
-    NP-9  OHNE MOD-010 KEINE BUCHUNG: Bis MOD-010 in Betrieb ist, hat
-          kein Kunde einen laufenden Plan. Das ist bekannt, nicht
-          unbekannt: Die Ebene PLAN ist leer, AK-1 ist "nein", und AK-6
-          meldet fuer jeden Kunden der Rolle USER "ja" mit NONE.
+    NP-9  OHNE MERKMAL IN_BETRIEB KEINE BUCHUNG: Solange das Merkmal der
+          Ebene PLAN (DEC-PO-16 h) NICHT_EINGERICHTET oder EINGERICHTET
+          sagt, hat kein Kunde einen laufenden Plan. Das ist bekannt,
+          nicht unbekannt: Die Ebene PLAN ist leer, AK-1 ist "nein", AK-6
+          meldet fuer jeden Kunden der Rolle USER "ja" mit NONE, und das
+          Zusatzvolumen ist null. Ist das Merkmal NICHT BESTIMMBAR (die
+          Zeile fehlt, ist doppelt oder ungueltig), gilt fuer jeden
+          Kunden der Rolle USER PLAN_UNKNOWN - in AW, AK-1, AK-2 und AK-6
+          - und nie "kein Plan". Das Merkmal laeuft nur vorwaerts:
+          IN_BETRIEB schaltet die festen Antworten ab, fuer immer.
     NP-10 LAUFENDER PLAN UND PLAN-STAND (DEC-PO-18): Die Plan-Auskunft
           von MOD-010 liefert je Kunde der Rolle USER den Plan seiner
           laufenden Buchung (dort PA-1) und seinen Plan-Stand - LAUFEND,
-          OHNE PLAN, ABGELAUFEN - oder dass er nicht bestimmbar ist
-          (dort PA-2): mengenweise, aus festgeschriebenen Daten, ohne
-          Nebenwirkung. Beides folgt aus den Buchungen und der
-          Datenbankzeit; nichts speichert es. Die Aufloesung (AW)
-          benutzt den LAUFENDEN Plan, AK-6 den Plan-Stand.
+          OHNE PLAN, ABGELAUFEN - oder dass er nicht bestimmbar oder
+          nicht lesbar ist (dort PA-2, AU-4): mengenweise, aus
+          festgeschriebenen Daten - in der Transaktion eines Aufrufers
+          dazu dessen eigene Schreibvorgaenge (BASE-100_040 BP-0) -, ohne
+          Nebenwirkung, zu dem "jetzt", das der Aufruf ihr gibt
+          (BASE-100_030 AZ-1). Beides folgt aus den Buchungen und diesem
+          Zeitpunkt; nichts speichert es. Die Aufloesung (AW) benutzt den
+          LAUFENDEN Plan, AK-6 den Plan-Stand.
+          ABBILDUNG (einmal, hier; MOD-010 AU-4 sagt dasselbe):
+            LAUFEND, OHNE PLAN, ABGELAUFEN     OK mit diesem Stand
+            nicht bestimmbar                   PLAN_UNKNOWN
+            nicht lesbar (Tabelle oder         PLAN_UNKNOWN fuer diesen
+            Antwort der Plan-Auskunft)         Kunden - nicht DB_UNKNOWN
     NP-11 ZUSATZVOLUMEN (MOD-010 DEC-PL-18): Die Plan-Auskunft liefert
           je Kunde und Periode ZK und je Connection ZC (dort PA-5) -
           mengenweise, aus festgeschriebenen Daten, ohne Nebenwirkung;
@@ -395,7 +470,10 @@ ZWECK:
   Was MOD-010 LEISTET (ANF-PO-07; dort DEC-PL-03 bis DEC-PL-15): die
   Tabelle der Plaene mit unveraenderlichem Schluessel (TRUTH_MODEL
   GV-02), Laufzeitstufen und Preis; Buchung, Verlaengerung und Wechsel;
-  die Eingaben nach NP-5, NP-6 und NP-10; die Buchung der Plaene fuer
+  die Eingaben nach NP-5, NP-6 und NP-10; das Setzen des Merkmals der
+  Ebene PLAN ueber den Schreibkern dieses Moduls (EINGERICHTET,
+  IN_BETRIEB; MOD-010_070 EB-2); keinen Plan der Geltung SHARED ohne
+  eigenes Kontingent (NP-5); die Buchung der Plaene fuer
   Bestandskunden, bevor eine Aussetzung der Plan-Pflicht endet. Jeder
   Vorgang, der den laufenden Plan oder den Plan-Stand aendert, ruft die
   Bewertung (BASE-080_020 Abschnitt 5). Dazu seit dem 2026-11-24
@@ -473,7 +551,7 @@ ZWECK:
 
   NEU BEGRUENDET (keine Quelle nennt es): der Deckel je Kunde (DEC-PO-11
   b), die Reihenfolge QA-1 bis QA-7, der Rahmen fuer die Regel des
-  Plan-Limits (NP-6 a bis d).
+  Plan-Limits (NP-6 a bis d), das Merkmal der Ebene PLAN (NP-9).
 
 ================================================================================
 CHANGELOG

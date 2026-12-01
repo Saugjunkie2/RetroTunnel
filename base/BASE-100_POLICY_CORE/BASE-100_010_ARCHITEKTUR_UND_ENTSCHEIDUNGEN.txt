@@ -91,10 +91,13 @@ ZWECK:
                    PLAN, ROLE_DEFAULT - oder NONE, wenn es keinen Wert
                    gibt.
   ZUSTAND          OK, MISSING (die Zeile der Rolle fehlt), INVALID (die
-                   entscheidende Zeile ist ungueltig), PLAN_UNKNOWN (der
-                   laufende Plan des Kunden ist nicht bestimmbar, oder
-                   seine Werte sind nicht lesbar), DB_UNKNOWN (Datenbank
-                   nicht lesbar).
+                   entscheidende Zeile ist ungueltig), PLAN_UNKNOWN (fuer
+                   einen Kunden der Rolle USER: das Merkmal der Ebene PLAN
+                   ist nicht bestimmbar, oder die Plan-Auskunft meldet
+                   seinen laufenden Plan, dessen Werte oder sein
+                   Zusatzvolumen als nicht lesbar oder nicht
+                   bestimmbar), DB_UNKNOWN (die Datenbank ist fuer dieses
+                   Modul nicht lesbar).
   UNBEGRENZT       Der Wert "kein Limit". Ihn kann nur eine VORHANDENE
                    Zeile tragen, und nur bei einem Key, dessen
                    Katalogeintrag es erlaubt (DEC-PO-04).
@@ -117,7 +120,7 @@ ZWECK:
                    Kunden wechselt: Anlage, Claim, Wiederherstellung,
                    Rollenwechsel.
   UEBERBELEGUNG    A groesser als MA oder G groesser als MG - nach einem
-                   gesenkten Wert (DEC-PO-10).
+                   gesunkenen Budget (DEC-PO-10; BASE-100_040 UE-2).
   KONTINGENT       Das Datenvolumen je Quota-Periode (Key
                    max_quota_bytes_per_period).
   KUNDENVERBRAUCH  U: der in einer Periode gebuchte Verbrauch ALLER
@@ -126,10 +129,15 @@ ZWECK:
   KUNDENDECKEL     Die Obergrenze fuer U: Aktiv-Budget mal Kontingent
                    (DEC-PO-11).
   PLAN-PFLICHT     Ein Kunde der Rolle USER ohne gueltigen Plan erreicht
-                   nur die internen Dienste (DEC-PO-18).
+                   nur die internen Dienste (DEC-PO-18; durchgesetzt erst
+                   mit den Nachzuegen, OPEN-PO-07).
   GUELTIGER PLAN   Der Plan der LAUFENDEN BUCHUNG eines Kunden (MOD-010
                    DEC-PL-04). Ohne laufende Buchung ist sein Plan-Stand
                    OHNE PLAN (nie gebucht) oder ABGELAUFEN.
+  MERKMAL DER      Der gespeicherte Zustand der Ebene PLAN:
+  EBENE PLAN       NICHT_EINGERICHTET, EINGERICHTET oder IN_BETRIEB
+                   (DEC-PO-16 h). Erst mit IN_BETRIEB wird die
+                   Plan-Auskunft von MOD-010 befragt.
   AUSKUNFT         Eine der fuenf Antworten dieses Moduls: AW (wirksamer
                    Wert), BA (Budget), AK-2 (Kontingent), AK-1
                    (Plan-Limit), AK-6 (Plan fehlt). AK-1 und AK-2 heissen
@@ -150,26 +158,37 @@ ZWECK:
 ================================================================================
 
   KATALOG-DEFINITION       Datei der Auslieferung, nur lesbar, mit
-                           Pruefsumme. Enthaelt alle Katalogeintraege.
-                           Massgeblich.
-  policy_catalog           Kopie des Katalogs in SQL: fuer Fremdschluessel,
-                           Anzeige und Vergleich; geschrieben nur bei der
-                           Einspielung.
+                           Pruefsumme, je Version in einem eigenen Ordner.
+                           Enthaelt alle Katalogeintraege. Massgeblich ist
+                           die AKTIVE Version (BASE-100_020 Abschnitt 1).
+  policy_catalog           Kopie des Katalogs in SQL: fuer Fremdschluessel
+                           und den Vergleich im Prueflauf; geschrieben nur
+                           bei der Einspielung. Die Anzeige erhaelt die
+                           Katalogangaben ueber die Bibliothek aus der
+                           aktiven Definition (DEC-PO-12).
   policy_role_defaults     Je Key und Rolle genau ein Wert.
   policy_customer_overrides  Je Kunde und Key hoechstens ein Wert.
   policy_plan_values       Je Plan und Key hoechstens ein Wert. Form und
                            Regeln stehen hier fest; angelegt wird die
                            Tabelle mit MOD-010 (DEC-PO-16).
+  policy_plan_level        Das Merkmal der Ebene PLAN: genau eine Zeile,
+                           nur vorwaerts geschrieben (DEC-PO-16 h).
   log_policy_audit         Protokoll aller Schreibvorgaenge und
                            Ablehnungen (nur anfuegend).
   AUFLOESER                Bibliothek und Werkzeug vpn-rights-get aus
                            derselben Quelle; liefert die fuenf Auskuenfte
-                           (BASE-100_030 bis _050).
+                           (BASE-100_030 bis _050) und die Katalogangaben
+                           fuer die Anzeige.
   SCHREIBKERN              Bibliothek und Werkzeug vpn-rights-set
-                           (BASE-100_060).
-  EINSPIELUNG              vpn-rights-seed: gleicht policy_catalog an die
-                           Katalog-Definition an und traegt fehlende
-                           Standards mit ihrem Vorschlag ein.
+                           (BASE-100_060). Er laeuft hinter dem
+                           privilegierten Auftragsweg und am Server - nie
+                           im Prozess des Panels (DEC-PO-13).
+  EINSPIELUNG              vpn-rights-seed: aktiviert eine neue Version der
+                           Katalog-Definition nach ihrer Vorpruefung,
+                           gleicht policy_catalog an, traegt fehlende
+                           Standards mit ihrem Vorschlag ein, loescht die
+                           Werte entfallener Keys und legt das Merkmal der
+                           Ebene PLAN an (BASE-100_060 Abschnitt 6).
   PRUEFLAUF                vpn-rights-check: prueft regelmaessig jeden
                            Standard, jede Ausnahme und jeden Plan-Wert
                            und zaehlt Ueberbelegungen (BASE-100_070).
@@ -228,6 +247,13 @@ DEC-PO-02  DER KATALOG IST TEIL DER AUSLIEFERUNG; SQL FUEHRT EINE KOPIE
     keine Aenderung des Schemas, aber eine Auslieferung. Weicht
     policy_catalog von der Definition ab, gilt die Definition; der
     Zustand heisst DRIFT und wird gemeldet (BASE-100_020 Abschnitt 6).
+    WIRKSAM WIRD EINE NEUE DEFINITION ERST MIT IHRER AKTIVIERUNG: Die
+    Auslieferung legt sie neben die aktive; vpn-rights-seed prueft sie
+    gegen den Bestand, zeigt die Folgen, verlangt die Bestaetigung und
+    die Werte neuer Betreiberwerte, stellt dann Definition und
+    Pruefsumme in EINEM Schritt um und spielt sofort ein (BASE-100_060
+    Abschnitt 6; Gegenpruefung v1.6, F-G100-A-01). Bis dahin gilt die
+    bisherige Definition unveraendert.
 
 DEC-PO-03  DREI EBENEN: AUSNAHME VOR PLAN VOR ROLLE - DIE ERSTE
            VORHANDENE ZEILE ENTSCHEIDET
@@ -295,6 +321,15 @@ DEC-PO-05  EIN FEHLERVERHALTEN: OHNE GUELTIGEN WERT GIBT ES KEINEN WERT
   Folgen: Es gibt keinen Notwert und kein Halten eines frueheren Wertes
     im Speicher: Kein Dienst arbeitet dauernd mit Policy-Werten; jede
     Auskunft liest neu (BASE-100_030 Abschnitt 5).
+    DER PREIS BEIM KONTINGENT (offen ausgewiesen): Fuer ein Limit, das
+    laufend durchgesetzt wird, heisst "kein Wert": Es wird nicht
+    durchgesetzt, solange der Mangel besteht - der Bewerter erhaelt
+    "unbekannt" und schraenkt deshalb niemanden neu ein (hier geht SZ-3
+    dem SZ-2 vor). Fehlt etwa der Standard der Rolle USER fuer
+    max_quota_bytes_per_period oder ist er ungueltig, ist das
+    Kontingent fuer jeden USER ohne Ausnahme und ohne Plan-Wert
+    ausgesetzt, bis der Betreiber ihn eintraegt. Gemeldet wird es
+    sofort (BASE-100_070 Abschnitte 5 und 8).
 
 DEC-PO-06  STANDARDS DER ROLLEN SIND DATEN DES BETREIBERS; DER KATALOG
            TRAEGT NUR DEN VORSCHLAG
@@ -390,32 +425,48 @@ DEC-PO-09  DAS VERBINDUNGSBUDGET WIRD AM GESPEICHERTEN ZUSTAND GEZAEHLT
   Einzelheiten: BASE-100_040.
 
 DEC-PO-10  EIN GESENKTES LIMIT NIMMT NICHTS WEG - ES LAESST NUR NICHTS
-           MEHR ZU
+           MEHR ZU (AUSNAHME: DAS LIMIT EINES PLANS)
   Quelle: D003 T-D003-01, -02 ("wird abgelehnt"); D002 7.6 (der
     Rollenwechsel wird abgelehnt, nicht die Connection gesperrt);
     SM_CONNECTION 5.3 (RESTRICT_PLAN_LIMIT_EXCEEDED: "Plan-Downgrade");
     BASE-080_020 Regel AK-1 (ohne Plan trifft das Plan-Limit eine
-    Connection nie).
-  Lage: Senkt die Verwaltung den Standard einer Rolle oder eine
-    Ausnahme, kann ein Kunde mehr Connections haben, als sein Budget
-    nun erlaubt.
+    Connection nie); Gegenpruefung v1.6, F-G100-B-01.
+  Lage: Senkt die Verwaltung den Standard einer Rolle, eine Ausnahme
+    oder den Wert eines Plans - oder sinkt das Budget, weil ein Plan
+    ablaeuft oder ein anderer folgt -, kann ein Kunde mehr Connections
+    haben, als sein Budget nun erlaubt.
   Optionen: (A) Die Aenderung wird abgelehnt, solange ein Kunde darueber
     liegt. (B) Ueberzaehlige Connections werden eingeschraenkt. (C) Der
     Bestand bleibt; zugelassen wird erst wieder, wenn der Kunde im
     Budget ist.
-  Entscheidung: C. Der Zustand heisst UEBERBELEGUNG. Er ist sichtbar -
-    fuer die Verwaltung und fuer den Kunden -, und der Schreibkern zeigt
-    VOR jeder Verschaerfung, wie viele Kunden sie in diesen Zustand
-    bringt (DEC-PO-13).
+  Entscheidung: C - mit EINER Ausnahme. Der Zustand heisst
+    UEBERBELEGUNG. Er ist sichtbar - fuer die Verwaltung und fuer den
+    Kunden -, und der Schreibkern zeigt VOR jeder Verschaerfung, wie
+    viele Kunden sie in diesen Zustand bringt (DEC-PO-13).
+    AUSNAHME - DAS LIMIT EINES PLANS: Hat das Aktiv-Budget eines Kunden
+    die Herkunft PLAN - sein laufender Plan legt max_active_connections
+    selbst fest -, gilt B: Die Auskunft AK-1 nennt die ueberzaehligen
+    Connections (MOD-010 DEC-PL-15), und der Bewerter schraenkt sie ein.
+    Das trifft den Wechsel in einen kleineren Plan ebenso wie einen
+    Plan-Wert, den die Verwaltung senkt - dann alle Kunden des Plans
+    zugleich; die Vorschau zaehlt sie und verlangt die Bestaetigung
+    (BASE-100_060 FV-2). Hat das Aktiv-Budget die Herkunft OVERRIDE oder
+    ROLE_DEFAULT - auch bei einem Kunden mit Plan, dessen Plan den Key
+    auslaesst -, gilt C.
   Begruendung: A machte den Standard einer Rolle unaenderbar, sobald EIN
-    Kunde darueber liegt. Fuer B fehlen Grund und Auswahl: Das
-    Verzeichnis der Gruende kennt nur das Plan-Limit, und welche
-    Connections "ueberzaehlig" sind, bestimmt allein MOD-010. Die
-    Verwaltung hat fuer den Einzelfall eigene Mittel (Sperren,
-    Einschraenken).
-  Abgrenzung: Die Herabstufung eines PLANS ist ein eigener Fall: Sie
-    fuehrt ueber die Auskunft AK-1 zur Einschraenkung (MOD-010,
-    BASE-080).
+    Kunde darueber liegt. Fuer B fehlen ausserhalb eines Plans Grund und
+    Auswahl: Das Verzeichnis der Gruende kennt nur das Plan-Limit, und
+    welche Connections "ueberzaehlig" sind, bestimmt allein die Regel
+    von MOD-010. Die Verwaltung hat fuer den Einzelfall eigene Mittel
+    (Sperren, Einschraenken). Ein Plan dagegen ist ein Angebot mit
+    seinem Limit: Wer einen kleineren bucht oder dessen Limit sinkt,
+    erhaelt dieses Limit.
+  Folgen: Das Aktiv-Budget hebt und senkt auch den Deckel des
+    Kontingents (DEC-PO-11 b). Ein gesenktes Aktiv-Budget kann deshalb
+    ueber das Kontingent einschraenken: Liegt der Kundenverbrauch der
+    Periode ueber dem neuen Deckel, gelten seine Connections als
+    erschoepft - wie jedes niedrigere Kontingent sofort gilt (D004-E08).
+    Auch das zaehlt die Vorschau (FV-2, QUOTA).
 
 DEC-PO-11  KONTINGENT: DAS LIMIT GILT JE CONNECTION, DER DECKEL JE KUNDE
   Quelle: D004-E04 (gebucht wird je Connection; die Geltung "je
@@ -431,7 +482,9 @@ DEC-PO-11  KONTINGENT: DAS LIMIT GILT JE CONNECTION, DER DECKEL JE KUNDE
        eine Connection, deren gebuchter Verbrauch L erreicht. Praktisch
        betrifft das VIP und MODERATOR - und einen USER nur, solange die
        Plan-Pflicht ausgesetzt ist (DEC-PO-18): Sonst ist er ohne Plan
-       ohnehin eingeschraenkt.
+       ohnehin eingeschraenkt. STAND: Bis zu den Nachzuegen der
+       Plan-Pflicht (OPEN-PO-07) ist kein USER ohne Plan eingeschraenkt;
+       fuer ihn gilt dann a mit dem Standard der Rolle USER.
     b) Zusaetzlich gilt ein DECKEL JE KUNDE: Alle Connections eines
        Kunden zusammen verbrauchen in einer Periode nie mehr als
        Aktiv-Budget mal L. Gezaehlt wird der KUNDENVERBRAUCH - auch der
@@ -459,6 +512,14 @@ DEC-PO-11  KONTINGENT: DAS LIMIT GILT JE CONNECTION, DER DECKEL JE KUNDE
     Summe je Kunde wird bei der Auskunft gebildet und nirgends
     gespeichert. Einzelheiten und die Antwort auf ANF-SC-12:
     BASE-100_050.
+    ERSCHOEPFT HEISST AUF DAUER EINGESCHRAENKT (ausgewiesen): Der Grund
+    RESTRICT_QUOTA_EXHAUSTED finalisiert nach einem Fenster der Settings
+    zu DISABLE_QUOTA_TIMEOUT - nicht wiederherstellbar, mit sofortigem
+    Widerruf (BASE-010_050). Mit dem Deckel trifft das alle
+    Connections eines Kunden zugleich, wenn er frueh in der Periode
+    erschoepft ist und das Fenster kuerzer ist als der Rest der Periode.
+    Ob ein Kontingent der Periode zum Verlust der Connections fuehren
+    soll, entscheiden BASE-010 und BASE-080 (OPEN-PO-08).
 
 DEC-PO-12  FUENF AUSKUENFTE, JEDE GIBT ES GENAU EINMAL
   Quelle: BASE-080_020 Regeln AK-1 bis AK-4 und ANF-PA-02; BASE-080
@@ -466,8 +527,9 @@ DEC-PO-12  FUENF AUSKUENFTE, JEDE GIBT ES GENAU EINMAL
     D003-E07; DEC-ST-09; TRUTH_MODEL 4.2 (Verbraucher lesen nie rohe
     Zeilen).
   Entscheidung:
-    AW    WIRKSAMER WERT je Key und Bezug: Wert, unbegrenzt, Herkunft,
-          Zustand (BASE-100_030).
+    AW    WIRKSAMER WERT je Key und Bezug (Kunde; Rolle; Kunde mit
+          angenommener Rolle; Plan): Wert, unbegrenzt, Herkunft, Zustand
+          (BASE-100_030).
     BA    BUDGET je Kunde: Zaehlungen, Budgets, Ueberbelegung - und die
           Antwort, ob ein bestimmtes Vorhaben zulaessig ist
           (BASE-100_040).
@@ -481,7 +543,12 @@ DEC-PO-12  FUENF AUSKUENFTE, JEDE GIBT ES GENAU EINMAL
           Abschnitt 4a).
     Jede Auskunft ist eine Routine der Bibliothek dieses Moduls. Kein
     Verbraucher liest die Tabellen policy_... selbst, und keiner rechnet
-    eine Auskunft nach.
+    eine Auskunft nach. Auch die Angaben des Katalogs (Name,
+    Beschreibung, Grenzen, "unbegrenzt zulaessig") erhaelt die Anzeige
+    ueber die Bibliothek aus der aktiven Definition - nicht aus
+    policy_catalog. Eine neue Frage eines Nachbarn wird ein neuer Bezug
+    oder eine neue Auskunft mit diesen Eigenschaften: je Frage genau
+    eine Routine.
   Begruendung: Gueltig ist ein Wert nur gegen die Katalog-Definition,
     und die liegt nicht in der Datenbank (DEC-PO-02). Eine Sicht in SQL
     muesste gegen die Kopie pruefen - eine geaenderte Zeile der Kopie
@@ -489,8 +556,10 @@ DEC-PO-12  FUENF AUSKUENFTE, JEDE GIBT ES GENAU EINMAL
     (SZ-9) und prueft selbst.
   Folgen: BASE-080 nennt als Form der Auskuenfte "Sicht oder
     gespeicherte Routine" (Regel AK-3). Erfuellt ist, worauf es dort
-    ankommt: mengenweise, nur festgeschriebene Daten, keine
-    Nebenwirkung. Die Form ist dort nachzuziehen (ANF-PO-04).
+    ankommt: mengenweise, nur festgeschriebene Daten (in der Transaktion
+    einer Zulassung dazu ihre eigenen Schreibvorgaenge, BASE-100_040
+    BP-0), keine Nebenwirkung. Die Form ist dort nachzuziehen
+    (ANF-PO-04).
 
 DEC-PO-13  SCHREIBEN: NUR UEBER DEN SCHREIBKERN, NUR DIE VERWALTUNG,
            IMMER MIT GRUND
@@ -501,6 +570,12 @@ DEC-PO-13  SCHREIBEN: NUR UEBER DEN SCHREIBKERN, NUR DIE VERWALTUNG,
     - WER: die Rolle ADMIN, ueber das Panel oder das Werkzeug; das System
       nur in der Einspielung. MODERATOR liest, schreibt aber nie. Ein
       Kunde aendert kein eigenes Recht.
+    - WO: Der Schreibkern laeuft NICHT im Prozess des Panels. Das Panel
+      reicht einen Vorgang ueber den privilegierten Auftragsweg ein; der
+      Schreibkern schreibt dort als Datenbank-Benutzer system - wie die
+      Stammdaten von MOD-010 (MOD-010_020 ZO-2). Der Webprozess hat auf
+      die Tabellen dieses Moduls nur Leserechte (BASE-100_070
+      Abschnitt 3; Gegenpruefung v1.6, F-G100-A-08).
     - WIE: Pruefung gegen den Katalog, dann Schreiben und Protokoll in
       einer Transaktion. Ablehnen statt berichtigen.
     - GRUND: Jeder Schreibvorgang traegt einen Grund.
@@ -525,7 +600,9 @@ DEC-PO-14  EINE AUSNAHME GEHOERT ZUM KUNDEN UND UEBERDAUERT EINEN
   Entscheidung: A - mit zwei Pflichten: Die Vorpruefung des
     Rollenwechsels zeigt jede Ausnahme des Kunden mit dem wirksamen Wert
     vorher und nachher, und die Budgetpruefung rechnet mit den Werten
-    der Zielrolle EINSCHLIESSLICH der Ausnahmen (BASE-100_040 ZL-4).
+    der Zielrolle EINSCHLIESSLICH der Ausnahmen (BASE-100_040 ZL-4;
+    Auskunft AW mit dem Bezug CUSTOMER AS ROLE, BASE-100_030 Abschnitt
+    1).
   Begruendung: Eine Ausnahme ist eine Aussage des Betreibers ueber
     diesen Kunden. B wuerde auch die strenge Ausnahme loeschen, die
     nach einem Vorfall gesetzt wurde - der Kunde erhielte mit dem
@@ -536,7 +613,8 @@ DEC-PO-14  EINE AUSNAHME GEHOERT ZUM KUNDEN UND UEBERDAUERT EINEN
     dabei nichts. Die Buchungen eines Kunden enden, wenn die Zielrolle
     nicht USER ist (MOD-010 DEC-PL-12). Wechselt ein Kunde IN die Rolle
     USER, hat er zunaechst keinen laufenden Plan: Nach DEC-PO-18 ist er
-    dann eingeschraenkt, bis fuer ihn ein Plan gebucht ist. Die
+    dann eingeschraenkt, bis fuer ihn ein Plan gebucht ist (sobald die
+    Plan-Pflicht durchgesetzt wird, DEC-PO-18 c). Die
     Vorpruefung des Rollenwechsels zeigt das (ANF-PO-04 g).
 
 DEC-PO-15  DIE ZWEI VERBINDUNGSLIMITS DER SETTINGS GEHEN IN DIESES MODUL
@@ -556,6 +634,8 @@ DEC-PO-15  DIE ZWEI VERBINDUNGSLIMITS DER SETTINGS GEHEN IN DIESES MODUL
     Damit erlaubt kein Setting mehr einen Wert je Kunde. Das Setting
     vpn_disabled_connection_buffer bleibt ein Setting (D003-E06: "global,
     Systemverhalten, nicht Kundenrecht"); Eigentuemer ist dieses Modul.
+    Als Eigentuemer verlangt es den Notwert 0 - den strengsten Wert
+    (BASE-100_040 BU-4; ANF-PO-05 b).
 
 DEC-PO-16  PLAENE: DIESES MODUL LEGT DIE NAHTSTELLE FEST, NICHT DEN PLAN
   Quelle: D003-E03 d und -E04; DOMAIN_MODEL 6.8 (Grundarchitektur der
@@ -580,16 +660,31 @@ DEC-PO-16  PLAENE: DIESES MODUL LEGT DIE NAHTSTELLE FEST, NICHT DEN PLAN
        f);
     g) dass dieses Modul den Plan eines Kunden nicht selbst bestimmt:
        WELCHER Plan fuer ihn jetzt gilt und wo er steht, liefert die
-       Plan-Auskunft von MOD-010 (dort DEC-PL-14).
+       Plan-Auskunft von MOD-010 (dort DEC-PL-14);
+    h) OB die Ebene PLAN befragt wird, sagt ein GESPEICHERTES MERKMAL
+       dieses Moduls (policy_plan_level): NICHT_EINGERICHTET,
+       EINGERICHTET (Plan-Werte duerfen geschrieben werden) oder
+       IN_BETRIEB (die Plan-Auskunft wird befragt). Es laeuft nur
+       vorwaerts, wird nur ueber den Schreibkern mit Grund und Protokoll
+       gesetzt - von der Einrichtung von MOD-010 (MOD-010_070 EB-2) -
+       und ist kein Schalter der Plan-Pflicht (DEC-PO-18 c). Ist es nicht
+       bestimmbar, gilt fuer jeden Kunden der Rolle USER PLAN_UNKNOWN -
+       nie "kein Plan" (BASE-100_050 NP-9).
     Alles andere - die Tabelle der Plaene, ihre Namen, Laufzeit, Preis,
     Buchung, Wechsel, Auffuellen - gehoert MOD-010.
   STAND (2026-11-24): MOD-010 ist begonnen. Nach seinem Planmodell ist
     der Plan eines Kunden der Plan seiner LAUFENDEN BUCHUNG; das Feld
     plan_id am Kunden entfaellt (MOD-010 DEC-PL-04).
-  Folgen: Solange MOD-010 nicht in Betrieb ist, gibt es keine Buchung:
-    Kein Kunde hat einen laufenden Plan - das ist bekannt, nicht
-    unbekannt. Einzelheiten und der Verbleib der sieben Fragen:
-    BASE-100_050 Abschnitt 6.
+  Begruendung zu h: Am Merkmal haengt, ob "kein Plan" bekannt oder
+    unbekannt ist. Leitete eine Umsetzung den Zustand aus etwas
+    Stoerbarem ab - einer vorhandenen Tabelle, einer lesbaren Antwort -,
+    wuerde aus einer Stoerung das bekannte "kein Plan", und jeder USER
+    fiele zugleich unter die Plan-Pflicht (Gegenpruefung v1.6,
+    F-G100-A-02, F-G100-B-03).
+  Folgen: Solange das Merkmal nicht IN_BETRIEB sagt, wird keine Buchung
+    befragt: Kein Kunde hat einen laufenden Plan - das ist bekannt, nicht
+    unbekannt, weil das Merkmal es sagt. Einzelheiten und der Verbleib
+    der sieben Fragen: BASE-100_050 Abschnitt 6.
 
 DEC-PO-17  WER WELCHEN WERT SIEHT
   Quelle: D003-E07 und R-03 (wirksamer Wert MIT Quelle, sonst
@@ -632,7 +727,11 @@ DEC-PO-18  PLAN-PFLICHT: EIN USER OHNE GUELTIGEN PLAN ERREICHT NUR DIE
        an einem Key (SZ-5): Die Pflicht haengt daran, WER einen Plan
        tragen kann, und ist kein Wert des Katalogs.
     c) DIE REGEL GILT OHNE SCHALTER, vom ersten Tag an. Dieses Modul
-       kennt keinen Weg, sie abzustellen.
+       kennt keinen Weg, sie abzustellen. STAND: DURCHGESETZT wird sie
+       erst, wenn BASE-010 die zwei Gruende, BASE-080 die Bedingung und
+       BASE-090 die Quelle PLAN_REQUIRED fuehren (OPEN-PO-07; BASE-100_080
+       Abschnitt 6a). Bis dahin ist jeder USER ohne Plan im Internet -
+       mit den Werten der Rolle USER.
     d) Dieses Modul sagt dem Bewerter, WEN die Pflicht trifft und mit
        welchem Plan-Stand (Auskunft AK-6); es schraenkt nichts selbst
        ein (PO-45). Die Gruende heissen RESTRICT_PLAN_MISSING (nie
@@ -653,17 +752,27 @@ DEC-PO-18  PLAN-PFLICHT: EIN USER OHNE GUELTIGEN PLAN ERREICHT NUR DIE
     auslaesst (DEC-PO-16 b) und was ein eingeschraenkter USER behaelt -
     etwa die Zahl seiner Connections.
   Folgen: Plaene gibt es erst mit MOD-010. BIS DAHIN traegt kein Kunde
-    einen Plan - jeder USER ist nach dieser Regel eingeschraenkt; ins
-    Internet kommen VIP, MODERATOR und ADMIN. Will der Betreiber in
+    einen Plan - jeder USER faellt unter diese Regel (eingeschraenkt,
+    sobald sie durchgesetzt wird; STAND unter c); ins Internet kommen
+    VIP, MODERATOR und ADMIN. Will der Betreiber in
     dieser Zeit Kunden der Rolle USER ins Internet lassen, setzt er die
     Bedingung beim Bewerter ausdruecklich aus - mit dem Eingriff "Quelle
     nicht eingerichtet" von BASE-080 (dort AK-5: Bestaetigung, Urheber,
     Grund und eine Dauermeldung, solange er gilt). Die Quelle
     PLAN_REQUIRED ist dort angefordert (ANF-PO-04 g). Endet die
     Aussetzung, trifft die Regel alle USER ohne gueltigen Plan zugleich:
-    AK-6 nennt sie vorher, und der Bewerter meldet eine grosse Zahl von
-    Einschraenkungen in einem Lauf (BASE-080_020;
-    vpn_policy_eval_restrict_alert_per_run).
+    AK-6 nennt sie vorher, das Ende der Aussetzung verlangt die Vorschau
+    dieser Zahl und ihre Bestaetigung (ANF-PO-04 h), und der Bewerter
+    meldet eine grosse Zahl von Einschraenkungen in einem Lauf
+    (BASE-080_020; vpn_policy_eval_restrict_alert_per_run).
+    WEITERE FOLGE (ausgewiesen): Bleibt ein USER ohne gueltigen Plan,
+    werden seine Connections nach einer Frist freigegeben - die zwei
+    Gruende finalisieren wie RESTRICT_EXPIRY_PASSED zu nicht
+    wiederherstellbaren Gruenden mit sofortigem Widerruf (MOD-010
+    DEC-PL-10, Vorschlag 30 bzw. 90 Tage; ANF-PO-02 f). Das geht ueber
+    den Wortlaut "quasi wie restricted" (BM-0028) hinaus; entschieden
+    hat es der Hauptarchitekt in MOD-010 (BM-0029), und es wird dem
+    Betreiber mit dieser Fassung zur Kenntnis gegeben.
   Einzelheiten: BASE-100_050 Abschnitte 4a und 6.
 
 ================================================================================
@@ -706,6 +815,7 @@ DEC-PO-18  PLAN-PFLICHT: EIN USER OHNE GUELTIGEN PLAN ERREICHT NUR DIE
     Kontingent ohne Plan                               -> DEC-PO-11
   Vom Betreiber am 2026-11-24 entschieden (BM-0027):
     USER ohne gueltigen Plan                           -> DEC-PO-18
+  Dem Hauptarchitekten uebertragen (BM-0027), hier entschieden:
     Datenvolumen der Rollen (bisher offen)             -> BASE-100_070
                                                           Abschnitt 1
   Dem Hauptarchitekten uebertragen (BM-0029), in MOD-010 entschieden:

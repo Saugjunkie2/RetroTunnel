@@ -33,7 +33,9 @@ ZWECK:
     Bedeutung        Wie viele Connections ein Kunde zugleich nutzbar
                      oder eingeschraenkt halten darf. Ein groesserer Wert
                      laesst mehr Connections zu - und hebt den Deckel
-                     seines Kontingents.
+                     seines Kontingents. Ein kleinerer senkt beides; mit
+                     der Herkunft PLAN schraenkt er ueberzaehlige
+                     Connections ein (DEC-PO-10).
 
   max_connection_creates_per_hour
     Eigentuemer      BASE-100
@@ -60,9 +62,13 @@ ZWECK:
     Kunde sieht ihn  ja
     Vorschau zaehlt  QUOTA
     Bedeutung        Wie viel Datenvolumen (beide Richtungen zusammen)
-                     eine Connection des Kunden in einer Quota-Periode
-                     verbrauchen darf; alle Connections zusammen
-                     hoechstens das Aktiv-Budget mal diesen Wert.
+                     in einer Quota-Periode verbraucht werden darf. OHNE
+                     PLAN und mit einem Plan der Geltung DEDICATED: je
+                     Connection des Kunden - alle Connections zusammen
+                     hoechstens das Aktiv-Budget mal diesen Wert. Mit
+                     einem Plan der Geltung SHARED: alle Connections des
+                     Kunden zusammen (BASE-100_050 KQ-1, NP-5). Eine
+                     Ausnahme folgt der Geltung des laufenden Plans.
 
   Zahl: 3 Keys.
 
@@ -86,9 +92,11 @@ ZWECK:
        Betreiber hat die Wahl diesem Modul ueberlassen.
        USER: 100 GB je Connection und Periode (10 hoch 11 Bytes) - mit
        dem Aktiv-Budget 2 zusammen hoechstens 200 GB je Kunde. Der Wert
-       gilt fuer einen Plan, der den Key auslaesst - und fuer Kunden
-       ohne Plan, solange der Betreiber die Plan-Pflicht ausgesetzt hat
-       (DEC-PO-18).
+       gilt fuer einen Plan der Geltung DEDICATED, der den Key
+       auslaesst - und fuer Kunden ohne Plan, solange der Betreiber die
+       Plan-Pflicht ausgesetzt hat (DEC-PO-18) oder sie noch nicht
+       durchgesetzt wird (OPEN-PO-07). Ein Plan der Geltung SHARED legt
+       den Wert selbst fest (BASE-100_050 NP-5).
        VIP und MODERATOR: unbegrenzt. 00_MANIFEST 4.2 nennt fuer beide
        ausser der Zahl der Connections keine Grenze ("Kein
        Speed/BW-Limit").
@@ -142,16 +150,22 @@ ZWECK:
   Verbraucher (DEC-PO-12). Sie laufen am Server als root.
 
   vpn-rights-get    AUFLOESER. Liefert die fuenf Auskuenfte
-                    maschinenlesbar: AW fuer Kunden oder Rollen (mit
-                    --all: alle Keys), BA fuer einen Kunden, AK-2, AK-1
-                    und AK-6 fuer Connections. Mit --explain zeigt es je
-                    Key die Zeilen aller drei Ebenen und welche
-                    entschieden hat. Nur lesend.
+                    maschinenlesbar: AW fuer Kunden, Rollen, Kunden mit
+                    angenommener Rolle (--as-role) oder Plaene (--plan;
+                    mit --all: alle Keys), BA fuer einen Kunden, AK-2,
+                    AK-1 und AK-6 fuer Connections; mit --catalog die
+                    Katalogangaben der aktiven Version. Mit --explain
+                    zeigt es je Key die Zeilen aller drei Ebenen und
+                    welche entschieden hat. Nur lesend.
   vpn-rights-set    SCHREIBKERN. Ein Vorgang mit einer oder mehreren
-                    Aenderungen (BASE-100_060 Abschnitt 2). Mit
+                    Aenderungen (BASE-100_060 Abschnitt 2), auch ein
+                    Schritt des Merkmals der Ebene PLAN (SK-11). Mit
                     --preview: nur die Vorschau der Folgen.
-  vpn-rights-seed   EINSPIELUNG (BASE-100_060 Abschnitt 6). Mit --check:
-                    nur die Vorpruefung, ohne zu schreiben.
+  vpn-rights-seed   EINSPIELUNG UND AKTIVIERUNG (BASE-100_060 Abschnitt
+                    6). Mit --activate <Version>: Vorpruefung,
+                    Bestaetigung, Umstellen, Einspielen. Mit --check
+                    [--candidate <Version>]: nur die Vorpruefung, ohne zu
+                    schreiben.
   vpn-rights-check  PRUEFLAUF (Abschnitt 4).
 
   ERGEBNISCODES (fuer alle vier gleich; wie BASE-090_070):
@@ -171,11 +185,20 @@ ZWECK:
 ================================================================================
 
   /usr/local/bin/vpn-rights-get, -set, -seed, -check
-  /usr/local/share/retrotunnel/rights/catalog.json     Katalog-Definition
-  /usr/local/share/retrotunnel/rights/catalog.sha256   ihre Pruefsumme
-        beide root:root 0644, Teil der Auslieferung; der Ordner ist fuer
-        niemanden ausser root schreibbar
+  /usr/local/share/retrotunnel/rights/versions/<Version>/catalog.json
+        Katalog-Definition einer Version
+  /usr/local/share/retrotunnel/rights/versions/<Version>/catalog.sha256
+        ihre Pruefsumme
+        beide root:root 0644, Teil der Auslieferung; je Version ein neuer
+        Ordner, nie ueberschrieben; fuer niemanden ausser root schreibbar
+  /usr/local/share/retrotunnel/rights/current
+        Zeiger auf den Ordner der AKTIVEN Version (symbolischer Verweis);
+        umgestellt allein von vpn-rights-seed in einem Schritt: neuer
+        Verweis, dann Umbenennen ueber den alten (BASE-100_060 ES-4)
   /run/retrotunnel/rights/                              root:root 0755
+  /run/retrotunnel/rights/seed.lock                     Sperre der
+        Einspielung (exklusiv: vpn-rights-seed; geteilt: der Schreibkern;
+        BASE-100_060 ES-0)
   /run/retrotunnel/rights/status-rights-check.json     Status des
         Prueflaufs (root:root 0644; ersetzt als Ganzes)
 
@@ -190,7 +213,8 @@ ZWECK:
 
   SETTINGS DIESES MODULS (Betriebsparameter; bei BASE-090 gefuehrt bzw.
   anzumelden, ANF-PO-05):
-    vpn_disabled_connection_buffer   INT 0..20 | Vorschlag 2 | Notwert 2 |
+    vpn_disabled_connection_buffer   INT 0..20 | Vorschlag 2 | Notwert 0
+                                     (verlangt, ANF-PO-05 b; heute 2) |
                                      kleiner ist strenger | wirkt sofort
                                      (BASE-090_060 Abschnitt 5.1;
                                      Eigentuemer jetzt BASE-100)
@@ -198,6 +222,11 @@ ZWECK:
                                      Notwert 300 | ohne Richtung (der
                                      Takt aendert nur, wie schnell ein
                                      Mangel gemeldet wird) | wirkt sofort
+                                     | STAND: bei BASE-090 noch nicht
+                                     gefuehrt (ANF-PO-05 c); bis dahin
+                                     ist jedes Raster des Zeitgebers
+                                     faellig (60 s), und PZ-3 rechnet mit
+                                     300 s
 
   RECHTE IN DER DATENBANK
   Tabelle                    radius  webpanel                system
@@ -205,11 +234,14 @@ ZWECK:
   policy_catalog             -       SELECT                  alle (nur die
                                                              Einspielung
                                                              schreibt)
-  policy_role_defaults       -       SELECT, INSERT, UPDATE  alle
-  policy_customer_overrides  -       SELECT, INSERT, UPDATE, alle
-                                     DELETE
-  policy_plan_values         -       mit MOD-010             alle
-  log_policy_audit           -       SELECT, INSERT          SELECT,
+  policy_role_defaults       -       SELECT                  alle
+  policy_customer_overrides  -       SELECT                  alle
+  policy_plan_values         -       SELECT                  alle
+  policy_plan_level          -       SELECT                  alle (nur
+                                                             Schreibkern
+                                                             und
+                                                             Einspielung)
+  log_policy_audit           -       SELECT                  SELECT,
                                                              INSERT;
                                                              DELETE nur
                                                              der
@@ -220,17 +252,23 @@ ZWECK:
   DR-1  Der Benutzer radius hat auf keine dieser Tabellen Zugriff
         (BASE-000_010 Abschnitt 2). Die Anmeldung fragt kein Recht ab
         (SZ-9).
-  DR-2  Das Panel schreibt policy_catalog nicht und loescht keinen
-        Standard. BASE-000_010 gibt dem Panel heute auf policy_... alle
-        vier Rechte; die Einengung ist beantragt (ANF-PO-01).
-  DR-3  Rechte in der Datenbank koennen "nur ueber den Schreibkern"
-        nicht erzwingen: Das Panel haelt die Rechte, die der Schreibkern
-        in seinem Prozess braucht. Deshalb die Erkennung nach
-        BASE-100_060 Abschnitt 8.
-  DR-4  Die Auskuenfte LESEN ausserdem web_customers (Rolle, Plan),
-        vpn_connections (Kunde, Status, Widerruf, Verbrauch, Periode,
-        Anlagezeit) und log_quota_period. Diese Tabellen gehoeren
-        BASE-010 und BASE-070; BASE-100 schreibt sie nie.
+  DR-2  Das Panel schreibt keine Tabelle dieses Moduls. BASE-000_010 gibt
+        dem Panel heute auf policy_... alle vier Rechte und auf log_...
+        keines; die Einengung auf SELECT - und SELECT auf
+        log_policy_audit fuer den Verlauf - ist beantragt (ANF-PO-01 b).
+  DR-3  Der Schreibkern laeuft hinter dem privilegierten Auftragsweg als
+        system und am Server als root (BASE-100_060 SR-5) - nie im
+        Prozess des Panels. Fuer system und root koennen Rechte in der
+        Datenbank "nur ueber den Schreibkern" dennoch nicht erzwingen;
+        deshalb die Erkennung nach BASE-100_060 Abschnitt 8.
+  DR-4  Die Auskuenfte LESEN ausserdem web_customers (Rolle; die Pruefung
+        BA sperrt die Zeile, BASE-100_040 BP-1), vpn_connections (Kunde,
+        Status, Widerruf, Verbrauch, Periode, Anlagezeit; die Pruefung BA
+        liest sperrend, BP-3), log_quota_period und - ueber die
+        Plan-Auskunft - die Tabellen von MOD-010; der Schreibkern sperrt
+        fuer einen Plan-Wert die Zeile des Plans (BASE-100_060 SK-6).
+        Diese Tabellen gehoeren BASE-010, BASE-070 und MOD-010; BASE-100
+        schreibt sie nie (BASE-100_080 Abschnitt 4).
 
 ================================================================================
 4) PRUEFLAUF
@@ -241,7 +279,8 @@ ZWECK:
 
   PC-1  Katalog-Definition laden und pruefen (BASE-100_020 Abschnitt 6).
   PC-2  Ist die Datenbank lesbar: die Kopie policy_catalog Feld fuer Feld
-        mit der Definition vergleichen (OK oder DRIFT).
+        mit der aktiven Definition vergleichen (OK oder DRIFT); aktive
+        gegen eingespielte Version (BASE-100_020 Abschnitt 6).
   PC-3  STANDARDS: Fuer jeden Key und jede der vier Rollen ist die Zeile
         vorhanden und gueltig.
   PC-4  AUSNAHMEN UND PLAN-WERTE: Jede Zeile ist gueltig, und ihr Bezug
@@ -249,9 +288,13 @@ ZWECK:
   PC-5  Zeilen zu Namen, die der Katalog nicht kennt, melden.
   PC-6  Je Zeile der drei Ebenen Wert und Zeitpunkt mit dem juengsten
         Protokolleintrag vergleichen (BASE-100_060 UW-2).
-  PC-7  WIDERSPRUECHE (ueber die Plan-Auskunft von MOD-010): Kunden mit
-        einer laufenden oder kuenftigen Buchung, die nicht die Rolle
-        USER tragen; Kunden, deren laufender Plan nicht bestimmbar ist.
+  PC-7  WIDERSPRUECHE (ueber die Plan-Auskunft von MOD-010, wenn das
+        Merkmal IN_BETRIEB sagt): Kunden mit einer laufenden oder
+        kuenftigen Buchung, die nicht die Rolle USER tragen; Kunden,
+        deren laufender Plan nicht bestimmbar ist.
+  PC-7a MERKMAL DER EBENE PLAN: genau eine gueltige Zeile; ihr Zustand
+        ist nicht hinter den juengsten Eintrag PLAN_LEVEL im Protokoll
+        zurueckgegangen.
   PC-8  UEBERBELEGUNG: die Auskunft BA (als Auskunft, ohne Sperre) fuer
         alle Kunden, abschnittsweise; die ueberbelegten zaehlen.
   PC-9  Status schreiben, Ereignisse melden (Abschnitt 5).
@@ -260,7 +303,8 @@ ZWECK:
     und Zustand des Katalogs, Zustand der Datenbank, je Key und Rolle der
     Zustand des Standards, je Key die Zahl der Ausnahmen, die Liste der
     ungueltigen Zeilen, die Liste der Zeilen ohne Protokoll, die Zahl der
-    ueberbelegten Kunden, die Zahl der Kunden im Zustand PLAN_UNKNOWN
+    ueberbelegten Kunden, das Merkmal der Ebene PLAN, die aktive und die
+    eingespielte Version, die Zahl der Kunden im Zustand PLAN_UNKNOWN
     und die Zahl der Kunden der Rolle USER ohne gueltigen Plan -
     getrennt nach "nie gebucht" und "abgelaufen".
   PZ-1  Der Prueflauf aendert keinen Wert und keine Zeile.
@@ -283,9 +327,16 @@ ZWECK:
     RIGHTS_INVALID_RANGE          Wert ausserhalb der Grenzen
     RIGHTS_UNLIMITED_NOT_ALLOWED  NULL bei einem Key, der "unbegrenzt"
                                   nicht erlaubt
-    RIGHTS_PLAN_UNKNOWN           laufender Plan nicht bestimmbar oder
-                                  seine Werte nicht lesbar
-    RIGHTS_DB_UNREADABLE          Datenbank nicht lesbar
+    RIGHTS_PLAN_UNKNOWN           laufender Plan, seine Werte oder sein
+                                  Zusatzvolumen nicht lesbar oder nicht
+                                  bestimmbar
+    RIGHTS_PLAN_LEVEL_UNKNOWN     Merkmal der Ebene PLAN nicht
+                                  bestimmbar (Zustand PLAN_UNKNOWN)
+    RIGHTS_SCOPE_VALUE_MISSING    geteiltes Kontingent ohne eigenen Wert
+                                  des Plans (Zustand INVALID;
+                                  BASE-100_050 NP-5)
+    RIGHTS_DB_UNREADABLE          Datenbank fuer dieses Modul nicht
+                                  lesbar
   GRUENDE EINES GESCHEITERTEN AUFRUFS:
     RIGHTS_UNKNOWN_KEY, RIGHTS_CATALOG_UNREADABLE
 
@@ -297,7 +348,18 @@ ZWECK:
                                       vorgefundenen Wert)
     RIGHTS_PLAN_UNKNOWN        ALERT  der laufende Plan eines Kunden ist
                                       nicht bestimmbar, oder seine Werte
-                                      sind nicht lesbar
+                                      oder sein Zusatzvolumen sind nicht
+                                      lesbar
+    RIGHTS_PLAN_LEVEL_UNKNOWN  ALERT  das Merkmal der Ebene PLAN ist nicht
+                                      bestimmbar oder gegen das
+                                      Protokoll zurueckgegangen (EIN
+                                      Ereignis, nicht eines je Kunde)
+    RIGHTS_DB_UNREADABLE       ALERT  die Datenbank ist fuer dieses Modul
+                                      nicht lesbar
+    RIGHTS_UNKNOWN_KEY         ALERT  ein Aufruf nannte einen Namen, der
+                                      kein Key ist (Fehler des Programms)
+    RIGHTS_SEED_PENDING        ALERT  die aktive Version ist nicht
+                                      eingespielt (BASE-100_060 ES-7)
     RIGHTS_ROLE_PLAN_MISMATCH  ALERT  fuer einen Kunden, der nicht USER
                                       ist, gibt es eine Buchung
     RIGHTS_UNKNOWN_ROW         ALERT  Zeile zu einem Namen, den der
@@ -315,9 +377,21 @@ ZWECK:
     RIGHTS_RESOLVED            INFO   ein zuvor gemeldeter Zustand ist
                                       behoben
 
+  ER-0  WER MELDET: Zustaende von Werten und Zeilen (MISSING, INVALID,
+        PLAN_UNKNOWN, Zeilen ohne Protokoll, unbekannte Keys,
+        Widersprueche, das Merkmal) meldet allein der PRUEFLAUF; sein
+        Status ist der gemeinsame Ort, an dem Eintritt, Fortdauer und
+        Ende festgehalten sind. Eine Auskunft liefert den Zustand ihrem
+        Verbraucher (ER-4) und meldet selbst nur, was ihren Aufruf
+        scheitern laesst (RIGHTS_DB_UNREADABLE, RIGHTS_UNKNOWN_KEY,
+        RIGHTS_CATALOG_UNREADABLE) - je Prozess begrenzt nach ER-1. Eine
+        Zulassung meldet RIGHTS_ADMISSION_BLOCKED (BASE-100_040 BZ-6).
   ER-1  BEGRENZT: Ein Zustand, der andauert, wird je Key, Bezug und
         Ereignis beim Eintritt gemeldet und danach hoechstens einmal je
-        policy_check_interval_seconds - nicht bei jeder Auskunft.
+        policy_check_interval_seconds - nicht bei jeder Auskunft. EINE
+        URSACHE, EIN ALARM: Bezug eines Mangels am Standard ist die
+        ROLLE, nicht jeder ihrer Kunden; ein nicht bestimmbares Merkmal
+        ist ein Ereignis, nicht eines je Kunde der Rolle USER.
   ER-2  DER EINTRITT GEHT NIE VERLOREN: Das erste Ereignis eines neuen
         Zustands wird nicht unterdrueckt.
   ER-3  DAS ENDE WIRD GEMELDET (RIGHTS_RESOLVED), damit ein Alarm
@@ -338,10 +412,11 @@ ZWECK:
   ohne eine Tabelle selbst zu deuten:
 
   FUER DIE VERWALTUNG, je Kunde und Key (D003-E07):
-    - Name und Beschreibung des Keys (aus dem Katalog)
+    - Name und Beschreibung des Keys (aus der aktiven
+      Katalog-Definition, ueber die Bibliothek)
     - der wirksame Wert: eine Zahl, ja/nein oder "unbegrenzt"
     - die Herkunft: Standard der Rolle, Plan oder Ausnahme - als
-      Kennzeichen "(Standard)" bzw. "(individuell)"
+      Kennzeichen "(Standard)", "(Plan)" bzw. "(individuell)"
     - der Standard der Rolle daneben (was ohne Ausnahme gaelte)
     - bei einer Ausnahme: seit wann, von wem, warum
     - der Zustand, wenn er nicht OK ist
@@ -391,22 +466,28 @@ ZWECK:
         der Betreiberwerte meldet der Prueflauf fuer JEDEN Key und JEDE
         Rolle OK. Vorher ist die Einrichtung nicht abgeschlossen: Fuer
         die Kunden einer Rolle ohne Standard unterbleibt jede Zulassung,
-        und ihre Bewertung bleibt "unbekannt".
+        und ihre Bewertung bleibt "unbekannt". Dasselbe gilt fuer jede
+        spaetere AKTIVIERUNG einer neuen Version: Neue Betreiberwerte
+        gibt der Betreiber in der Aktivierung ein (BASE-100_060 ES-3).
   EB-2  "UNBEGRENZT" IST EINE ENTSCHEIDUNG, KEIN AUSLASSEN: Will der
         Betreiber einer Rolle kein Kontingent setzen, traegt er
         ausdruecklich "unbegrenzt" ein.
   EB-3  SETTINGS ZUERST: Die Auskunft BA braucht den Puffer. Die
         Einspielung der Settings (BASE-090) geht der Einrichtung dieses
         Moduls voraus.
-  EB-4  KEIN PLAN OHNE MOD-010: Solange MOD-010 nicht in Betrieb ist,
-        gibt es keine Buchung und keinen Wert der Ebene PLAN (Prueflauf,
-        PC-4, PC-7).
+  EB-4  KEIN PLAN OHNE MERKMAL: Die Einrichtung dieses Moduls legt das
+        Merkmal der Ebene PLAN mit NICHT_EINGERICHTET an (BASE-100_060
+        ES-5 d). Plan-Werte gibt es erst ab EINGERICHTET, Buchungen
+        werden erst ab IN_BETRIEB befragt; beide Schritte setzt die
+        Einrichtung von MOD-010 ueber den Schreibkern (SK-11; MOD-010_070
+        EB-2). Der Prueflauf prueft das Merkmal (PC-7a).
 
-  HINWEIS ZUR PLAN-PFLICHT (DEC-PO-18): Solange MOD-010 nicht in Betrieb
-  ist, kommt kein Kunde der Rolle USER ins Internet - ausser der
-  Betreiber hat die Bedingung beim Bewerter ausdruecklich ausgesetzt
-  (BASE-080 AK-5). Das ist keine Pruefung dieser Einrichtung, sondern
-  die Folge der Regel.
+  HINWEIS ZUR PLAN-PFLICHT (DEC-PO-18): Solange das Merkmal nicht
+  IN_BETRIEB sagt, kommt kein Kunde der Rolle USER ins Internet, sobald
+  die Plan-Pflicht durchgesetzt wird (OPEN-PO-07) - ausser der Betreiber
+  hat die Bedingung beim Bewerter ausdruecklich ausgesetzt (BASE-080
+  AK-5). Bis zu diesen Nachzuegen ist jeder USER im Internet. Das ist
+  keine Pruefung dieser Einrichtung, sondern die Folge der Regel.
 
 ================================================================================
 8) VERHALTEN BEI STOERUNGEN (UEBERBLICK)
@@ -431,13 +512,28 @@ ZWECK:
   Laufender Plan oder          PLAN_UNKNOWN fuer diesen Kunden: Der
   Plan-Stand nicht lesbar      Bewerter oeffnet nichts und schraenkt
   oder nicht bestimmbar        deshalb nichts ein
+  Zusatzvolumen nicht lesbar   AK-2 PLAN_UNKNOWN nur, wo es das Ergebnis
+                               aendern kann (BASE-100_050 KQ-8)
+  Merkmal der Ebene PLAN       PLAN_UNKNOWN fuer jeden Kunden der Rolle
+  nicht bestimmbar             USER, ausser wo eine Ausnahme entscheidet;
+                               andere Rollen unberuehrt; gemeldet; der
+                               Betreiber stellt die Zeile aus Sicherung
+                               und Protokoll wieder her
+  Kontingent ohne Wert         nicht durchgesetzt, solange der Mangel
+  (Standard fehlt oder ist     besteht - niemand wird neu eingeschraenkt
+  ungueltig)                   (DEC-PO-05, Preis); gemeldet
+  Aktive Version nicht         neue Keys MISSING, sonst wie zuvor;
+  eingespielt                  gemeldet; der naechste vpn-rights-seed
+                               vollendet (BASE-100_060 ES-7)
   Katalog-Kopie weicht ab      es gilt die Definition; die Einspielung
                                stellt her
   Katalog-Definition           nichts wird aufgeloest oder geschrieben;
   unbrauchbar                  nichts wird zugelassen; neue Auslieferung
                                noetig
+  Puffer ungueltig             Notwert der Settings (verlangt 0,
+                               ANF-PO-05 b): kein Recht aus der Stoerung
   Puffer nicht aufloesbar      das Gesamt-Budget hat keinen Wert:
-                               Anlage, Claim und Rollenwechsel
+  (Settings unbrauchbar)       Anlage, Claim und Rollenwechsel
                                unterbleiben
   Schreibvorgang scheitert     nichts geaendert; Ablehnung protokolliert
   mittendrin                   (BASE-100_060 ZS-2)

@@ -14,13 +14,26 @@ ZWECK:
 1) VERTRAG DER AUSKUNFT AW (WIRKSAMER WERT)
 ================================================================================
 
-  AUFRUF: eine Liste von Keys und eine Liste von Bezuegen.
+  AUFRUF: eine Liste von Keys, eine Liste von Bezuegen und - wahlweise -
+    der Zeitpunkt "jetzt" (Datenbankzeit; ohne Angabe der Beginn des
+    Aufrufs).
     Bezug CUSTOMER   ein Kunde: Ebenen AUSNAHME, PLAN (nur Rolle USER mit
                      laufendem Plan), ROLLE
     Bezug ROLE       eine Rolle: nur die Ebene ROLLE. Diesen Bezug hat
                      eine Connection OHNE Kunden; fuer sie gilt der
                      Standard ihrer eigenen Rolle
                      (vpn_connections.access_role).
+    Bezug CUSTOMER   ein Kunde mit einer ANGENOMMENEN Rolle: Ebenen
+    AS ROLE          AUSNAHME, PLAN (nur wenn die angenommene Rolle USER
+                     ist und der Kunde einen laufenden Plan hat), ROLLE
+                     der angenommenen Rolle. Fuer Vorpruefung und
+                     Budgetpruefung eines Rollenwechsels (DEC-PO-14;
+                     BASE-100_040 ZL-4).
+    Bezug PLAN       ein Plan, ohne Kunden: die Ebene PLAN dieses Plans,
+                     sonst die Ebene ROLLE der Rolle USER - was ein USER
+                     mit diesem Plan ohne Ausnahme haette. Fuer das
+                     Angebot der Plaene (MOD-010_080 ANF-PL-05 b). Gibt es
+                     den Plan nicht, steht er unter unknown_subjects.
   Der Aufruf liest in EINEM Schnappschuss (AZ-3) und mit einer festen
   Zahl von Abfragen, gleich wie viele Bezuege er nennt (Abschnitt 5).
 
@@ -48,17 +61,24 @@ ZWECK:
 
   ZUSAGEN
     AZ-1  DETERMINISTISCH: Derselbe Inhalt von Katalog und Tabellen
-          ergibt dasselbe Ergebnis - gleich in welcher Reihenfolge und
-          von wem gefragt wird (SZ-4).
+          ergibt ZUM SELBEN ZEITPUNKT dasselbe Ergebnis - gleich in
+          welcher Reihenfolge und von wem gefragt wird (SZ-4). Der
+          Zeitpunkt gehoert zur Frage, weil an ihm haengt, ob ein Plan
+          laeuft (BASE-100_050 NP-10): AW gibt sein "jetzt" an die
+          Plan-Auskunft weiter, und ein Lauf gibt allen seinen
+          Auskuenften dasselbe "jetzt".
     AZ-2  NIE EIN WERT AUS DEM NICHTS: value und unlimited stammen aus
           GENAU EINER vorhandenen, gueltigen Zeile. Etwas anderes gibt es
           nicht - insbesondere nicht den Vorschlag des Katalogs, keinen
           frueher gelesenen Wert und kein "unbegrenzt", weil eine Zeile
           fehlt (SZ-2).
-    AZ-3  EIN SCHNAPPSCHUSS: Alle Zeilen eines Aufrufs werden in einer
-          lesenden Transaktion gelesen - oder, wenn der Aufrufer schon
-          in einer Transaktion steht, in dieser (BASE-100_040 Abschnitt
-          4).
+    AZ-3  EIN STAND: Eine AUSKUNFT ohne Vorhaben liest alle Zeilen
+          eines Aufrufs in EINER lesenden Transaktion (ein Schnappschuss).
+          In der Transaktion einer Zulassung (Pruefung BA, BASE-100_040
+          Abschnitt 4) liest sie in DIESER - nach der Sperre des Kunden
+          und mit der dort festgelegten Isolation (BP-0): Sie sieht den
+          zuletzt festgeschriebenen Stand und die eigenen
+          Schreibvorgaenge der Transaktion.
     AZ-4  NUR LESEND: Die Aufloesung schreibt nichts. Sie meldet
           (BASE-100_070 Abschnitt 5).
 
@@ -73,28 +93,40 @@ ZWECK:
   AF-2  NAMEN. Jeder angefragte Name muss ein Key des Katalogs sein.
         Sonst scheitert der Aufruf als Ganzes (RIGHTS_UNKNOWN_KEY). Das
         ist ein Fehler des Programms, kein Zustand eines Keys.
-  AF-3  LESEN. In einem Schnappschuss werden gelesen: je Kunde seine
-        Rolle (web_customers) und - fuer Kunden der Rolle USER - sein
-        laufender Plan (Plan-Auskunft von MOD-010, dort PA-1), die
-        Ausnahmen der genannten Kunden, die Standards der betroffenen
-        Rollen und die Werte der vorkommenden Plaene. Scheitert das
-        Lesen (keine Verbindung, Zeitlimit, Fehler der Datenbank), ist
+  AF-3  LESEN. In einem Stand (AZ-3) werden gelesen: das Merkmal der
+        Ebene PLAN (DEC-PO-16 h), je Kunde seine Rolle (web_customers)
+        und - fuer Kunden der Rolle USER, wenn das Merkmal IN_BETRIEB
+        sagt - sein laufender Plan (Plan-Auskunft von MOD-010, dort PA-1,
+        mit dem "jetzt" des Aufrufs), die Ausnahmen der genannten
+        Kunden, die Standards der betroffenen Rollen und die Werte der
+        vorkommenden Plaene. Scheitert das Lesen DIESES Moduls (keine
+        Verbindung, Zeitlimit, Fehler der Datenbank beim Lesen von
+        web_customers, der Tabellen policy_... oder des Merkmals), ist
         die Datenbank NICHT LESBAR: Jedes Ergebnis erhaelt den Zustand
-        DB_UNKNOWN.
+        DB_UNKNOWN. Was die Plan-Auskunft fuer einen Kunden als nicht
+        lesbar oder nicht bestimmbar meldet, ist PLAN_UNKNOWN fuer
+        diesen Kunden (AF-5 b) - nicht DB_UNKNOWN fuer den Aufruf.
   AF-4  BEZUG. Ein genannter Kunde, den es nicht gibt, erhaelt kein
         Ergebnis und steht unter unknown_subjects.
   AF-5  KANDIDAT. Je Key und Kunde gilt die Zeile der ERSTEN Ebene, auf
         der eine Zeile VORHANDEN ist (DEC-PO-03):
           a) AUSNAHME: Gibt es eine Zeile, ist sie der Kandidat.
-          b) PLAN - nur fuer einen Kunden der Rolle USER: Ist sein
-             laufender Plan nicht lesbar oder nicht bestimmbar (die
+          b) PLAN - nur fuer einen Kunden der Rolle USER: Ist das
+             Merkmal der Ebene PLAN nicht bestimmbar (die Zeile fehlt,
+             ist doppelt oder ungueltig), ist der Zustand PLAN_UNKNOWN;
+             Ende. Sagt es NICHT_EINGERICHTET oder EINGERICHTET: weiter -
+             kein laufender Plan, bekannt (AB-5). Sagt es IN_BETRIEB: Ist
+             sein laufender Plan nicht lesbar oder nicht bestimmbar (die
              Plan-Auskunft meldet es), oder sind die Werte des Plans
              nicht lesbar, ist der Zustand PLAN_UNKNOWN; Ende. Hat er
              keinen laufenden Plan: weiter. Definiert der Plan den Key,
              ist seine Zeile der Kandidat. Sonst weiter.
           c) ROLLE: Gibt es die Zeile fuer die Rolle des Kunden, ist sie
              der Kandidat. Sonst: MISSING.
-        Fuer den Bezug ROLE gilt nur c.
+        Fuer den Bezug ROLE gilt nur c. Fuer CUSTOMER AS ROLE gelten a
+        bis c mit der angenommenen Rolle. Fuer PLAN gilt b fuer diesen
+        Plan - ohne Plan-Auskunft, nur seine Werte -, dann c mit der
+        Rolle USER.
   AF-6  PRUEFEN. Der Kandidat wird streng nach dem Typ gelesen und gegen
         die Grenzen geprueft (BASE-100_020 Abschnitt 3). Besteht er
         nicht: INVALID. Es wird NICHT auf die naechste Ebene ausgewichen
@@ -103,8 +135,10 @@ ZWECK:
         kein Wert, kein "unbegrenzt", Herkunft NONE.
   AF-8  STANDARD DANEBEN. Unabhaengig vom Kandidaten wird die Zeile der
         Rolle gelesen und geprueft und als role_default mitgegeben.
-  AF-9  MELDEN. Jeder Zustand ausser OK wird gemeldet (BASE-100_070
-        Abschnitt 5).
+  AF-9  MELDEN. Jeder Zustand ausser OK wird gemeldet - nach den Regeln
+        und an dem Ort, die BASE-100_070 Abschnitt 5 festlegt (ER-0: der
+        Prueflauf meldet Zustaende; eine Auskunft meldet nur, was ihren
+        Aufruf scheitern laesst).
 
   BESONDERHEITEN
     AB-1  EINE GUELTIGE AUSNAHME ENTSCHEIDET AUCH DANN, wenn der Standard
@@ -123,8 +157,9 @@ ZWECK:
     AB-5  NACH DEM ABLAUF IST DIE EBENE PLAN LEER: Ein abgelaufener Plan
           liefert keine Werte mehr. Es gelten die Ausnahmen des Kunden,
           sonst die Standards der Rolle USER (DEC-PO-18 f). Dasselbe
-          gilt, solange MOD-010 nicht in Betrieb ist: Der Zustand ist
-          OK, nicht PLAN_UNKNOWN.
+          gilt, solange das Merkmal der Ebene PLAN nicht IN_BETRIEB
+          sagt: Der Zustand ist OK, nicht PLAN_UNKNOWN - weil das Merkmal
+          es sagt, nicht weil etwas fehlt (DEC-PO-16 h).
 
 ================================================================================
 3) WAS DER VERBRAUCHER MIT DEM ERGEBNIS TUT
@@ -146,8 +181,9 @@ ZWECK:
   VERBOTEN:
     VB-1  einen eigenen Ersatzwert einsetzen - auch nicht den Vorschlag
           aus dem Katalog oder aus dem Text eines Moduls;
-    VB-2  die Tabellen policy_... selbst lesen oder eine Auskunft
-          nachrechnen;
+    VB-2  die Tabellen policy_... selbst lesen - auch policy_catalog
+          nicht: Katalogangaben liefert die Bibliothek (DEC-PO-12) - oder
+          eine Auskunft nachrechnen;
     VB-3  "unbegrenzt" aus einem leeren Wert schliessen, statt das Feld
           unlimited bei Zustand OK zu lesen;
     VB-4  ein Ergebnis ueber den Vorgang oder Lauf hinaus aufbewahren,

@@ -24,7 +24,12 @@ ZWECK:
       Auslieferung daneben;
     - maschinenlesbar und zeilenweise vergleichbar (ein Eintrag je Key,
       Keys alphabetisch).
-  Pfad: BASE-100_070 Abschnitt 3.
+  JE VERSION EIN ORDNER: Eine Auslieferung legt Definition und Pruefsumme
+  in einen NEUEN Ordner ihrer Version; einen bestehenden ueberschreibt
+  sie nie. Ein ZEIGER nennt die AKTIVE Version; allein vpn-rights-seed
+  stellt ihn um - nach der Vorpruefung, in einem Schritt (BASE-100_060
+  Abschnitt 6). Bis dahin gilt die bisherige Version. Pfade:
+  BASE-100_070 Abschnitt 3.
 
   Die Datei beschreibt Keys. Sie traegt keine eingestellten Werte: Was
   fuer einen Kunden gilt, steht allein in SQL. Aus der Datei stammt nur
@@ -108,8 +113,11 @@ ZWECK:
           wie jedes andere.
     KW-6  Ein Recht (BOOL) ist nie "unbegrenzt".
     KW-7  Groessen sind INT mit Einheit. Die Einheit steht im Feld unit
-          UND im Namen des Keys (_bytes, _per_hour); eine Anzahl (count)
-          traegt keine Endung. Beides stimmt ueberein.
+          UND im Namen des Keys - als GLIED des Namens (zwischen
+          Unterstrichen): unit bytes verlangt das Glied "bytes" an
+          beliebiger Stelle (max_quota_bytes_per_period), unit per_hour
+          verlangt das Ende "_per_hour"; bei unit count und none (BOOL)
+          kommt keines von beiden vor. Beides stimmt ueberein.
     KW-8  Es gibt keinen Typ fuer Kommazahlen, Text, Listen oder
           Auswahlwerte. Braucht ein Modul mehr, ist das eine
           Entscheidung in diesem Modul mit einer neuen Auslieferung; bis
@@ -178,19 +186,35 @@ ZWECK:
     override_reason  warum (Pflicht)
     EINDEUTIG: (customer_id, policy_key)
 
-  policy_plan_values           (Ebene PLAN; angelegt mit MOD-010)
+  policy_plan_values           (Ebene PLAN; angelegt, wenn das Merkmal
+                                auf EINGERICHTET geht, BASE-100_060 SK-11)
     id             Primaerschluessel
-    plan_id        Fremdschluessel auf die Tabelle der Plaene (MOD-010)
+    plan_id        Fremdschluessel auf die Tabelle der Plaene (MOD-010),
+                   OHNE Loeschweitergabe: Ein Plan, zu dem Werte stehen,
+                   laesst sich nicht loeschen (MOD-010_020 PT-2)
     policy_key     Fremdschluessel auf policy_catalog.policy_key
     value_raw      wie oben
     updated_at, changed_by, change_reason   wie bei den Standards
     EINDEUTIG: (plan_id, policy_key)
 
+  policy_plan_level            (Merkmal der Ebene PLAN; DEC-PO-16 h)
+    id             Primaerschluessel; genau EINE Zeile (id = 1)
+    state          NICHT_EINGERICHTET | EINGERICHTET | IN_BETRIEB
+    changed_at     Zeitpunkt des letzten Schritts
+    changed_by     Urheber des letzten Schritts
+    change_reason  Grund (Pflicht)
+    Angelegt von der Einspielung (BASE-100_060 ES-5 d), geschrieben nur
+    vom Schreibkern und nur vorwaerts (SK-11). Fehlt die Zeile, gibt es
+    mehrere oder ist state ungueltig, ist das Merkmal NICHT BESTIMMBAR
+    (BASE-100_050 NP-9).
+
   log_policy_audit             (nur anfuegend)
     id             Primaerschluessel
     at             Zeitpunkt
     actor          Urheber
-    action         SET | DELETE | SEED | REJECTED
+    action         SET | DELETE | SEED | REJECTED | PLAN_LEVEL (ein
+                   Schritt des Merkmals; dann tragen old_value und
+                   new_value den alten und den neuen Zustand)
     level          ROLE_DEFAULT | PLAN | OVERRIDE (die Namen der
                    Herkunft, BASE-100_030 Abschnitt 1)
     level_ref      die Rolle, die Kennung des Plans oder die Kennung des
@@ -221,12 +245,19 @@ ZWECK:
   TB-5  Wird ein Kunde endgueltig geloescht, entfallen seine Ausnahmen
         mit (Fremdschluessel mit Loeschweitergabe). Solange die Zeile
         des Kunden besteht - auch gesperrt oder als geloescht gefuehrt -,
-        bleiben sie. Das Protokoll bleibt in jedem Fall.
+        bleiben sie. Das Protokoll bleibt in jedem Fall. Das ist der EINE
+        Wegfall von Werten ohne Schreibkern und ohne eigenen
+        Protokolleintrag (ausgewiesen in BASE-100_060 Abschnitt 1, PO-35,
+        PO-36): Ausloeser ist das Loeschen des Kunden bei BASE-010; der
+        Prueflauf meldet dafuer nichts, weil die Zeile nicht mehr
+        besteht.
   TB-6  Werte stehen offen im Protokoll: Kein Recht und kein Limit ist
         ein Geheimnis. Der Grundtext einer Ausnahme ist eine Notiz der
         Verwaltung; ein Kunde sieht ihn nicht (DEC-PO-17).
   TB-7  log_policy_audit kennt nur das Anfuegen. Die Aufbewahrung regelt
-        MOD-007 (ANF-PO-08).
+        MOD-007 (ANF-PO-08) - sie loescht nie den juengsten Eintrag je
+        bestehender Zeile der drei Ebenen und nie den juengsten Eintrag
+        PLAN_LEVEL (BASE-100_060 UW-2, ES-5 d).
 
   VERHAELTNIS ZU D003-E03:
     b) "role_policy_defaults: Default-Wert pro   uebernommen (Name nach
@@ -240,15 +271,21 @@ ZWECK:
     NEU: log_policy_audit (D003 R-04 verlangt eine Audit-Spur, nennt
     aber keine Tabelle).
   Die ersten vier Tabellen fuehrt die Registry von BASE-000;
-  log_policy_audit ist dort anzumelden (ANF-PO-01).
+  log_policy_audit und policy_plan_level sind dort anzumelden
+  (ANF-PO-01).
 
 ================================================================================
 6) PRUEFUNG BEIM LADEN UND ZUSTAND DES KATALOGS
 ================================================================================
 
-  Aufloeser, Schreibkern, Einspielung und Prueflauf laden die
-  Katalog-Definition, bevor sie etwas anderes tun, und pruefen:
+  Aufloeser, Schreibkern, Einspielung und Prueflauf laden die AKTIVE
+  Katalog-Definition (die Einspielung mit --activate die neue), bevor
+  sie etwas anderes tun, und pruefen:
 
+    LP-0   Der Leser loest den Zeiger auf die aktive Version EINMAL auf
+           und liest Definition und Pruefsumme aus DIESEM Ordner - nie
+           die eine Datei aus der einen und die andere aus einer anderen
+           Version.
     LP-1   Die Pruefsumme stimmt.
     LP-2   Jeder Key entspricht der Form (BASE-000_020 PR-02), beginnt
            bei INT mit max_ und bei BOOL mit allow_, traegt keinen Prefix
@@ -264,8 +301,9 @@ ZWECK:
            voraus; bei OPERATOR ist default_value leer.
     LP-7   Rolle ADMIN: UNLIMITED, wenn der Key es erlaubt; bei BOOL der
            Vorschlag "true" (VS-3).
-    LP-8   enforced_by und owner_module sind gesetzt; impact_check
-           nennt nur die festen Werte BUDGET und QUOTA.
+    LP-8   enforced_by, owner_module und customer_visible sind
+           gesetzt; impact_check nennt nur die festen Werte BUDGET und
+           QUOTA.
     LP-9   KEIN UEBERLAUF: Fuer zwei Keys, die eine Auskunft miteinander
            multipliziert, ist das Produkt ihrer range_max kleiner als
            2 hoch 63 (heute max_active_connections und
@@ -275,8 +313,9 @@ ZWECK:
   Scheitert EINE Pruefung, ist der Katalog-Zustand UNREADABLE: Die
   Auslieferung ist fehlerhaft, nichts wird aufgeloest oder geschrieben
   (BASE-100_030 AF-1). LP-2 bis LP-10 werden zusaetzlich VOR der
-  Auslieferung geprueft (BASE-100_095), sodass im Betrieb nur LP-1
-  scheitern kann - durch eine beschaedigte oder veraenderte Datei.
+  Auslieferung geprueft (BASE-100_095), sodass im Betrieb nur LP-0 und
+  LP-1 scheitern koennen - durch einen fehlenden Ordner oder eine
+  beschaedigte oder veraenderte Datei.
 
   ZUSTAND DES KATALOGS (wie BASE-090, DEC-ST-07):
     OK           Definition geladen; die Kopie in SQL stimmt ueberein.
@@ -288,7 +327,10 @@ ZWECK:
                  Gemeldet: RIGHTS_CATALOG_UNREADABLE.
   Den Vergleich mit der Kopie fuehrt der Prueflauf (BASE-100_070
   Abschnitt 4). Eine von Hand geaenderte Zeile in policy_catalog aendert
-  weder eine Grenze noch die Erlaubnis "unbegrenzt".
+  weder eine Grenze noch die Erlaubnis "unbegrenzt". Die AKTIVE Version
+  und die zuletzt EINGESPIELTE (catalog_version) stehen im Status;
+  weichen sie ab, steht die Einspielung aus (BASE-100_060 ES-7) - ein
+  Fall von DRIFT, gemeldet als RIGHTS_SEED_PENDING.
 
 ================================================================================
 CHANGELOG
