@@ -276,36 +276,51 @@ ZWECK:
          Lauf in der Nachfrist.
          KEIN OFFENHALTEN OHNE FENSTER: Hat der Grund ein Restore-Fenster
          der Laenge 0, gibt es nichts offenzuhalten; a) entfaellt.
-      a2) KEIN WIDERRUF NACH EINEM STILLSTAND: Steht die Marke eines
-         Stillstands (policy_eval_stall_from, policy_eval_stall_until;
-         Abschnitt 6, BL3a) und lag die GANZE Nachfrist dieses
-         abgelaufenen Fensters in ihm (policy_eval_stall_from <
-         restore_until - NACHFRIST und restore_until <=
-         policy_eval_stall_until), wird es nicht widerrufen: Der
-         Bewerter stand, und niemand hat in der Nachfrist geprueft, ob
-         Wissen fehlte. Der Bewerter gibt die Nachfrist zurueck:
-         restore_until = jetzt + NACHFRIST, ueber dieselbe Routine;
-         Ereignis POLICY_EVAL_REVOKE_DEFERRED mit dem Anlass STILLSTAND.
-         Ende.
-         ERST, WENN WIDERRUFEN WERDEN DUERFTE: a2 wird nur in einem Lauf
-         ausgefuehrt, in dem U-1 und U-2 erfuellt sind (Abschnitt 7).
-         Bis dahin bleibt das Fenster, wie es ist - b) ruht dann
-         ohnehin. Wird in dieser Zeit die Uhr berichtigt, ist das
-         Fenster nicht mehr abgelaufen, und es gibt nichts
-         zurueckzugeben: Ein Uhrensprung verlaengert so kein Fenster.
-         ABBRUCHFEST: Die Marke des Stillstands bleibt stehen, bis ein
-         Lauf mit erfuellten U-1 und U-2 ohne gescheiterten Kandidaten
-         endet (BL7). Scheitert die Bearbeitung einer betroffenen
-         Connection, greift a2 im naechsten Lauf erneut.
+         NUR MIT BESTAETIGTER ZEIT: a) und a2) laufen nur, wenn U-1 und
+         U-2 erfuellt sind (Abschnitt 7). Sonst bleibt das Fenster, wie
+         es ist - ein Widerruf ruht dann ebenso (b steht unter demselben
+         Schutz) -, und der erste Aufruf mit bestaetigter Zeit holt a)
+         bzw. a2) nach. So verlaengert eine vorgestellte, nicht
+         bestaetigte Uhr kein Fenster.
+      a2) KEIN WIDERRUF OHNE PRUEFUNG IN DER NACHFRIST: Ein abgelaufenes
+         Fenster wird nur widerrufen, wenn ein Aufruf es in seiner
+         NACHFRIST geprueft hat - mit bestaetigter Zeit (U-1, U-2),
+         lesbaren Auskuenften und ausserhalb eines Halts. Das haelt der
+         PRUEFVERMERK fest (Abschnitt 12): Wer E4 fuer ein Fenster in
+         dessen Nachfrist ausfuehrt (restore_until - NACHFRIST <= jetzt <
+         restore_until) und dabei weder a) anwenden muss noch im Halt
+         ist, schreibt ihn in derselben Transaktion. GUELTIG ist ein
+         Vermerk mit demselben restore_until. Fehlt er bei einem
+         abgelaufenen Fenster, gibt der Bewerter die Nachfrist zurueck:
+         restore_until = jetzt + NACHFRIST, ueber dieselbe Routine
+         (ANF-PA-01 r); Ereignis POLICY_EVAL_REVOKE_DEFERRED mit dem
+         Anlass UNGEPRUEFT. Ende.
+         WAS a2 ABDECKT: Stand der Bewerter, war die Zeit nicht
+         bestaetigt, fehlte eine Auskunft oder bestand ein Halt - in der
+         ganzen Nachfrist -, hat niemand geprueft, ob Wissen fehlte; das
+         Fenster erhaelt zurueck, was diese Zeit genommen haben kann. Das
+         gilt je Fenster: Was ein Aufruf in der Nachfrist geprueft hat,
+         erhaelt nichts zurueck, gleich wie viele Stillstaende danach
+         kommen; mit dem neuen restore_until beginnt eine neue Nachfrist,
+         und wird in ihr geprueft, folgt der Widerruf.
+         ABBRUCHFEST: Vermerk und Rueckgabe stehen je in der Transaktion
+         der Connection; ein Abbruch laesst beides, wie es war, und der
+         naechste Aufruf prueft erneut.
          GRENZE: a2 gilt nur, wenn die NACHFRIST mindestens zwei
-         Bewertungstakte umfasst - sonst beweist ein fehlender Lauf
+         Bewertungstakte umfasst - sonst beweist ein fehlender Vermerk
          keinen Stillstand. Bei einem Fenster der Laenge 0 ist auch die
          Nachfrist 0: a2 entfaellt wie a).
+         OHNE VERMERKE (erster Lauf nach der Inbetriebnahme, Tabelle
+         verloren oder aus einer Sicherung zurueckgespielt): Jedes
+         abgelaufene, nicht widerrufene Fenster erhaelt einmal die
+         Nachfrist. Das verlaengert nur die Moeglichkeit der
+         Wiederherstellung; unumkehrbar wird dadurch nichts.
       b) WIDERRUF: sonst, wenn jetzt >= restore_until
          -> Widerruf nach LR-02 (revoked_at, quarantine_until;
             restore_until NULL). UNUMKEHRBAR (Abschnitt 7) - und nur,
-            wenn der Aufruf dieses Fenster als Widerruf GEZAEHLT hat
-            (Abschnitt 6, BL5); sonst bleibt es fuer den naechsten Lauf.
+            wenn der Aufruf diese Connection im ersten Durchgang
+            GEZAEHLT hat (Abschnitt 6, BL5); sonst bleibt sie fuer den
+            naechsten Lauf.
       OHNE DIE ROUTINE (Uebergang; BASE-080_080 Abschnitt 6a, ANF-PA-01
       r): Solange BASE-010 die Routine zum Neubeginn nicht bietet,
       beginnt der Bewerter KEIN Fenster neu - a) und a2) entfallen, und
@@ -327,10 +342,11 @@ ZWECK:
       GRENZEN (offen ausgewiesen): Die Zusage gilt, solange der Bewerter
       laeuft. Fehlte das Wissen nur im letzten Bewertungstakt vor dem
       Fensterende und ist es beim naechsten Lauf wieder da, folgt der
-      Widerruf - verloren ist dann hoechstens dieser eine Takt. Steht
-      der Bewerter ueber das Fensterende, greift a2): Es gibt nicht das
-      ganze Fenster zurueck, sondern die Nachfrist - das, was der
-      Stillstand genommen haben kann.
+      Widerruf - verloren ist dann hoechstens dieser eine Takt. Hat in
+      der Nachfrist kein Aufruf geprueft - der Bewerter stand, die Zeit
+      war nicht bestaetigt, ein Halt bestand -, greift a2): Es gibt
+      nicht das ganze Fenster zurueck, sondern die Nachfrist - das, was
+      diese Zeit genommen haben kann.
       DAUERZUSTAND: Bleibt eine Auskunft fuer EINE Connection dauerhaft
       unbekannt (etwa widerspruechliche Daten), wird ihr Fenster immer
       wieder neu begonnen. Das endet nicht von selbst. Die Statusdatei
@@ -441,7 +457,8 @@ ZWECK:
   aber eine Bedingung UNBEKANNT, wird die Wiederherstellung ABGELEHNT
   (keine Aenderung; Meldung an den Aufrufer): Ob die Connection frei
   sein duerfte, ist nicht feststellbar - fehlendes Wissen oeffnet nichts
-  (SZ-7). Die Meldung nennt restore_until und den Eingriff AK-5; solange
+  (SZ-7). Die Meldung nennt restore_until und - sobald er benutzbar ist
+  (ANF-PA-09 c) - den Eingriff AK-5; solange
   die Auskunft unbekannt bleibt, haelt der Bewerter das Restore-Fenster
   offen (Schritt E4 a). IM UEBERGANG, solange BASE-010 die Routine dazu
   nicht bietet, haelt er es nicht offen, sondern warnt (Schritt E4,
@@ -540,16 +557,12 @@ ZWECK:
          11: Besteht er, fuehrt der Lauf KEINEN Uebergang aus und zaehlt
          die Kandidaten nach Art; allein das Offenhalten eines
          Restore-Fensters laeuft weiter (Schritt E4 a, a2).
-    BL3a STILLSTAND FESTHALTEN: Findet der Lauf policy_eval_last_run_at
-         um mehr als zwei Bewertungstakte zurueck vor - oder fehlt die
-         Marke -, haelt er das fest, bevor er policy_eval_last_run_at
-         fortschreibt: policy_eval_stall_from = der vorgefundene Wert
-         (fehlt er: der frueheste darstellbare Zeitpunkt), sofern die
-         Marke nicht schon steht; policy_eval_stall_until = Beginn
-         dieses Laufs. Steht policy_eval_stall_until in der Zukunft (die
-         Uhr wurde zurueckgestellt), setzt der Lauf es auf seinen
-         Beginn. Ereignis POLICY_EVAL_STALL mit Beginn und Ende. Die
-         Marken dienen allein Schritt E4 a2.
+    BL3a STILLSTAND MELDEN: Findet der Lauf policy_eval_last_run_at um
+         mehr als zwei Bewertungstakte zurueck vor, meldet er
+         POLICY_EVAL_STALL mit der Luecke. Einen Zustand haelt er dafuer
+         nicht fest: Was ein Stillstand einem Restore-Fenster genommen
+         haben kann, erkennt Schritt E4 a2 je Fenster am fehlenden
+         Pruefvermerk.
     BL4  KANDIDATEN mengenweise bestimmen (Abschnitt 2, AK-3):
            a) Connections von Customern mit Status SUSPENDED oder DELETED,
               die noch nicht entsprechend gesperrt sind
@@ -560,43 +573,45 @@ ZWECK:
               vom gespeicherten abweicht
          Die Indizes auf den Fristfeldern (BASE-010_020) tragen a) und b);
          c) ist ein Verbund ueber die sechs Quellen.
-    BL5  MENGENBREMSE nach Abschnitt 7 auf die unumkehrbaren Kandidaten.
-         Der Lauf merkt sich je Kandidat, ob er ihn als unumkehrbaren
-         Uebergang GEZAEHLT hat; eine Connection zaehlt je Lauf
-         hoechstens einmal, auch wenn sie nach BL4 a und b Kandidat
-         ist. NICHT gezaehlt wird ein abgelaufenes
-         Restore-Fenster, das der Lauf nach der mengenweisen Lesung
-         gemaess E4 a neu beginnen oder dem er nach E4 a2 die Nachfrist
-         zurueckgeben wird: Dort ist kein Widerruf
-         faellig. Fehlt eine Auskunft fuer viele Connections, haelt die
-         Mengengrenze (U-3) deshalb nichts an.
-         KEIN UNUMKEHRBARER UEBERGANG OHNE ZAEHLUNG: Die Zaehlung ist
-         eine Vorhersage aus der mengenweisen Lesung; entschieden wird
-         je Connection in E1 bis E8 mit frisch gelesenen Daten. Ergibt
-         sich dort ein unumkehrbarer Uebergang (E2 Tombstone, E3, E4 b,
-         E7) fuer einen Kandidaten, den dieser Lauf NICHT gezaehlt hat -
-         etwa weil eine Auskunft bei der Zaehlung fehlte und in E1
-         lesbar ist -, fuehrt der Lauf ihn NICHT aus: Die Connection
-         bleibt, wie sie ist; der Fall steht in der Statusdatei
-         (ungezaehlt_verschoben), und der naechste Lauf zaehlt ihn.
-         Steht dort in drei Laeufen in Folge ein Wert ueber null,
-         weichen Zaehlung und Einzelbewertung dauerhaft voneinander ab;
-         der Lauf meldet das (POLICY_EVAL_COUNT_MISMATCH) - sonst bliebe
-         ein faelliger Uebergang ohne Ende und ohne Meldung liegen. Die
-         andere Richtung schadet nicht: Ein gezaehlter Kandidat, fuer
-         den sich in E1 bis E8 kein unumkehrbarer Uebergang ergibt,
-         bleibt einfach aus.
-    BL6  Je Kandidat der Ablauf E1 bis E8 in EIGENER Transaktion. Ein
+    BL5  ZAEHLUNG IM ERSTEN DURCHGANG (Mengenbremse, Abschnitt 7): Fuer
+         jeden Kandidaten nach BL4 a und b bestimmt der Lauf, ob die
+         Schritte E1 bis E7 fuer ihn einen unumkehrbaren Uebergang
+         ergeben (E2 Tombstone, E3, E4 b, E7) - mit DERSELBEN Lesung je
+         Connection, demselben "jetzt" und denselben Regeln wie die
+         Ausfuehrung, aber ohne Zeilensperre und ohne zu schreiben. Die
+         Connections, fuer die das zutrifft, sind GEZAEHLT - je
+         Connection einmal, auch wenn sie nach BL4 a und b Kandidat ist;
+         ihre Zahl prueft U-3. Ein Fenster, das E4 a offenhaelt oder dem
+         E4 a2 die Nachfrist zurueckgibt, ergibt keinen Widerruf und
+         zaehlt deshalb nicht.
+         KEIN UNUMKEHRBARER UEBERGANG OHNE ZAEHLUNG: Im zweiten Durchgang
+         (BL6) wird je Connection mit Zeilensperre frisch gelesen.
+         Ergibt sich dort ein unumkehrbarer Uebergang fuer eine
+         Connection, die der erste Durchgang NICHT gezaehlt hat - ihre
+         Lage hat sich zwischen beiden Durchgaengen geaendert -, fuehrt
+         der Lauf ihn NICHT aus: Die Connection bleibt, wie sie ist; die
+         Statusdatei nennt sie (ungezaehlt_verschoben), und der naechste
+         Lauf zaehlt sie. Weil beide Durchgaenge dieselbe Lesung
+         benutzen, bleibt eine solche Abweichung nicht dauerhaft. Steht
+         dort dennoch in drei Laeufen in Folge ein Wert ueber null,
+         meldet der Lauf das (POLICY_EVAL_COUNT_MISMATCH; Eingriff:
+         BASE-080_070 Abschnitt 9). Die andere Richtung schadet nicht:
+         Ergibt sich fuer eine gezaehlte Connection kein unumkehrbarer
+         Uebergang mehr, bleibt er aus.
+         DIESELBE ZAEHLUNG FUER JEDEN AUFRUF, der Unumkehrbares ausfuehren
+         kann (Aufrufarten A2, A4, A5 ohne den Tombstone, A6): Er zaehlt
+         im ersten Durchgang ueber seine eigene Zielmenge, U-3 gilt fuer
+         diese Summe, und was er nicht gezaehlt hat, fuehrt er nicht aus
+         - er meldet es dem Aufrufer, und der naechste Lauf holt es nach.
+    BL6  ZWEITER DURCHGANG: je Kandidat der Ablauf E1 bis E8 in EIGENER
+         Transaktion. Ein
          Fehler bei einer Connection beendet den Lauf nicht; er wird
          gezaehlt und die Connection im naechsten Lauf erneut bearbeitet.
     BL7  Marken und Statusdatei: policy_eval_last_run_at immer;
          policy_eval_last_ok_at nur, wenn kein Kandidat fehlschlug;
          policy_eval_time_anomaly_at nach Abschnitt 7 (U-2 b). Wert der
-         beiden ersten ist der BEGINN des Laufs. Die Marken eines
-         Stillstands (BL3a) entfernt der Lauf, wenn U-1 und U-2 erfuellt
-         waren und kein Kandidat fehlschlug - dann ist jedes betroffene
-         Fenster bearbeitet (E4 a2); er meldet dabei die Zahl der
-         Fenster, denen er die Nachfrist zurueckgegeben hat.
+         beiden ersten ist der BEGINN des Laufs. Pruefvermerke ohne
+         passendes Fenster raeumt er mengenweise (Abschnitt 12, RV-3).
 
   EIGENSCHAFTEN: idempotent (ein zweiter Lauf ohne geaenderte Eingaben
   schreibt nichts); jede Connection fuer sich atomar; Abbruch an
@@ -684,9 +699,9 @@ ZWECK:
   EINZIGE AUSNAHME: Der Aufruf --resume setzt policy_eval_time_anomaly_at
   auf jetzt (Regel HL-5) - er verlaengert den Schutz und verkuerzt ihn
   nie. U-3 gilt je Aufruf fuer die Summe seiner unumkehrbaren
-  Uebergaenge, und kein Aufruf fuehrt einen aus, den er nicht vorher
-  gezaehlt hat (BL5). Ein Folgeaufruf einer Handlung fuehrt keinen aus
-  (Aufrufart A3).
+  Uebergaenge, und kein Aufruf fuehrt einen aus, den er nicht im ersten
+  Durchgang gezaehlt hat (BL5). Ein Folgeaufruf einer Handlung fuehrt
+  keinen aus (Aufrufart A3).
   Das Ende eines Halts der Bewertung BEGINNT eine Ruhezeit (Abschnitt 11,
   Regel HL-5); es beendet nie eine.
 
@@ -909,6 +924,41 @@ ZWECK:
   Der Notaus fuer eine einzelne Connection ist die Verwaltungs-
   Einschraenkung bzw. das Sperren (BASE-080_060 Abschnitt 8); die
   Uebersicht aller Eingriffspfade steht in BASE-080_070 Abschnitt 9.
+
+================================================================================
+12) PRUEFVERMERKE DER RESTORE-FENSTER (Schritt E4 a2)
+================================================================================
+
+  Tabelle vpn_policy_restore_checks (Owner BASE-080; Schreiber allein der
+  Bewerter, DB-User system):
+
+  Spalte             Typ              NULL  Bedeutung
+  ------------------ ---------------- ----- --------------------------------
+  vpn_connection_id  BIGINT UNSIGNED  nein  Primaerschluessel; die Connection
+  restore_until      TIMESTAMP(6)     nein  das Fenster, fuer das der Vermerk
+                                            gilt
+  checked_at         TIMESTAMP(6)     nein  Datenbankzeit der Pruefung
+
+  REGELN:
+    RV-1  Ein Vermerk entsteht nur nach Schritt E4 a2 - Pruefung in der
+          Nachfrist, bestaetigte Zeit, lesbare Auskuenfte, kein Halt - und
+          in derselben Transaktion wie die Bewertung der Connection. Steht
+          fuer die Connection schon einer mit anderem restore_until, wird
+          er ersetzt; mit demselben wird nichts geschrieben.
+    RV-2  Er gilt nur fuer das Fenster, das er nennt: Aendert sich
+          restore_until (Neubeginn, Rueckgabe der Nachfrist,
+          Wiederherstellung, neue Sperrung), ist er wirkungslos.
+    RV-3  AUFRAEUMEN: Der Lauf --all loescht mengenweise jeden Vermerk,
+          dessen Connection kein laufendes Fenster mit diesem
+          restore_until mehr traegt (widerrufen, wiederhergestellt,
+          Fenster neu, Zeile geloescht), und jeden mit checked_at in der
+          Zukunft (die Uhr wurde zurueckgestellt).
+    RV-4  Kein Fremdschluessel: Eine geloeschte Connection hinterlaesst
+          hoechstens einen Vermerk, den RV-3 entfernt.
+    RV-5  Die Tabelle steht nicht im Auftragsbuch, loest keine Herstellung
+          aus und aendert keinen Status; Regel Z-4 betrifft Status, Grund
+          und Fristen der Connection, nicht diesen Vermerk.
+  Datenbankrechte: BASE-080_070 Abschnitt 4.
 
 ================================================================================
 CHANGELOG
