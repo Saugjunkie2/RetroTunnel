@@ -11,13 +11,13 @@ mit der gemeinsamen Grundlage (Abschnitt 1) und einem eigenen Auftrag (Abschnitt
 Gelesen wird VOLLSTÄNDIG: Das Modul wurde noch nie unabhängig geprüft; eine schmale Prüfung am Diff setzt eine
 Vorrunde voraus.
 
-STAND 2026-12-01: Teil A ist abgeschlossen (Lauf am 2026-11-25). Der erste Lauf des Teils B wurde am 2026-12-01
-nach rund einer Minute durch eine Unterbrechung der Sitzung beendet, bevor ein Bericht entstand; er wird mit
-demselben Auftrag am selben Lesestand wiederholt. Diese Datei wird dann um seine Laufdaten, die Zuordnung seines
-Berichts und sein Ablaufskript ergänzt.
+STAND 2026-12-01: Beide Teile sind abgeschlossen. Teil A lief am 2026-11-25. Der erste Lauf des Teils B wurde am
+2026-12-01 nach rund einer Minute durch eine Unterbrechung der Sitzung beendet, bevor ein Bericht entstand; der
+zweite Lauf mit demselben Auftrag und demselben Ablaufskript am selben Lesestand ist am selben Tag abgeschlossen
+(Abschnitt 3).
 
-Einzige Abweichung vom Wortlaut: Im Ablaufskript (Abschnitt 4) ist die Modellangabe durch einen Platzhalter ersetzt
-(das Repository nennt keine Modellkennungen).
+Einzige Abweichung vom Wortlaut: In den Ablaufskripten (Abschnitte 4 und 5) ist die Modellangabe durch einen
+Platzhalter ersetzt (das Repository nennt keine Modellkennungen).
 
 ---
 
@@ -336,10 +336,15 @@ A-6  QUELLEN, INVARIANTEN, TESTS: Geht gegenueber D003 (E01 bis E08, seine Tests
 ## 3. Gegenprüfung BASE-100 v1.6: Auftrag B (Budget, Kontingent und Nahtstelle zu den Plänen, Grenzen, Invarianten, Tests)
 
 - Zeitpunkt des ersten Laufs: 2026-12-01, 09:20 bis 09:22 UTC - ABGEBROCHEN durch eine Unterbrechung der Sitzung
-  (2 Arbeitsschritte, 29 Werkzeugaufrufe; kein Bericht, kein Urteil). Der Lauf wird wiederholt.
+  (2 Arbeitsschritte, 29 Werkzeugaufrufe; kein Bericht, kein Urteil).
+- Zeitpunkt des zweiten Laufs: 2026-12-01, 15:14 bis 15:33 UTC - derselbe Auftrag, dasselbe Ablaufskript
+  (Abschnitt 5), derselbe Lesestand.
 - Art wie Auftrag A. Modell und Denkaufwand wie Auftrag A (beide Teile einer Prüfung mit derselben Einstellung).
   Seit dem 2026-12-01 arbeitet die Hauptsitzung mit eben diesem Modell; das Modul selbst wurde mit dem früheren
   Modell der Hauptsitzung geschrieben - die Sicht des Prüfers bleibt damit eine andere als die des Verfassers.
+- Laufdaten kontrolliert (zweiter Lauf): Modellstufe und Denkaufwand wie gewählt; 13 Arbeitsschritte,
+  60 Werkzeugaufrufe.
+- Bericht: BASE-100_GEGENPRUEFUNG_V16_B_BUDGET_KONTINGENT_NAHTSTELLE_2026-12-01.md
 
 ~~~~
 PRUEFAUFTRAG B - GEGENPRUEFUNG BASE-100: VERBINDUNGSBUDGET, KONTINGENT, PLAN-NAHTSTELLE UND PLAN-PFLICHT, OWNER-GRENZEN
@@ -489,4 +494,37 @@ const a = await agent(auftrag('A'), { label: 'gegenpruefung-b100:A', phase: 'Pru
 log('Pruefer A fertig: ' + String(a || '(kein Ergebnis)').slice(0, 300))
 
 return { a }
+~~~~
+
+---
+
+## 5. Gegenprüfung BASE-100 v1.6: Ablaufskript Teil B (ein Prüfer zur Zeit; beide Läufe)
+
+~~~~
+export const meta = {
+  name: 'base100-v16-gegenpruefung-b',
+  description: 'Erste unabhaengige Gegenpruefung BASE-100 v1.6, Teil B (ein Pruefer, nur lesend)',
+  phases: [
+    { title: 'Pruefer B', detail: 'Verbindungsbudget, Kontingent, Plan-Nahtstelle und Plan-Pflicht, Owner-Grenzen: Gegenpruefung nach Schritt 4 des Qualitaets-Gates', model: '<eine Stufe unter dem Modell der Hauptsitzung>' },
+  ],
+}
+
+const G = '/tmp/claude-0/-home-user/02737377-a7f1-5508-9243-cd15bfb63961/scratchpad/gate'
+
+function auftrag(teil) {
+  return `Du bist unabhaengiger Pruefer ${teil} in der ersten Gegenpruefung des Moduls BASE-100 (Policy-Kern: Rechte und Limits der Kunden, Fassung v1.6) des Konzept-Repositorys RetroTunnel.
+
+Dein vollstaendiger Auftrag steht in zwei Dateien. Lies zuerst BEIDE vollstaendig (ein Schritt, zwei parallele Read-Aufrufe) und fuehre den Auftrag dann genau so aus, wie er dort steht:
+  1. ${G}/G100_GRUNDLAGE.md
+  2. ${G}/G100_AUFTRAG_${teil}.md
+
+Du pruefst nur: Du aenderst nichts ausser deiner Berichtsdatei (Pfad in der Auftragsdatei) und startest keine weiteren Agenten. Halte die ARBEITSWEISE der Grundlage ein (wenige grosse Schritte; Pflichtlektuere in EINER Nachricht mit parallelen Read-Aufrufen; Bericht per "cat >>" anhaengen). Antworte am Ende nur mit den Zeilen, die die Grundlage verlangt.`
+}
+
+phase('Pruefer B')
+log('Pruefer B startet (dasselbe Modell und derselbe Denkaufwand wie Teil A: eine Stufe unter dem Modell, mit dem das Modul geschrieben wurde; xhigh)')
+const b = await agent(auftrag('B'), { label: 'gegenpruefung-b100:B', phase: 'Pruefer B', model: '<eine Stufe unter dem Modell der Hauptsitzung>', effort: 'xhigh' })
+log('Pruefer B fertig: ' + String(b || '(kein Ergebnis)').slice(0, 300))
+
+return { b }
 ~~~~
