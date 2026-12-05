@@ -454,7 +454,13 @@ class Befunde(Basis):
 
     def test_befund_an_moduldatei_des_eigenen_pakets_besteht(self):
         self.neu(arbeitspaket="AP-K000", fundstellen=[self.MODULDATEI])
-        self.tracker(lambda t: t.replace("  OFFEN M2-040:", f"  OFFEN M2-000: {self.bid}\n  OFFEN M2-040:", 1))
+
+        def offen_m2_000(t):
+            # Fuehrt der Tracker schon eine Zeile OFFEN M2-000, kommt der neue Befund dazu; sonst entsteht die Zeile.
+            if re.search(r"(?m)^  OFFEN M2-000:", t):
+                return re.sub(r"(?m)^(  OFFEN M2-000:[^\n]*)", lambda m: m.group(1) + f" {self.bid}", t, count=1)
+            return t.replace("  OFFEN M2-040:", f"  OFFEN M2-000: {self.bid}\n  OFFEN M2-040:", 1)
+        self.tracker(offen_m2_000)
         self.tracker_zaehler(offen=1)
         rc, out = self.lauf()
         self.assertEqual(rc, 0, out)
@@ -499,9 +505,15 @@ class Befunde(Basis):
         with open(p, "w", encoding="utf-8") as f:
             f.write(t.replace("\nM2-000 [ACTIVE] ", "\nM2-000 [DONE] ", 1))
         self.tracker(lambda t: re.sub(r"(?m)^(  base/BASE-000_SQL_FIRST\s+)~ PARTIAL", r"\1✓ CLEAN", t, count=1))
+        # Der Befund kommt aus dem Register: ein offener, auf ein anderes Paket gebuchter Befund, der M2-000 sperrt
+        # (bis 2026-12-05 war das BF-0010; dessen Teil BASE-000 ist seither bestaetigt).
+        fremd = [b["id"] for b in self.lade(BEFUNDE)["befunde"]
+                 if b.get("status") in ("OFFEN", "IN_ARBEIT") and b.get("arbeitspaket") != "AP-K000"
+                 and "AP-K000" in (b.get("sperrt_auch") or [])]
+        self.assertTrue(fremd, "Fixture: kein offener Befund eines anderen Pakets sperrt M2-000")
         rc, out = self.lauf()
         self.assertNotEqual(rc, 0, out)
-        self.assertIn("PRIORITAETENLISTE M2-000 ist [DONE], aber Befund BF-0010 sperrt dieses Paket", out)
+        self.assertIn(f"PRIORITAETENLISTE M2-000 ist [DONE], aber Befund {fremd[0]} sperrt dieses Paket", out)
         self.assertIn("REVIEW_TRACKER: base/BASE-000_SQL_FIRST wird als CLEAN gefuehrt, obwohl Befunde offen sind:", out)
 
     def test_tracker_mit_zusatztext_und_umbruch_besteht(self):
