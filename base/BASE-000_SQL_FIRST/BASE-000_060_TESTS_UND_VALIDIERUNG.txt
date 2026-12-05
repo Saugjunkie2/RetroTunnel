@@ -7,7 +7,7 @@ STATUS: ACTIVE
 BELEGSTAND ALLER TESTS: GEPLANT. Keiner dieser Tests wurde ausgefuehrt; es
 existiert keine Implementierung. Die Tests sind Abnahmekriterien fuer die
 spaetere Umsetzung (Definition of Done von BASE-000). Kennungen
-T-SQL-01..T-SQL-16; jeder Test nennt in eckigen Klammern die Invarianten
+T-SQL-01..T-SQL-20; jeder Test nennt in eckigen Klammern die Invarianten
 (BASE-000_050), die er prueft.
 
 TESTARTEN:
@@ -36,14 +36,20 @@ ist der Host laut BASE-005 (Einzelserver).
 
   T-SQL-02  [D] Rechte des Zugangs radius. [SQL-07]
             SHOW GRANTS FOR 'radius'@'localhost';
-            Erwartet genau die Allowlist von BASE-000_010 §2.2: an den
-            rad*-Tabellen hoechstens SELECT, INSERT, UPDATE (je Tabelle
-            laut Registry, nie DELETE); an vpn_connection_l2tp_ipsec_auth
-            ein Spaltenrecht SELECT ohne subaccount_password_enc; an
-            vpn_connections SELECT; EXECUTE an genau den zwei Routinen des
-            Zwecks L2TP_ADMISSION. Sonst nichts: kein Recht an
+            Erwartet genau die Allowlist von BASE-000_010 §2.2: an
+            radacct SELECT, INSERT, UPDATE; an radpostauth INSERT; an
+            radcheck, radreply, radgroupcheck, radgroupreply,
+            radusergroup, nas und nasreload kein Recht; an
+            vpn_connection_l2tp_ipsec_auth ein Spaltenrecht SELECT ohne
+            subaccount_password_enc; an vpn_connections ein Spaltenrecht
+            SELECT ohne claim_token_hash; an log_schema_migrations
+            SELECT; EXECUTE an genau den zwei Routinen des Zwecks
+            L2TP_ADMISSION. Sonst nichts: kein Recht an
             vpn_session_locks selbst, an web_*, wg_*, settings_*,
-            policy_*, peak_*, log_*, spool_*, kein datenbankweites Recht.
+            policy_*, peak_*, spool_*, an einer anderen Tabelle der Zone
+            log_, kein datenbankweites Recht. Gegenproben als radius
+            scheitern: INSERT in radcheck, SELECT claim_token_hash aus
+            vpn_connections, SELECT aus einer Tabelle settings_*.
 
   T-SQL-03  [D] Auth-Split-Integritaet. [SQL-09, SQL-10]
             Jede L2TP_IPSEC-Connection hat genau 1 Row in
@@ -83,69 +89,101 @@ ist der Host laut BASE-005 (Einzelserver).
             Code-Review aller Provisioner-, Apply-, Routinen- und
             Panel-Schreibpfade.
 
-  T-SQL-08  [D] Rechte aller Zugaenge gleich der Registry. [SQL-11]
-            Fuer jeden Zugang (radius, webpanel, system, jeder
-            system_<komp>, system_schema): SHOW GRANTS mit den Zeilen
+  T-SQL-08  [D] Konten und Rechte gleich Liste und Registry. [SQL-11]
+            SELECT user, host FROM mysql.user: genau die Konten der
+            Kontoliste (BASE-000_010 §2.7), jedes mit Host localhost;
+            kein weiteres Konto, kein anonymes, keines mit Host '%',
+            keine Rolle, kein Recht an PUBLIC. Fuer jeden Zugang
+            (radius, webpanel, system, jeder system_<komp>,
+            system_schema, system_backup): SHOW GRANTS mit den Zeilen
             "Rechte" der Registry vergleichen (Tabellen, Spalten, Sichten,
-            Routinen). Jede Abweichung ist ein Fehler, auch ein Recht, das
-            die Registry nicht nennt (system_schema: gegen
-            BASE-000_010 ZG-5). webpanel hat INSERT, UPDATE oder
-            DELETE nur dort, wo die Registry eine begruendete Ausnahme
-            fuehrt (BASE-000_010 §2.3). Kein Zugang ausser system_schema
-            hat ein datenbankweites Recht.
+            Routinen; system_schema gegen BASE-000_010 ZG-5,
+            system_backup gegen §2.6). Jede Abweichung ist ein Fehler,
+            auch ein Recht, das die Registry nicht nennt. webpanel hat
+            INSERT, UPDATE oder DELETE nur dort, wo die Registry eine
+            begruendete Ausnahme fuehrt (BASE-000_010 §2.3). Kein Zugang
+            ausser system_schema und system_backup hat ein
+            datenbankweites Recht.
 
   T-SQL-09  [D] Geheimnisspalten. [SQL-12]
-            Fuer jede Geheimnisspalte (heute subaccount_password_enc,
-            subaccount_nt_hash, wg_preshared_key_enc, der Code in
-            web_plan_payment_codes) die Zugaenge mit Lesezugriff
-            ermitteln (Tabellen-, Spalten- und Sichtrechte): nur die in
-            der Registry dafuer genannten, je ueber ein Spaltenrecht oder
-            eine Sicht; webpanel und der allgemeine Zugang system keiner.
-            Ein Dump der Datenbank enthaelt kein Test-Passwort und keinen
-            Test-Schluessel im Klartext.
+            Fuer jede Spalte der Liste BASE-000_010 §2.6 die Zugaenge
+            mit Lesezugriff ermitteln (Tabellen-, Spalten- und
+            Sichtrechte): genau die dort genannten Leser, je ueber ein
+            Spaltenrecht oder eine Sicht, dazu system_schema und
+            system_backup; webpanel und der allgemeine Zugang system
+            keiner. Gegenproben: Als system scheitern UPDATE ... SET
+            c = c und UPDATE ... WHERE c = ... an einer Geheimnisspalte c
+            (Schreiben ohne Lesen, ZG-4); als webpanel scheitert SELECT
+            claim_token_hash. [K] Die Liste wird mit den Schemata der
+            Owner abgeglichen: Jede Spalte mit einem Passwort, einem
+            Schluessel, einem Code, einem Token oder einem Hash ist
+            eingeordnet. Sicherung und Server-Protokolle: T-SQL-20.
 
   T-SQL-10  [D] Keine Strukturrechte im Betrieb. [SQL-13]
-            SHOW GRANTS fuer alle Zugaenge ausser system_schema: kein
-            Struktur-, Rechte- oder Verwaltungsrecht, insbesondere kein
-            CREATE, ALTER, DROP, INDEX, REFERENCES, TRIGGER, CREATE VIEW,
-            CREATE ROUTINE, ALTER ROUTINE, EVENT, CREATE USER, SET USER,
-            GRANT OPTION, FILE, PROCESS, SUPER. system_schema hat genau
-            die Rechte nach BASE-000_010 ZG-5. Die Zugangsdaten von
-            system_schema liegen nur dem Einspielablauf vor
-            (Secret-Inventar BASE-005).
+            SHOW GRANTS fuer alle Konten der Kontoliste ausser
+            system_schema und den Konten der Installation (root, mysql,
+            mariadb.sys):
+            kein Struktur-, Rechte- oder Verwaltungsrecht, insbesondere
+            kein CREATE, ALTER, DROP, INDEX, REFERENCES, TRIGGER, CREATE
+            VIEW, CREATE ROUTINE, ALTER ROUTINE, EVENT, CREATE USER, SET
+            USER, GRANT OPTION, FILE, PROCESS, SUPER. system_schema hat
+            genau die Rechte nach BASE-000_010 ZG-5. Verwahrung von
+            system_schema und Definierer: T-SQL-18; Gegenproben:
+            T-SQL-19.
 
   T-SQL-11  [L] Verbindungsregeln. [SQL-14]
             Je Dienst nach dem Verbinden lesen: @@session.time_zone =
             '+00:00', @@session.transaction_isolation = 'READ-COMMITTED',
             @@session.sql_mode enthaelt STRICT_TRANS_TABLES,
             ERROR_FOR_DIVISION_BY_ZERO und NO_ENGINE_SUBSTITUTION,
-            @@session.character_set_connection = 'utf8mb4'. Code-Review:
-            keine Komponente setzt diese Sitzungswerte anders. Server:
-            ist log_bin eingeschaltet, gilt binlog_format = ROW.
+            @@session.character_set_connection = 'utf8mb4'. [K]
+            Code-Review: Keine Komponente setzt diese Sitzungswerte
+            anders; jeder Vorgang mit zusammengehoerender Lesung und
+            Schreibung sperrt beim Lesen, und jeder Vorgang ist bei einem
+            Abbruch durch die Datenbank begrenzt wiederholbar und
+            idempotent (VR-2; die Laufzeitprobe fuehrt der Owner,
+            ANF-SQL-09 c). Server: ist log_bin eingeschaltet, gilt
+            binlog_format = ROW.
 
   T-SQL-12  [D] Byteweiser Vergleich. [SQL-15]
-            information_schema.columns: jede Spalte der Liste KO-2 hat
-            eine binaere Kollation (utf8mb4_bin, ascii_bin) oder einen
-            binaeren Typ. Probe: eine Suche nach subaccount_login,
-            connection_ref oder einem Key in anderer Gross-/Kleinschrei-
-            bung findet keine Zeile.
+            information_schema.columns: Jede Spalte der Liste KO-2, auch
+            web_customers.email, hat eine binaere Kollation ohne
+            Auffuellen (utf8mb4_nopad_bin, ascii_nopad_bin) oder einen
+            binaeren Typ; utf8mb4_bin und ascii_bin sind Fehler. Proben:
+            Eine Suche nach subaccount_login, connection_ref oder einem
+            Key in anderer Gross-/Kleinschreibung findet keine Zeile;
+            'abc ' und 'abc' sind zwei Werte (beide lassen sich unter
+            UNIQUE anlegen, die Suche nach dem einen findet den anderen
+            nicht). [K] Jede Abfrage auf email verwendet die
+            normalisierte Eingabe (KO-2, KO-3).
 
   T-SQL-13  [D] Migrationsbuch und Schema-Stand. [SQL-16]
-            log_schema_migrations: Versionen aufsteigend und lueckenlos
-            bis zum Schema-Stand, jede mit checksum, started_at,
-            finished_at und result SUCCESS. Ein Abgleich des
-            tatsaechlichen Schemas (information_schema) mit dem Soll
-            der Version zeigt keine Abweichung. Auf einem Testsystem
+            log_schema_migrations nach der Regel STAND (SS-2): Versionen
+            lueckenlos ab 1, jede mit checksum, started_at, finished_at
+            und result SUCCESS. SOLL-SCHEMA einer Version ist das Schema,
+            das die Migrationen 1 bis zu ihr auf einer leeren Datenbank
+            erzeugen. Der Abgleich mit dem tatsaechlichen Schema ueber
+            information_schema (Tabellen; Spalten mit Typ, Kollation und
+            NULL; Indizes; Fremdschluessel; Sichten; Routinen; Trigger;
+            Ereignisse) zeigt keine Abweichung. Auf einem Testsystem
             wird eine von Hand angelegte Spalte als Drift erkannt.
+            Stand-Faelle: Buch fehlt: 0; Buch leer: 0; eine Zeile FAILED
+            oder RUNNING: UNBESTIMMT; eine Luecke: UNBESTIMMT.
 
   T-SQL-14  [L] Schema-Abweichung fuehrt zu keinem Betrieb. [SQL-17]
-            Testsystem: Schema-Stand ungleich dem Soll eines Dienstes
-            (niedriger, hoeher, oder eine Migration mit result RUNNING
-            oder FAILED). Jeder Dienst nimmt beim Start und nach dem
-            Wiederverbinden keinen normalen Betrieb auf, verhaelt sich
-            wie bei nicht erreichbarer Datenbank, nimmt keine
-            Standardwerte an und meldet SCHEMA_MISMATCH. Nach der
-            Korrektur nimmt er den Betrieb wieder auf.
+            Testsystem, fuer jeden Dienst der Liste in ANF-SQL-09: Stand
+            niedriger als das Soll, hoeher (gewollt: kein Rueckweg eines
+            einzelnen Dienstes, SS-5), UNBESTIMMT (eine Zeile RUNNING
+            oder FAILED), Buch fehlt. Der Dienst nimmt beim Start und nach
+            dem Wiederverbinden keinen normalen Betrieb auf und stellt
+            ihn im laufenden Betrieb spaetestens nach dem Abstand seines
+            Owners ein: keine neue Anmeldung, bestehende Sitzungen
+            eingefroren, kein Schreiben, keine Standardwerte; er meldet
+            SCHEMA_MISMATCH (B052 DB_UNKNOWN). FreeRADIUS lehnt jede
+            Anmeldung ab, auch nach einem Wiederverbinden seines
+            SQL-Moduls. Nach der Wiederherstellung einer aelteren
+            Sicherung nimmt kein Dienst mit dem neueren Soll den Betrieb
+            auf. Nach der Korrektur nimmt er den Betrieb wieder auf.
 
   T-SQL-15  [K] Registry vollstaendig und stimmig. [SQL-05, SQL-11]
             Jede Tabelle, die ein Owner-Modul in einem Schema-Abschnitt
@@ -154,8 +192,9 @@ ist der Host laut BASE-005 (Einzelserver).
             Schema-Fundstelle, die es gibt.
             Die Zeile "Rechte" jedes Eintrags entspricht dem
             Rechte-Abschnitt des Owners und dem Rahmen von BASE-000_010
-            §2. Die Zaehlung im Registry-INDEX stimmt mit den Eintraegen
-            ueberein.
+            §2; eine Verengung durch einen Owner, die die Registry nicht
+            fuehrt, ist ein Fehler (ZG-2). Die Zaehlung im Registry-INDEX
+            stimmt mit den Eintraegen ueberein.
 
   T-SQL-16  [K] Kern und Verlauf. [SQL-18]
             Fuer jede Kerntabelle (BASE-000_010 KV-1) die Spalten im
@@ -166,4 +205,62 @@ ist der Host laut BASE-005 (Einzelserver).
             Schema-Abschnitt begruendet (heute: Gruppe D, D004). Jede
             neue Tabelle wird bei ihrem Registry-Eintrag gegen KV-1 und
             KV-2 geprueft (BASE-000_000 Abschnitt 3.1).
+
+  T-SQL-17  [L] Einspielablauf und Fehlerweg. [SQL-16]
+            Testsystem: (a) leere Datenbank: Version 1 legt das Buch an
+            und steht danach mit SUCCESS darin; (b) eine Migration
+            scheitert: FAILED, Stand UNBESTIMMT; die Wiederholung mit
+            berichtigtem Skript fuehrt zu attempt 2, neuer checksum und
+            SUCCESS, der Stand rueckt vor; (c) Abbruch des Ablaufs oder
+            seiner Verbindung waehrend einer Migration: Die Zeile bleibt
+            RUNNING, der Ablauf setzt nicht fort; der naechste setzt sie
+            auf FAILED und wiederholt sie; (d) eine hoehere Version vor
+            der gescheiterten wird abgewiesen; (e) ein zweiter
+            gleichzeitiger Ablauf bekommt die Sperre nicht und aendert
+            nichts; (f) eine Zeile mit SUCCESS aendert kein Ablauf;
+            (g) Zuruecksetzen: Die letzte Sicherung mit bestimmtem Stand
+            wird wiederhergestellt, eine mit Stand UNBESTIMMT
+            abgewiesen; die Wiederholung endet mit SUCCESS; (h) ein von
+            Hand verfaelschtes Buch (Luecke; FAILED unter SUCCESS): Der
+            Ablauf spielt nichts ein und endet. Vor und nach jedem Fall
+            ist system_schema gesperrt.
+
+  T-SQL-18  [D] Definierer und Verwahrung von system_schema. [SQL-13]
+            information_schema.views, .routines, .triggers und .events,
+            je fuer das Schema retrotunnel_main_db: Der Definierer jedes
+            Gegenstands ist ein Zugang system_<komp> der Kontoliste, nie
+            system_schema, kein Konto der Installation (root, mysql,
+            mariadb.sys) und kein Konto ausserhalb der Liste.
+            system_schema: Host localhost; ausserhalb eines
+            Einspielablaufs zeigt SHOW CREATE USER ACCOUNT LOCK, und eine
+            Anmeldung scheitert. Die Datei mit seinen Zugangsdaten
+            gehoert root und hat die Rechte 0600.
+
+  T-SQL-19  [D] Gegenproben je Konto. [SQL-11, SQL-13]
+            Je Konto der Kontoliste ein Verstoss, der scheitern muss:
+            webpanel INSERT in vpn_connections; radius SELECT aus einer
+            Tabelle settings_*; system SELECT einer Geheimnisspalte;
+            system_backup INSERT in eine beliebige Tabelle; jedes
+            system_<komp> ein Recht ausserhalb seiner Registry-Zeilen;
+            jeder Betriebszugang CREATE TABLE, ALTER TABLE und GRANT. Ein
+            Konto ausserhalb der Kontoliste (Testsystem: von Hand
+            angelegt) meldet T-SQL-08.
+
+  T-SQL-20  [D] Sicherung und Server-Protokolle. [SQL-12]
+            system_backup hat SELECT an den Tabellen von
+            retrotunnel_main_db und sonst kein Recht (kein TRIGGER,
+            EVENT, SHOW VIEW, PROCESS). Eine Sicherung laeuft mit diesem
+            Zugang durch; die Wiederherstellung (Migrationen bis zum
+            Stand der Sicherung, danach die Daten) ergibt das Schema
+            nach T-SQL-13 und dieselben Daten. Die Sicherungsdatei ist
+            verschluesselt und nur fuer root lesbar; die Datei mit den
+            Zugangsdaten von system_backup gehoert root und hat die
+            Rechte 0600. Server:
+            general_log, slow_query_log und innodb_print_all_deadlocks
+            sind OFF, performance_schema ist OFF oder ohne Verlaeufe der
+            Anweisungen; ist log_bin an, sind die Dateien nur fuer root
+            lesbar und ihre Aufbewahrung ist begrenzt. Probe: Nach dem
+            Anlegen einer Test-Verbindung steht ihr Test-Passwort im
+            Klartext weder in der entschluesselten Sicherung noch in
+            einem Protokoll des Servers.
 ================================================================================

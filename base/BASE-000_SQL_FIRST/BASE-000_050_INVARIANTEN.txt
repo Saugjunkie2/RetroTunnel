@@ -35,9 +35,15 @@ governance/register/trace/ (Feld erfuellt_in) bzw. NEU_BEGRUENDET.yaml.
 
   SQL-06  Eine Datenbank: retrotunnel_main_db (kein DB-Split).
   SQL-07  Der Zugang radius hat genau die Rechte der Allowlist in
-          BASE-000_010 §2.2 und nichts darueber hinaus: kein Recht auf
-          web_*, wg_*, settings_*, policy_*, peak_*, log_*, spool_*, kein
-          Schreibrecht in vpn_*, an vpn_session_locks allein das
+          BASE-000_010 §2.2 und nichts darueber hinaus: an radacct
+          SELECT, INSERT, UPDATE, an radpostauth allein INSERT, an den
+          uebrigen Tabellen der FreeRADIUS-Familie kein Recht; an
+          vpn_connection_l2tp_ipsec_auth SELECT als Spaltenrecht ohne
+          subaccount_password_enc, an vpn_connections SELECT als
+          Spaltenrecht ohne claim_token_hash, an log_schema_migrations
+          SELECT; kein Recht auf web_*, wg_*, settings_*, policy_*,
+          peak_*, spool_* und auf keine andere Tabelle der Zone log_,
+          kein Schreibrecht in vpn_*, an vpn_session_locks allein das
           Ausfuehrungsrecht der zwei Routinen des Zwecks L2TP_ADMISSION.
   SQL-08  Writer schreiben nur kanonische Namen (PR-05, No-Alias-Write).
 
@@ -56,19 +62,33 @@ governance/register/trace/ (Feld erfuellt_in) bzw. NEU_BEGRUENDET.yaml.
 4) ZUGANGS- UND RECHTE-INVARIANTEN
 ================================================================================
 
-  SQL-11  Jeder Datenbankzugang hat genau die Rechte, die die Registry je
-          Tabelle, Sicht und Routine fuehrt (ZG-2, ZG-3); was dort nicht
-          steht, ist nicht erteilt. Der Zugang webpanel schreibt keine
-          Tabelle direkt, ausser die Registry fuehrt eine begruendete
-          Ausnahme (BASE-000_010 §2.3).
-  SQL-12  Eine Geheimnisspalte (ZG-4) liest nur ein Zugang, dessen Zweck
-          sie verlangt, ueber ein Spaltenrecht oder eine Sicht; webpanel
-          und der allgemeine Zugang system lesen keine. Passwoerter und
-          Schluessel liegen nie im Klartext in der Datenbank.
+  SQL-11  Es gibt genau die Konten der Kontoliste (BASE-000_010 §2.7).
+          Jedes hat genau die Rechte, die die Registry je Tabelle, Sicht
+          und Routine fuehrt (ZG-2, ZG-3), system_schema die nach ZG-5,
+          system_backup die nach §2.6; was dort nicht steht, ist nicht
+          erteilt. Der Zugang webpanel schreibt keine Tabelle direkt,
+          ausser die Registry fuehrt eine begruendete Ausnahme
+          (BASE-000_010 §2.3).
+  SQL-12  Welche Spalte geheim ist, bestimmt ZG-4; die Liste steht in
+          BASE-000_010 §2.6. Eine Geheimnisspalte liest nur ein
+          Betriebszugang, dessen Zweck sie verlangt, ueber ein
+          Spaltenrecht oder eine Sicht; webpanel und der allgemeine
+          Zugang system lesen keine, auch nicht in einer Bedingung oder
+          einem Ausdruck beim Schreiben. Alles lesen duerfen allein
+          system_schema (ZG-5) und system_backup (§2.6). Der Wert einer
+          Geheimnisspalte steht in keiner anderen Tabelle und in keinem
+          Protokoll des Servers; Sicherungen sind verschluesselt, ein
+          eingeschaltetes Binaerprotokoll ist nur root zugaenglich.
+          Passwoerter und Schluessel liegen nie im Klartext in der
+          Datenbank.
   SQL-13  Struktur- und Rechteaenderungen (CREATE, ALTER, DROP, GRANT,
           REVOKE) fuehrt allein der Zugang system_schema aus, und nur im
-          Einspielablauf (SS-3). Kein Betriebszugang hat Struktur-,
-          Verwaltungs- oder GRANT-Rechte (ZG-5).
+          Einspielablauf (SS-3); ausserhalb davon ist er gesperrt, und
+          seine Zugangsdaten liest nur root (§2.4). Kein Betriebszugang
+          hat Struktur-, Verwaltungs- oder GRANT-Rechte (ZG-5). Der
+          Definierer jeder Sicht, Routine, jedes Triggers und Ereignisses
+          in retrotunnel_main_db ist ein Zugang system_<komp> der
+          Kontoliste (ZG-3).
 
 ================================================================================
 5) VERBINDUNGS- UND VERGLEICHS-INVARIANTEN
@@ -77,10 +97,13 @@ governance/register/trace/ (Feld erfuellt_in) bzw. NEU_BEGRUENDET.yaml.
   SQL-14  Jede Datenbankverbindung eines Dienstes laeuft mit Weltzeit,
           festgeschriebenem Lesen, strengem SQL-Modus und utf8mb4
           (VR-1 bis VR-4); keine Komponente aendert diese Werte fuer ihre
-          Sitzung.
+          Sitzung. Zusammengehoerende Lesung und Schreibung sperren die
+          Zeile beim Lesen; ein von der Datenbank abgebrochener Vorgang
+          wird begrenzt wiederholt und ist dafuer idempotent (VR-2).
   SQL-15  Kennungen, Anmeldenamen, Schluessel und Codes (KO-2) werden
-          byteweise verglichen; ihre Eindeutigkeit gilt in dieser
-          Vergleichsweise.
+          byteweise und ohne Auffuellen verglichen; ihre Eindeutigkeit
+          gilt in dieser Vergleichsweise ('abc' und 'abc ' sind zwei
+          Werte).
 
 ================================================================================
 6) SCHEMA-STAND-INVARIANTEN
@@ -88,14 +111,19 @@ governance/register/trace/ (Feld erfuellt_in) bzw. NEU_BEGRUENDET.yaml.
 
   SQL-16  Das Schema aendert sich nur durch Migrationen in aufsteigender
           Version, jede im Migrationsbuch log_schema_migrations
-          festgehalten (SS-1, SS-2). Der Schema-Stand ist die hoechste
-          lueckenlos erfolgreiche Version. Eine Aenderung von Hand ist
-          Drift.
-  SQL-17  Ein Dienst arbeitet nur bei passendem Schema-Stand (SS-5).
-          Weicht der Stand ab, behandelt der Dienst die Datenbank als
-          nicht verfuegbar (fail-closed, wie sein Owner-Modul es fuer
-          diesen Fall festlegt), nimmt keine stillen Standardwerte an und
-          meldet SCHEMA_MISMATCH.
+          festgehalten (SS-1, SS-2), und nur im Einspielablauf (SS-3).
+          Der Schema-Stand folgt allein der Regel STAND in SS-2 (Buch
+          fehlt oder leer: 0; alle Zeilen SUCCESS und lueckenlos ab 1:
+          hoechste Version; sonst UNBESTIMMT). Eine Zeile mit SUCCESS wird
+          nie veraendert; eine gescheiterte Version wird wiederholt, bevor
+          eine hoehere laeuft (SS-4). Eine Aenderung von Hand ist Drift.
+  SQL-17  Ein Dienst arbeitet nur, wenn der Schema-Stand gleich seinem
+          Soll ist (SS-5). Ist er ungleich oder UNBESTIMMT, behandelt der
+          Dienst die Datenbank als unbestimmt (B052 DB_UNKNOWN, Folgen wie
+          bei Ausfall: keine neue Anmeldung, bestehende Sitzungen
+          eingefroren, kein Schreiben), nimmt keine stillen
+          Standardwerte an und meldet SCHEMA_MISMATCH. Die Pflicht trifft
+          jeden Dienst mit Datenbankverbindung (ANF-SQL-09).
 
 ================================================================================
 7) KERN- UND VERLAUFS-INVARIANTE
