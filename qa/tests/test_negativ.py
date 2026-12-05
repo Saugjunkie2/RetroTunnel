@@ -505,15 +505,18 @@ class Befunde(Basis):
         with open(p, "w", encoding="utf-8") as f:
             f.write(t.replace("\nM2-000 [ACTIVE] ", "\nM2-000 [DONE] ", 1))
         self.tracker(lambda t: re.sub(r"(?m)^(  base/BASE-000_SQL_FIRST\s+)~ PARTIAL", r"\1✓ CLEAN", t, count=1))
-        # Der Befund kommt aus dem Register: ein offener, auf ein anderes Paket gebuchter Befund, der M2-000 sperrt
-        # (bis 2026-12-05 war das BF-0010; dessen Teil BASE-000 ist seither bestaetigt).
-        fremd = [b["id"] for b in self.lade(BEFUNDE)["befunde"]
-                 if b.get("status") in ("OFFEN", "IN_ARBEIT") and b.get("arbeitspaket") != "AP-K000"
-                 and "AP-K000" in (b.get("sperrt_auch") or [])]
-        self.assertTrue(fremd, "Fixture: kein offener Befund eines anderen Pakets sperrt M2-000")
+        # Der Befund kommt aus dem Register: ein offener, auf ein anderes Paket gebuchter Befund, der M2-000 sperrt.
+        # Bis 2026-12-05 gab es ihn im Register (BF-0010, danach BF-0057; beide sind fuer BASE-000 bestaetigt).
+        # Seither traegt die Fixture die Sperre bei einem offenen Befund eines anderen Pakets nach (BF-0058).
+        bf = self.lade(BEFUNDE)
+        b = next(x for x in bf["befunde"] if x["id"] == "BF-0058")
+        self.assertIn(b.get("status"), ("OFFEN", "IN_ARBEIT"), "Fixture passt nicht mehr zu BF-0058")
+        self.assertNotEqual(b.get("arbeitspaket"), "AP-K000", "Fixture passt nicht mehr zu BF-0058")
+        b["sperrt_auch"] = list(b.get("sperrt_auch") or []) + ["AP-K000"]
+        self.schreibe(BEFUNDE, bf)
         rc, out = self.lauf()
         self.assertNotEqual(rc, 0, out)
-        self.assertIn(f"PRIORITAETENLISTE M2-000 ist [DONE], aber Befund {fremd[0]} sperrt dieses Paket", out)
+        self.assertIn("PRIORITAETENLISTE M2-000 ist [DONE], aber Befund BF-0058 sperrt dieses Paket", out)
         self.assertIn("REVIEW_TRACKER: base/BASE-000_SQL_FIRST wird als CLEAN gefuehrt, obwohl Befunde offen sind:", out)
 
     def test_tracker_mit_zusatztext_und_umbruch_besteht(self):
