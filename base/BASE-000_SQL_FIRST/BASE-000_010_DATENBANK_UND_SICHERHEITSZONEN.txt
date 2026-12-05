@@ -2,6 +2,7 @@
 BASE-000 — DATENBANK UND SICHERHEITSZONEN
 ================================================================================
 DATEI: BASE-000_010_DATENBANK_UND_SICHERHEITSZONEN.txt
+STATUS: ACTIVE
 
 ================================================================================
 1) EINE DATENBANK (A-04, DEC-SQLF-001)
@@ -10,58 +11,228 @@ DATEI: BASE-000_010_DATENBANK_UND_SICHERHEITSZONEN.txt
   Datenbankname: retrotunnel_main_db
   Engine: MariaDB 11.8+
   Charset: utf8mb4
-  Collation: utf8mb4_unicode_ci
+  Collation (Standard): utf8mb4_unicode_ci (Ausnahmen: 1a, KO-2)
   MIGRATION: Der bisherige Server verwendet "retrowork_vpn" als
   Datenbanknamen (alter Projektname). Bei RetroTunnel-Deployment
   wird "retrotunnel_main_db" verwendet.
 
   Es gibt EINE Datenbank fuer System + Webpanel (kein Split).
   Begruendung: Panel ist nur im VPN erreichbar, Sicherheit wird
-  ueber DB-User-GRANTs auf Prefix-Ebene gesteuert (§2), nicht
-  ueber DB-Trennung. Foreign Keys ueber DB-Grenzen sind in
+  ueber getrennte Datenbankzugaenge mit Rechten je Tabelle gesteuert
+  (§2), nicht ueber DB-Trennung. Foreign Keys ueber DB-Grenzen sind in
   MariaDB/InnoDB nicht moeglich — ein DB-Split wuerde SQL-first
   Integritaetsgarantien brechen.
 
+1a) KOLLATION
+
+  KO-1  Freitext (Anzeigenamen, Beschreibungen, Notizen) verwendet die
+        Standard-Kollation utf8mb4_unicode_ci.
+  KO-2  Kennungen, Anmeldenamen, Schluessel und Codes werden byteweise
+        verglichen: Spalten mit binaerer Kollation (utf8mb4_bin, bei
+        reinem ASCII auch ascii_bin) oder mit binaerem Typ. Mindestens:
+        connection_ref (auch jede Kopie in einer anderen Tabelle),
+        subaccount_login, wg_connection_name, wg_public_key, reason_code,
+        die Keys der Settings- und Policy-Kataloge (auch in den
+        Wert-Tabellen), mark_key, acctuniqueid und die Spalten username
+        der rad*-Tabellen. Weitere Spalten dieser Art kennzeichnet ihr
+        Owner im Schema.
+        Grund: Eine Vergleichsweise, die Gross- und Kleinschreibung oder
+        Akzente gleichsetzt, liesse zwei verschiedene Kennungen als
+        gleich gelten - bei der Anmeldung, bei der Eindeutigkeit und
+        beim Abgleich mit radacct.
+  KO-3  Verglichen wird in der Kollation der Spalte. Keine Abfrage
+        erzwingt eine andere (kein COLLATE, kein LOWER oder UPPER auf
+        Kennungen).
+
+1b) VERBINDUNGSREGELN (fuer jede Datenbankverbindung eines Dienstes)
+
+  VR-1  WELTZEIT: Sitzungszeitzone '+00:00'; Zeitpunkte werden als
+        Weltzeit uebergeben und gespeichert. Keine Komponente aendert
+        die Sitzungszeitzone. Eine Geschaeftszeitzone (z. B. die der
+        Quota-Periode) wirkt nur in der Rechnung ihres Owners.
+  VR-2  FESTGESCHRIEBENES LESEN: Isolationsstufe READ-COMMITTED. Wo eine
+        Lesung und ein spaeteres Schreiben zusammengehoeren, wird die
+        Zeile beim Lesen gesperrt (SELECT ... FOR UPDATE). Bricht die
+        Datenbank eine Transaktion wegen Verklemmung, Wartezeit oder
+        geaenderter Zeile ab, wird der Vorgang begrenzt wiederholt; die
+        Vorgaenge sind dafuer idempotent gebaut. Ist das Binaerprotokoll
+        eingeschaltet, gilt binlog_format = ROW.
+  VR-3  STRENGER SQL-MODUS: sql_mode enthaelt mindestens
+        STRICT_TRANS_TABLES, ERROR_FOR_DIVISION_BY_ZERO und
+        NO_ENGINE_SUBSTITUTION. Ein ungueltiger oder abgeschnittener Wert
+        ist ein Fehler, kein stiller Ersatzwert.
+  VR-4  ZEICHENSATZ: utf8mb4 fuer die Verbindung.
+  VR-1 und VR-2 stammen aus dem Sitzungskern (BASE-070_070 U-6, U-7) und
+  gelten hier fuer alle Dienste. Die Server-Einstellungen, die diese
+  Werte vorgeben, gehoeren zur Plattform (BASE-005; ANF-SQL-02).
+
+1c) KERN UND VERLAUF (Zuschnitt der Tabellen)
+
+  KV-1  Die Kerntabellen (web_customers, vpn_connections und die
+        Auth-Tabellen der Tunnel) bleiben klein und stabil. Ein neues
+        Merkmal bekommt eine eigene Tabelle mit Fremdschluessel, wenn
+        es nur fuer einen Teil der Zeilen gilt (z. B. nur fuer einen
+        Tunneltyp) oder einen eigenen Schreiber hat. Eine Ausnahme
+        begruendet der Owner in seinem Schema-Abschnitt (heute: die
+        Zaehlerstaende der Gruppe D auf vpn_connections, D004, mit eng
+        begrenzten Schreibern).
+  KV-2  Verlaufs- und Forensikdaten stehen nicht in Kerntabellen,
+        sondern in Tabellen der Zone log_ (Rechte und Aufbewahrung je
+        Tabelle beim Owner, Registry) oder in den Protokolltabellen der
+        FreeRADIUS-Familie (radacct, radpostauth). Kerntabellen fuehren
+        den Zustand, nicht seine Geschichte; ein Zeitpunkt des letzten
+        Wechsels gehoert zum Zustand.
+
 ================================================================================
-2) DB-USER UND RECHTE (Sicherheitszonen ueber Prefixe)
+2) ZUGAENGE UND RECHTE (Sicherheitszonen ueber Prefixe und Registry)
 ================================================================================
 
-  Die Prefixe (§3) definieren nicht nur Namensraeume sondern
-  Sicherheitszonen. Jeder Dienst bekommt einen eigenen DB-User
-  mit GRANTs NUR auf das was er braucht.
+2.1) GRUNDREGELN
 
-  DB-User: radius (FreeRADIUS)
-  Prinzip: ALLOWLIST — nur diese Tabellen, sonst nichts.
+  ZG-1  Die Prefixe (§3) definieren nicht nur Namensraeume, sondern
+        Sicherheitszonen. Jeder Dienst bekommt einen eigenen
+        Datenbankzugang mit Rechten NUR auf das, was er braucht.
+  ZG-2  Die Rechte an einer Tabelle legt ihr Owner in seinem
+        Rechte-Abschnitt fest, im Rahmen dieses Abschnitts 2. Die
+        Registry fuehrt sie je Eintrag in der Zeile "Rechte" mit
+        Fundstelle. Was dort nicht steht, ist nicht erteilt. Weichen
+        Owner-Abschnitt und Rahmen voneinander ab, gilt das Engere; die
+        Abweichung wird offen ausgewiesen (in der Registry als Hinweis,
+        an den Owner als Anforderung, BASE-000_000 Abschnitt 5). "alle"
+        heisst SELECT, INSERT, UPDATE, DELETE an dieser Tabelle - kein
+        Struktur- und kein GRANT-Recht (ZG-5).
+  ZG-3  Sichten und gespeicherte Routinen sind Gegenstaende wie
+        Tabellen: Ihr Owner legt fest, wer sie lesen bzw. ausfuehren
+        darf; die Registry fuehrt das beim Eintrag der Tabelle, auf die
+        sie wirken. Eine Routine, die mit den Rechten ihres Definierers
+        laeuft (SQL SECURITY DEFINER), ist der vorgesehene Weg, einem
+        Zugang eine eng begrenzte Wirkung zu geben, ohne ihm ein Recht
+        an der Tabelle zu erteilen (Beispiel: BASE-070_030 Abschnitt 4).
+        Ihr Owner legt den Vertrag der Routine fest. Ihr Definierer ist
+        ein Zugang system_<komp> mit genau den Rechten, die sie braucht
+        - nie system_schema.
+  ZG-4  GEHEIMNISSPALTEN: Spalten mit Passwoertern, Schluesseln oder
+        Anmelde-Artefakten (heute subaccount_password_enc,
+        subaccount_nt_hash, wg_preshared_key_enc) sowie der Code einer
+        ungeprueften Zahlung (web_plan_payment_codes; im Klartext fuer
+        die Dauer der Pruefung, offen ausgewiesen in MOD-010_040 CD-6).
+        Lesen darf sie nur ein Zugang, dessen Zweck sie verlangt, ueber
+        ein Spaltenrecht oder eine Sicht: radius den NT-Hash (2.2), sonst
+        je Zweck ein eigener Zugang system_<komp> (2.4). webpanel und der
+        allgemeine Zugang system lesen keine; system schreibt sie
+        (Anlegen, Rotieren), ohne sie zu lesen.
+        Passwoerter und Schluessel liegen nur verschluesselt in der
+        Datenbank (CEK, BASE-005_060 Abschnitt 6; Nachzug ANF-SQL-02);
+        der CEK liegt nicht in der Datenbank. Die Anzeige im Panel laeuft
+        ueber den privilegierten Reveal-Helfer (BASE-110; BASE-040
+        DEC-WT-11), der jede fremde Einsicht protokolliert.
+        Keine Geheimnisspalte in diesem Sinn ist der Einweg-Hash des
+        Panel-Passworts (web_customers.password_hash, Argon2id): Ihn
+        liest webpanel fuer die Anmeldung; anders als der NT-Hash ist er
+        nicht passwortgleich.
+  ZG-5  Struktur- und Rechteaenderungen (CREATE, ALTER, DROP, INDEX,
+        REFERENCES, TRIGGER, CREATE VIEW, CREATE ROUTINE, ALTER
+        ROUTINE, EVENT, GRANT, REVOKE, CREATE USER) fuehrt allein der
+        Zugang system_schema aus, im Einspielablauf (§5, SS-3). Er haelt
+        dafuer alle Rechte an retrotunnel_main_db mit GRANT OPTION
+        (weitergeben kann er nur, was er selbst hat) und die globalen
+        Rechte CREATE USER und SET USER (Definierer der Routinen, ZG-3),
+        sonst kein globales Recht. Kein Betriebszugang hat ein Struktur-,
+        Rechte- oder Verwaltungsrecht: keines der oben genannten, kein
+        GRANT OPTION, kein SET USER, kein FILE, PROCESS oder SUPER.
+
+2.2) ZUGANG radius (FreeRADIUS) - ALLOWLIST, ABSCHLIESSEND
+
   RADIUS ist ein L2TP_IPSEC-Protokoll. WIREGUARD-Connections gehen
-  nie durch RADIUS. Diese Liste ist stabil und wird sich nicht aendern.
-    rad*                             SELECT, INSERT, UPDATE
-    vpn_connection_l2tp_ipsec_auth   SELECT (Auth-Lookup)
-    vpn_session_locks                SELECT, INSERT, DELETE (SimUse)
-    vpn_connections                  SELECT (Status-Check)
-    vpn_sessions                     SELECT (SimUse-/Truth-Check)
-                                     KEIN INSERT: vpn_sessions INSERT
-                                     erfolgt durch system-User via
-                                     Bridge/ip-up (R-15 Owner≠Runner).
-                                     RADIUS prueft, System committet.
-  Alles andere: KEIN Zugriff. Insbesondere NICHT:
-    web_*, wg_*, settings_*, policy_*, peak_*, log_*, spool_*
+  nie durch RADIUS.
+    rad*-Tabellen                    hoechstens SELECT, INSERT, UPDATE,
+                                     nie DELETE; je Tabelle laut
+                                     Registry (Owner BASE-020;
+                                     ANF-SQL-03)
+    vpn_connection_l2tp_ipsec_auth   SELECT als Spaltenrecht, ohne
+                                     subaccount_password_enc
+                                     (Anmeldepruefung)
+    vpn_connections                  SELECT (Status-Pruefung)
+    vpn_session_locks                KEIN Tabellenrecht; EXECUTE an den
+                                     zwei Routinen des Zwecks
+                                     L2TP_ADMISSION (BASE-070_030
+                                     Abschnitt 4)
+  Alles andere: KEIN Zugriff. Insbesondere nicht auf web_*, wg_*,
+  settings_*, policy_*, peak_*, log_*, spool_* und kein Schreibrecht in
+  vpn_*.
+  GESCHICHTE: Die Tabelle vpn_sessions und das Leserecht darauf sind
+  entfallen (D004; Registry: ENTFALLEN). Die Zaehler der Gruppe D in
+  vpn_connections schreibt nicht radius, sondern das System (BASE-070).
 
-  DB-User: webpanel (OpenResty/PHP-FPM)
-  Prinzip: Breiter Zugriff mit gezielten Einschraenkungen.
-    web_*                            SELECT, INSERT, UPDATE, DELETE
-    vpn_connections                  SELECT + gezielte WRITE (Claim)
-    vpn_connection_l2tp_ipsec_auth   SELECT (Panel-Anzeige)
-    wg_connection_auth               SELECT (Panel-Anzeige)
-    vpn_sessions                     SELECT (Status-Anzeige)
-    vpn_reason_registry              SELECT
-    settings_*, policy_*             SELECT, INSERT, UPDATE, DELETE
-  Exakte per-Tabelle GRANTs: jeweilige Base-Module.
+2.3) ZUGANG webpanel (OpenResty/PHP-FPM) - LESEN, NICHT SCHREIBEN
 
-  DB-User: system (Janitor, Reconcile, Provisioner)
-  Prinzip: Vollzugriff.
-    ALLE Tabellen                    ALLE Rechte
+  Grundsatz: webpanel liest, was die Registry ihm freigibt, und schreibt
+  keine Tabelle direkt. Aenderungen aus dem Panel fuehrt das System aus:
+  ueber die Routinen und Schreibkerne der Owner hinter dem privilegierten
+  Auftragsweg (BASE-110); kein Direct-Write auf Kern-Tabellen
+  (BASE-010_080 G1). Grund: Ein Fehler im Webprozess oder seine
+  Uebernahme darf keinen Kern-Zustand unmittelbar veraendern; der
+  frueher hier gefuehrte Pauschalrahmen (web_*, settings_*, policy_*
+  mit allen Rechten, Schreiben an vpn_connections) war weiter als jeder
+  Owner verlangt.
 
-  SICHERHEITSARGUMENT:
+  AUSNAHMEN (heute, je mit Begruendung des Owners):
+    settings_global                  SELECT, INSERT, UPDATE
+    settings_customer                SELECT, INSERT, UPDATE, DELETE
+    settings_connection              SELECT, INSERT, UPDATE, DELETE
+    log_settings_audit               SELECT, INSERT
+    Begruendung des Owners: Der Schreibkern der Einstellungen laeuft im
+    Panelprozess und braucht diese Rechte dort; abweichende
+    Schreibvorgaenge erkennt BASE-090_050 Abschnitt 7 (BASE-090_070
+    DR-3). settings_catalog liest webpanel nur; aus settings_global
+    loescht es nicht (DR-2). Pruefung gegen diesen Grundsatz:
+    ANF-SQL-05.
+
+  KEIN RECHT, auch kein Lesen: Geheimnisspalten (ZG-4),
+  web_plan_payment_codes, vpn_l2tp_acct_state,
+  vpn_policy_restore_checks, vpn_session_locks, die rad*-Tabellen,
+  log_connection_lifecycle (bis BASE-010 festlegt). Lesen nur ueber
+  eine Sicht: log_runtime_activity (BASE-070_020 E-3),
+  vpn_policy_outbox (ohne Adressen; BASE-080_070 Abschnitt 4).
+
+  UEBERGANG (Tabellen von BASE-010): Bis BASE-010 seine Rechte nach
+  diesem Grundsatz festlegt (ANF-SQL-01), hat webpanel an web_customers,
+  vpn_connections, vpn_reason_registry, vpn_connection_l2tp_ipsec_auth
+  und wg_connection_auth (beide ohne Geheimnisspalten) allein SELECT.
+  Offener als bisher wird nichts.
+
+  HINWEIS CREDENTIAL-ENTSCHLUESSELUNG (Entscheidung v2.1.13, geaendert
+  durch BASE-040 DEC-WT-11): Das L2TP-Passwort liegt als
+  subaccount_password_enc, der WireGuard-PresharedKey als
+  wg_preshared_key_enc in der Datenbank, beide mit dem CEK verschluesselt
+  (VARBINARY); der CEK liegt nicht in der Datenbank (BASE-005_060).
+  Anders als in v2.1.13 beschrieben liest webpanel diese Spalten nicht:
+  Entschluesselt und angezeigt wird ueber den Reveal-Helfer (ZG-4).
+  Der NT-Hash bleibt fuer radius lesbar (Anmeldung; Restrisiko
+  bewusst getragen, v2.1.13).
+
+2.4) ZUGAENGE DER KLASSE system (Janitor, Abgleich, Provisionierer,
+     Schreibkerne)
+
+  system         Rechte je Tabelle laut Registry, dazu EXECUTE an den
+                 Routinen der Owner; "alle" nach ZG-2. Kein
+                 datenbankweites Recht, kein Lesen einer Geheimnisspalte
+                 (ZG-4). Wo die Registry enger ist (z. B. Protokolle nur
+                 anhaengen), gilt sie.
+  system_<komp>  Eigener Zugang je Komponente mit dem Mindestumfang, den
+                 ihr Owner festlegt. Pflicht fuer vorbehaltene Rechte
+                 (z. B. DELETE im Aufbewahrungslauf, MOD-007), fuer das
+                 Lesen einer Geheimnisspalte (ZG-4) und fuer Definierer
+                 von Routinen (ZG-3); empfohlen fuer jede
+                 Komponente (BASE-070_080 ANF-SC-02, BASE-080_070
+                 Abschnitt 4). Name und Umfang: Owner der Komponente.
+  system_schema  Nur Einspielung (§5): Struktur- und Rechteaenderungen,
+                 Migrationsbuch. Kein Betriebszugang.
+  Die Zugangsdaten aller Zugaenge fuehrt das Secret-Inventar
+  (BASE-005_060; ANF-SQL-02).
+
+2.5) SICHERHEITSARGUMENT
+
   RADIUS bekommt KEINEN Zugriff auf wg_*-Tabellen. Wenn WIREGUARD-
   Connections Auth-Daten in einer vpn_*-Tabelle haetten, koennte
   ein RADIUS-Login-Versuch mit WireGuard-Credentials eine vollstaendige
@@ -69,6 +240,15 @@ DATEI: BASE-000_010_DATENBANK_UND_SICHERHEITSZONEN.txt
   missbrauchten Connections = RADIUS-Flooding-Vektor.
   Loesung: WireGuard-Auth-Daten leben in wg_*-Tabellen → RADIUS sieht
   sie physisch nicht.
+  Erbeutet jemand die Zugangsdaten von webpanel, liest er keine
+  Geheimnisspalte und schreibt keinen Kern-Zustand (ausser den
+  begruendeten Ausnahmen in 2.3). Erbeutet er die von radius, liest er
+  ausser dem NT-Hash keine Geheimnisspalte und schreibt nur in die
+  rad*-Tabellen - bis BASE-020 die Rechte je Tabelle festlegt
+  (ANF-SQL-03) auch in die Check- und Reply-Tabellen, die die Anmeldung
+  steuern. Erbeutet er die des allgemeinen Zugangs system, liest er
+  keine Geheimnisspalte (ZG-4). Kein Betriebszugang kann Schema oder
+  Rechte aendern (ZG-5).
 
 ================================================================================
 3) PREFIX-ALLOWLIST (kanonisch)
@@ -76,30 +256,36 @@ DATEI: BASE-000_010_DATENBANK_UND_SICHERHEITSZONEN.txt
 
   Jede Tabelle und jeder Settings-Key MUSS mit genau einem der
   folgenden Prefixe beginnen. Prefixlose Namen sind verboten.
+  Policy-Keys sind keine Settings-Keys: Sie beginnen mit max_ oder
+  allow_ und tragen keinen Prefix dieser Liste (BASE-100 DEC-PO-08).
 
   KANONISCHE PREFIXE (primaere Sicherheitszonen):
   Folgen dem Muster prefix_ (mit Unterstrich).
 
   Prefix     Domaene             Beschreibung
   ────────── ─────────────────── ────────────────────────────────────
-  vpn_       VPN-Operationen     Connections, Sessions, Locks,
-                                 Lifecycle, Policy-Apply.
-                                 RADIUS hat Lese+Schreibzugriff.
-  web_       Panel/Webpanel      Customers, Panel-Sessions,
-                                 Panel-spezifische Daten.
+  vpn_       VPN-Operationen     Connections, Admission-Sperren,
+                                 Laufzeit- und Verbrauchszustand,
+                                 Adressvergabe, Policy-Auftraege.
+                                 RADIUS: Lesen nach 2.2, kein
+                                 Schreibrecht (Sperren nur ueber
+                                 Routinen).
+  web_       Panel/Webpanel      Kundenkonten, Plan-Buchungen und
+                                 -Zahlungen (MOD-010), Panel-Daten.
                                  RADIUS hat KEINEN Zugriff.
   wg_        WireGuard           WIREGUARD-Auth-Daten, WG-Config,
                                  WireGuard-spezifische Settings-Keys.
                                  RADIUS hat KEINEN Zugriff.
                                  Prefix ist wg_ (nicht awg_):
                                  WireGuard ist die Konstante,
-                                 nicht der Fork (MANIFEST §3.1).
+                                 nicht der Fork (00_MANIFEST
+                                 Abschnitt 5).
 
   RESERVIERTE STANDARD-FAMILIE (Kompatibilitaets-Ausnahme):
   Folgt NICHT dem prefix_ Muster. Kein Unterstrich nach "rad".
   Diese Namen werden von FreeRADIUS vorgegeben und sind nicht
   umbenennbar. Sie sind KEINE kanonischen Prefixe sondern eine
-  reservierte Fremdnamensfamilie.
+  reservierte Fremdnamensfamilie mit FESTER Liste (kein Muster).
 
   rad*       FreeRADIUS          radacct, radcheck, radreply,
                                  radgroupcheck, radgroupreply,
@@ -115,7 +301,11 @@ DATEI: BASE-000_010_DATENBANK_UND_SICHERHEITSZONEN.txt
   settings_  Settings-System     Katalog, globale/kunden/connection-
                                  spezifische Werte (BASE-090)
   policy_    Policy-System       Katalog, Rollen-Defaults, Customer-
-                                 Overrides, Plan-Werte (BASE-100, D003)
+                                 Overrides, Plan-Werte, Plan-Stufe
+                                 (BASE-100, D003), Plan-Kataloge
+                                 (MOD-010). Als Key-Prefix nur fuer
+                                 Settings-Keys; Policy-Keys selbst
+                                 tragen keinen Prefix (siehe oben).
   radius_    RADIUS-Settings     FreeRADIUS-bezogene Settings-Keys
                                  (z.B. radius_acct_interim_seconds).
                                  NUR fuer Settings-Keys, NICHT fuer
@@ -123,14 +313,59 @@ DATEI: BASE-000_010_DATENBANK_UND_SICHERHEITSZONEN.txt
                                  Unterstrich). (BASE-020, BASE-070)
   peak_      Peak-Mode           CPU-Overload-Schutz, dynamische
                                  QoS-Anpassung (MOD-009)
-  log_       Logging/Audit       Lifecycle-Logs, Audit-Events
+  log_       Logging/Audit       Lifecycle- und Audit-Protokolle,
+                                 Laufzeit- und Verbrauchsreihen,
+                                 Migrationsbuch (§5)
   spool_     Spool/Queue         Transiente Queues (falls benoetigt)
 
+================================================================================
 4) NEUE PREFIXE EINFUEHREN
+================================================================================
 
   Die Allowlist (§3) ist erweiterbar. Neue Prefixe erfordern:
   a) Begruendung warum kein bestehender Prefix passt
-  b) Sicherheitszone definieren (welcher DB-User darf zugreifen)
-  c) Eintrag in dieser Datei
-  d) Propagation auf TRUTH_MODEL §5
+  b) Sicherheitszone definieren (welcher Zugang darf zugreifen, §2)
+  c) Eintrag in dieser Datei und eine Zonen-Datei der Registry
+  d) Pruefmuster in T-SQL-01 und T-SQL-06 nachziehen
+
+================================================================================
+5) SCHEMA-STAND UND EINSPIELUNG
+================================================================================
+
+  SS-1  Das Schema entsteht und aendert sich nur durch Migrationen:
+        nummerierte Skripte in aufsteigender Version, nur vorwaerts (ein
+        Fehler wird durch eine neue Migration behoben, nicht durch ein
+        Rueckwaertsskript). Jede Aenderung von Hand ist Drift.
+  SS-2  MIGRATIONSBUCH log_schema_migrations (Owner BASE-000, Zone log_):
+          version      INT UNSIGNED   PK (Nummer der Migration;
+                                      natuerlicher Schluessel, FN-07)
+          name         VARCHAR(128)   NOT NULL (Kurzname)
+          checksum     CHAR(64)       NOT NULL, ascii_bin (SHA-256 des
+                                      Skripts, hexadezimal; KO-2)
+          started_at   TIMESTAMP      NOT NULL (Weltzeit, VR-1)
+          finished_at  TIMESTAMP      NULL (NULL solange RUNNING)
+          result       ENUM('RUNNING','SUCCESS','FAILED') NOT NULL
+        Der Schema-Stand ist die hoechste Version, bis zu der alle
+        Versionen lueckenlos das Ergebnis SUCCESS haben. Eine
+        eingespielte Migration wird nicht veraendert (checksum).
+  SS-3  EINSPIELUNG: allein ueber den Zugang system_schema, bei
+        angehaltenen schreibenden Diensten und nach einer Sicherung
+        (MOD-008). Den Ablauf (Anhalten, Sichern, Einspielen, Pruefen,
+        Starten) beschreibt die Plattform (BASE-005; ANF-SQL-02).
+  SS-4  Strukturaenderungen sind in MariaDB nicht transaktional. Jede
+        Migration ist daher wiederholbar gebaut (bedingte Anweisungen)
+        und setzt SUCCESS erst am Ende. Scheitert sie, bleiben die
+        Dienste angehalten, bis sie erfolgreich wiederholt oder durch
+        eine Folgemigration ersetzt ist.
+  SS-5  Jeder Dienst fuehrt in seiner ausgelieferten Fassung den
+        Schema-Stand, fuer den er gebaut ist (Soll). Er liest den Stand
+        beim Start und nach jedem Wiederverbinden. Passend heisst: gleich
+        dem Soll, und keine Migration mit Ergebnis RUNNING oder FAILED.
+        Sonst arbeitet er nicht (SQL-17). Dienste Dritter (FreeRADIUS)
+        pruefen nicht selbst; ihre Startbedingung prueft den Stand
+        (BASE-005; ANF-SQL-02).
+  SS-6  Die Einspielung von Katalogen (Settings BASE-090, Policy
+        BASE-100) und von Stammdaten ist keine Migration: Sie folgt dem
+        Ablauf ihres Owners, ueber dessen Zugang, und aendert keine
+        Struktur.
 ================================================================================

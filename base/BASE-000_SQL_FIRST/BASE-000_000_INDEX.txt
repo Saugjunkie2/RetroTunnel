@@ -1,8 +1,8 @@
 ================================================================================
 RetroTunnel — BASE-000: SQL-FIRST GOVERNANCE — INDEX
 ================================================================================
-VERSION: v1.0
-DATUM: 2026-04-19
+VERSION: v1.1
+DATUM: 2026-12-05
 STATUS: ACTIVE
 PFAD: base/BASE-000_SQL_FIRST/BASE-000_000_INDEX.txt
 
@@ -19,26 +19,36 @@ Der kanonische Name hier IST der DB-Name. Kein Mapping, kein Drift.
 
 BASE-000 ist das Fundament VOR allen anderen Base-Modulen. Jedes
 Base-Modul das Tabellen einfuehrt, MUSS diese zuerst in BASE-000
-registrieren (040_TABELLEN_REGISTRY/).
+registrieren (040_TABELLEN_REGISTRY/) - mit Schema-Fundstelle und
+Rechten der Datenbankzugaenge.
 
 ================================================================================
 2) SCOPE
 ================================================================================
 
   WAS HIER STEHT:
-  - Welche Datenbank(en) existieren und wie sie heissen
+  - Welche Datenbank existiert, wie sie heisst, mit welcher Kollation
+    und welchen Verbindungsregeln jeder Dienst arbeitet
   - Welche Prefixe existieren und was sie bedeuten (Sicherheitszonen)
+  - Welche Datenbankzugaenge es gibt und in welchem Rahmen ihre Rechte
+    liegen (Rechte je Tabelle: Registry)
   - Wie SQL-Tabellen und -Felder benannt werden (Naming-Regeln)
-  - Welche Tabellen existieren, wie sie heissen, wofuer sie gedacht sind
-  - Wie neue Namen gebildet werden
+  - Welche Tabellen existieren, wie sie heissen, wofuer sie gedacht
+    sind, wer ihr Owner ist und wer welches Recht hat
+  - Wie das Schema entsteht und sich aendert (Migrationen,
+    Migrationsbuch, Schema-Stand)
   - Was ein Credential ist vs. ein Identifier vs. ein UI-Alias
 
   WAS HIER NICHT STEHT:
   - Wie die Tabellen zusammenspielen (-> jeweilige Base-Module)
-  - Vollstaendige Feld-Definitionen (-> BASE-010_IDENTITY_CORE etc.)
+  - Vollstaendige Feld-Definitionen (-> Owner laut Registry)
   - Settings-Key Katalog und Resolution (-> BASE-090_SETTINGS_CORE)
   - Policy-System Logik (-> BASE-100_POLICY_CORE)
   - Session-Lifecycle (-> BASE-070_SESSION_CORE)
+  - Verhalten eines Dienstes bei nicht erreichbarer Datenbank
+    (-> jeweiliges Owner-Modul)
+  - Server-Betrieb der Datenbank, Sicherung, Ablage der Zugangsdaten
+    (-> BASE-005_PLATFORM_CORE, MOD-008)
 
 ================================================================================
 3) DATEIUEBERSICHT
@@ -47,35 +57,38 @@ registrieren (040_TABELLEN_REGISTRY/).
   NORMATIVE KERN-DATEIEN (dauerhaft):
 
   BASE-000_010_DATENBANK_UND_SICHERHEITSZONEN.txt
-    DB-Name, DB-User, GRANTs, Prefix-Allowlist, Sicherheitszonen.
-    Aendert sich selten.
+    DB-Name, Kollation (KO-), Verbindungsregeln (VR-), Kern und
+    Verlauf (KV-), Zugaenge und Rechte-Rahmen (ZG-, Abschnitt 2),
+    Prefix-Allowlist, Schema-Stand und Einspielung (SS-).
 
   BASE-000_020_NAMING_REGELN.txt
-    PR-, TN-, FN-Regeln. Langlebigste Datei — aendert sich praktisch nie.
+    PR-, TN-, FN-Regeln. Langlebigste Datei — aendert sich selten.
 
   BASE-000_030_IDENTIFIER_KLASSEN.txt
     Was ist Credential, Connection-Referenz, UI-Alias, Primaerschluessel.
     Eigenes fachliches Thema, getrennt von Naming.
 
   040_TABELLEN_REGISTRY/
-    Eine Datei PRO Prefix-Zone. WAECHST mit jedem neuen Base-Modul.
-    Jede neue Tabelle wird hier registriert bevor sie implementiert wird.
-    Eigener Ordner mit 10er-Nummerierung fuer Erweiterbarkeit.
+    Eine Datei PRO Prefix-Zone. WAECHST mit jedem neuen Modul.
+    Jede neue Tabelle wird hier registriert bevor sie implementiert wird
+    (Owner, Schema-Fundstelle, Rechte). Eigener Ordner mit
+    10er-Nummerierung fuer Erweiterbarkeit. Stand: 50 Eintraege (49
+    Tabellen, 1 entfallen).
 
   BASE-000_050_INVARIANTEN.txt
-    SQL-01..SQL-10. Harter Vertrag. Prueffbar.
+    SQL-01..SQL-18. Harter Vertrag. Pruefbar.
 
   BASE-000_060_TESTS_UND_VALIDIERUNG.txt
-    T-SQL-01..07. Definition of Done.
+    T-SQL-01..T-SQL-16. Definition of Done.
 
-  TRANSITIONS-DATEIEN (temporaer, entfallen nach Propagation):
+  TRANSITIONS-DATEIEN (historisch bzw. volatil):
 
   BASE-000_090_TRANSITION_DOMAIN_MODEL_PROPAGATION.txt
-    K-01..K-11. Korrekturen die nach Marco-Review in DOMAIN_MODEL
-    propagiert werden. Danach wird die Datei archiviert oder geleert.
+    K-01..K-12, ERLEDIGT (2026-05-22) mit Umsetzungs-Nachweis.
+    Bleibt als historisches Artefakt.
 
   BASE-000_091_OFFENE_PUNKTE.txt
-    OPEN-SQL-01..05. Volatil, triggert Entscheidungen.
+    OPEN-SQL-01..05, alle geschlossen. Neue Punkte ab OPEN-SQL-06.
 
   NUMMERIERUNG: 3-stellige 10er-Schritte (000, 010, 020...).
   Ermoeglicht Einfuegungen ohne Umnummerierung (z.B. 015 zwischen
@@ -83,48 +96,240 @@ registrieren (040_TABELLEN_REGISTRY/).
 
   DATEINAMEN: Selbstbeschreibende Namen (bewusste Redundanz).
   Jede Datei traegt ihren vollstaendigen Kontext im Dateinamen, damit
-  sie auch ohne Ordnerstruktur identifizierbar ist. Beispiel:
-  BASE-000_SQL_FIRST_040_TABELLEN_REGISTRY_020_VPN.txt sagt sofort:
+  sie auch ohne Ordnerstruktur identifizierbar ist. Beispiel: der
+  Dateiname BASE-000_SQL_FIRST_040_TABELLEN_REGISTRY_020_VPN sagt sofort:
   Modul BASE-000, SQL-First, Tabellen-Registry, Zone VPN.
 
 ================================================================================
 3.1) PROZESS: NEUE TABELLE REGISTRIEREN
 ================================================================================
 
-  Jedes Base-Modul das eine neue Tabelle einfuehrt, MUSS diese
-  Schritte durchlaufen:
+  Jedes Modul das eine neue Tabelle einfuehrt, MUSS diese Schritte
+  durchlaufen:
 
-  1. Prefix-Zone bestimmen: In welche Zone gehoert die Tabelle?
+  1. Zuschnitt und Prefix-Zone bestimmen: Eigene Tabelle statt
+     Erweiterung einer Kerntabelle, Verlauf in die Zone log_
+     (BASE-000_010 KV-1, KV-2). In welche Zone gehoert die Tabelle?
      Prefix-Allowlist: BASE-000_010_DATENBANK_UND_SICHERHEITSZONEN §3.
-  2. Namen bilden: Naming-Regeln TN-01..TN-07 aus
+  2. Namen bilden: Naming-Regeln TN-01..TN-07 und FN-01..FN-09 aus
      BASE-000_020_NAMING_REGELN anwenden.
-  3. Eintrag erstellen: In der entsprechenden Zone-Datei unter
-     040_TABELLEN_REGISTRY/ einen Eintrag mit Tabellenname, Status,
-     Owner-Modul, Zweck und ggf. FKs hinzufuegen.
-  4. Registry-INDEX aktualisieren: Tabellen-Anzahl in der
-     Zusammenfassung von BASE-000_SQL_FIRST_040_TABELLEN_REGISTRY_000_INDEX
+  3. Rechte festlegen: im Rechte-Abschnitt des Owners, im Rahmen von
+     BASE-000_010 §2 (webpanel liest; Geheimnisspalten nach ZG-4;
+     vorbehaltene Rechte an einen Zugang system_<komp>).
+  4. Eintrag erstellen: In der Zonen-Datei unter 040_TABELLEN_REGISTRY/
+     einen Eintrag mit Tabellenname, Status, Owner, Zweck,
+     Schema-Fundstelle und Rechten (ggf. FK, Konzeptname, Altname)
+     hinzufuegen.
+  5. Registry-INDEX aktualisieren: Zaehlung in der Zusammenfassung
      anpassen.
-  5. Andere Dateien referenzieren: DOMAIN_MODEL und andere Dateien
-     verwenden ab sofort NUR den hier registrierten Namen.
-
+  6. Migration schreiben (BASE-000_010 §5); andere Dateien verwenden ab
+     sofort NUR den hier registrierten Namen.
 
 ================================================================================
-4) REFERENZEN
+4) STAND UND NACHZUG
 ================================================================================
 
-ALTES KONZEPT:
-  B055_DB_SCHEMA_CORE.txt — Core Schema
-  B057_SETTINGS_PARAMETER_CANON_SQLFIRST_MAGIC_GUARD.txt — Settings Contract
-  B058_CONN_GROUP_POLICYKEY_DETERMINISTIC_DERIVATIONS.txt — Policy-Key
-  B345_WRITE_PATH_MATRIX_CONTRACT.txt — Write-Path Contract
-  entwuerfe/sql-first/ — NORM-01..07, DOC-SET-PR-PFX, DOC-SET-KEYCAT,
-    DOC-SET-WRITEPATH, DOC-SET-REGISTRY (32 Dateien, nie ins Kanon uebertragen)
+  v1.1 (2026-12-05; Block M2-000, Reihenfolge nach BM-0033). Alles in
+  diesem Abschnitt ist eingearbeitet; bestaetigt wird es mit der
+  unabhaengigen Pruefung des Blocks (REVIEW_STANDARD 10.3 g).
+  - Nachgezogen, was das Changelog beschreibt und im Repository fehlte
+    (BF-0010): Transition ERLEDIGT mit Umsetzungs-Nachweis (v1.5 M-01),
+    Gruppe D auf vpn_connections (v2.1.5), Beschreibung der Zone vpn_
+    gegen die Rechte (v2.1.10 F-019), Credential-Verschluesselung
+    (v2.1.13; geaendert durch BASE-040 DEC-WT-11), vpn_sessions
+    entfallen (D004 E02, P-06; BF-0001).
+  - Eingearbeitet die Anforderungen der spaeteren Module: BASE-070
+    ANF-SC-02 (Tabellen, Rechte, Weltzeit, festgeschriebenes Lesen,
+    Zugaenge je Komponente) und ANF-SC-16 b (byteweiser Vergleich);
+    BASE-080 ANF-PA-17 (Auftragsbuch, Pruefvermerke); BASE-090
+    ANF-ST-01 (Protokoll, Rechte des Panels, OPEN-SQL-04, TRUTH_MODEL
+    TN-03 und GV-03/GV-04 als FN-07 und FN-08); BASE-100 ANF-PO-01
+    (Tabellen, Rechte, PR-01, T-SQL-06); MOD-010 ANF-PL-01 (zwoelf
+    Tabellen, Rechte, Owner von policy_plan_values).
+  - Befunde: BF-0057 (Pauschalrechte des webpanel ersetzt durch den
+    Rahmen BASE-000_010 §2.3 und Rechte je Tabelle) und der BASE-000-
+    Teil von BF-0124 (SQL-07 auf die ganze Allowlist; Zaehlbereich der
+    Transition K-01..K-12; Nummerierung 3.1/3.2 in _020; Fundstelle von
+    OPEN-SQL-01). Inline-Verweise auf das Altkonzept stehen nur noch in
+    Abschnitt 6 (QS-01, SC-EXIT).
+  - Neu: Kollation (KO-), Verbindungsregeln (VR-), Kern und Verlauf
+    (KV-), Rechte-Rahmen und Geheimnisspalten (ZG-), Schema-Stand und
+    Einspielung (SS-), Invarianten SQL-11 bis SQL-18, Tests T-SQL-08
+    bis T-SQL-16; Tests im pruefbaren Format mit Verweis auf ihre
+    Invarianten.
+
+================================================================================
+5) ANFORDERUNGEN AN ANDERE MODULE
+================================================================================
+
+  Die Anforderungen werden im Block des Ziel-Moduls eingearbeitet
+  (Reihenfolge BM-0033). Bis dahin gilt die Registry, wo sie enger ist.
+  Die Module, deren Anforderungen an BASE-000 Abschnitt 4 nennt,
+  vermerken in ihrem Block, dass sie beantwortet sind.
+
+  ANF-SQL-01 (BASE-010, Nachzug AP-Q04)
+    a) Rechte der Tabellen von BASE-010 nach BASE-000_010 §2 festlegen
+       und als Rechte-Abschnitt fuehren: webpanel liest nur, an den
+       Auth-Tabellen ohne Geheimnisspalten (Spaltenrechte); ein
+       Leserecht an log_connection_lifecycle nur mit Begruendung. Die
+       GRANT-Tabelle in BASE-010_030 Abschnitt 4 angleichen (Namen
+       radius, system, webpanel; Spaltenrecht von radius ohne
+       subaccount_password_enc).
+    b) Panel-Lesepfad (Entscheidung 2026-04-18, INV-80) auf den
+       Reveal-Helfer umstellen: Geheimnisse sieht das Panel nur ueber
+       BASE-110 (ZG-4).
+    c) Schreibwege USER (REQ) und ADMIN (W!) als Routinen bzw. ueber den
+       privilegierten Auftragsweg; kein Schreibrecht des webpanel an
+       vpn_connections (bisher "gezielte WRITE (Claim)").
+    d) KO-2 fuer connection_ref, subaccount_login, wg_connection_name,
+       wg_public_key und reason_code; Schluessel nach FN-07, ENUMs nach
+       FN-08 pruefen.
+
+  ANF-SQL-02 (BASE-005)
+    a) Secret-Inventar um die Zugaenge system_schema und system_<komp>
+       ergaenzen; der Verwaltungszugang des Servers (root) dient nur der
+       Einrichtung und wird von keinem Dienst benutzt.
+    b) Einspiel- und Wartungsablauf (SS-3): Dienste anhalten, Sicherung
+       (MOD-008), Migrationen mit system_schema, Pruefung, Start;
+       Startreihenfolge Datenbank vor Diensten; Startbedingung von
+       FreeRADIUS mit Pruefung des Schema-Stands (SS-5).
+    c) Server-Einstellungen fuer VR-1 bis VR-4: default_time_zone
+       '+00:00', transaction_isolation READ-COMMITTED, sql_mode,
+       character_set_server utf8mb4, collation_server
+       utf8mb4_unicode_ci; binlog_format ROW, wenn das Binaerprotokoll
+       eingeschaltet ist.
+    d) Meldung SCHEMA_MISMATCH im Statusweg der Plattform (SQL-17).
+    e) CEK (Credential-Encryption-Key) nach Changelog v2.1.13 im
+       Secret-Inventar und in BASE-005_060 Abschnitt 6 nachziehen
+       (BF-0010); BASE-000_010 ZG-4 verweist darauf.
+
+  ANF-SQL-03 (BASE-020, Nachzug AP-Q04)
+    a) Rechte von radius je rad*-Tabelle festlegen (Lesen der Check-,
+       Reply-, Gruppen- und NAS-Tabellen; Schreiben nur, wo FreeRADIUS
+       schreibt, z. B. radacct und radpostauth; nie DELETE). Grund:
+       Wer die Check- und Reply-Tabellen schreiben kann, steuert die
+       Anmeldung (BASE-000_010 §2.5).
+       BASE-020_030 Abschnitt 7 an BASE-000_010 §2.2 angleichen
+       (Leserecht an vpn_sessions und Tabellenrecht an
+       vpn_session_locks entfallen).
+    b) Spalten username der rad*-Tabellen und der Vergleich mit
+       subaccount_login byteweise (KO-2; BASE-070 ANF-SC-16 b).
+    c) VR-1 bis VR-4 fuer die Verbindung von FreeRADIUS (Weltzeit
+       verlangt auch BASE-070 ANF-SC-04).
+
+  ANF-SQL-04 (BASE-070)
+    a) log_quota_period in log_quota_periods umbenennen (TN-04), samt
+       den Nennungen in BASE-100 und MOD-010.
+    b) KO-2 kennzeichnen: Kopien von connection_ref, mark_key,
+       acctuniqueid.
+    c) Zugaenge system_<komp> der Komponenten benennen, darunter den
+       Definierer der zwei Routinen des Zwecks L2TP_ADMISSION (ZG-3).
+
+  ANF-SQL-05 (BASE-090)
+    a) Spalte key der settings_*-Tabellen umbenennen (FN-09; Vorbild
+       policy_key, z. B. setting_key); T-SQL-06 nennt dann diese Spalte.
+    b) Schreibrechte des webpanel gegen BASE-000_010 §2.3 pruefen: den
+       Schreibkern hinter den privilegierten Auftragsweg legen (wie
+       BASE-100) oder die Ausnahme ausdruecklich begruenden.
+    c) KO-2 fuer die Keys, auch in den Wert-Tabellen und im Protokoll.
+
+  ANF-SQL-06 (BASE-100 und MOD-010)
+    a) BASE-100: policy_plan_values per Migration anlegen (nach
+       policy_plans von MOD-010), nicht im Schritt nach EINGERICHTET
+       (BASE-100_060 SK-11; SQL-13, SS-1); der Schritt setzt die Tabelle
+       voraus.
+    b) KO-2 fuer Policy-Keys und fuer Schluessel und Codes von MOD-010.
+    c) Zugaenge system_<komp> fuer Schreibkerne und den
+       Aufbewahrungslauf benennen.
+
+  ANF-SQL-07 (BASE-110)
+    a) Privilegierter Auftragsweg als einziger Schreibweg des Panels
+       (ausser den Ausnahmen in BASE-000_010 §2.3).
+    b) Reveal-Helfer fuer L2TP-Passwort, WireGuard-PresharedKey und
+       -Profil: eigener Zugang system_<komp> mit Spaltenrecht an
+       subaccount_password_enc und wg_preshared_key_enc (nicht am
+       NT-Hash), Protokoll jeder fremden Einsicht (ZG-4; BASE-040
+       ANF-WT-13).
+    c) Zugang webpanel genau mit den Rechten der Registry.
+
+  ANF-SQL-08 (BASE-010, BASE-040, BASE-080, MOD-010)
+    a) Die Rechte-Abschnitte an ZG-4 angleichen: Der allgemeine Zugang
+       system liest keine Geheimnisspalte (SELECT als Spaltenrecht ohne
+       sie); Anlegen und Rotieren schreiben, ohne zu lesen. Heute geben
+       BASE-010_030 Abschnitt 4 und MOD-010_070 Abschnitt 5 dem Zugang
+       system das Lesen der ganzen Tabelle.
+    b) Wer eine Geheimnisspalte lesen muss, bekommt einen eigenen Zugang
+       system_<komp> mit Spaltenrecht, vom Owner benannt: wer den
+       PresharedKey fuer den Kernel braucht (BASE-040, BASE-080; heute
+       liest die Herstellung als system, BASE-080_070 Abschnitt 4) und
+       die Anzeige eines Zahlungscodes fuer den Admin (MOD-010). Der
+       Reveal-Helfer: ANF-SQL-07 b.
+
+================================================================================
+6) VORGAENGER (Altkonzept)
+================================================================================
+
+  xp-vpn-stack (Kanon, blocks/):
+    B055_DB_SCHEMA_CORE            Core Schema; Tabellennamen der
+                                   Registry, eine Datenbank (SQL-06);
+                                   kleiner Kern, Verlauf getrennt
+                                   (KV-1, KV-2); Zustand der
+                                   E-Mail-Bestaetigung -> MOD-001
+    B057_SETTINGS_PARAMETER_CANON_SQLFIRST_MAGIC_GUARD
+                                   Settings-Vertrag; Settings-Keys mit
+                                   Prefix (SQL-02); Katalog -> BASE-090
+    B058_CONN_GROUP_POLICYKEY_DETERMINISTIC_DERIVATIONS
+                                   Policy-Keys -> BASE-100; Schema-
+                                   Stand in der Diagnose (SS-5)
+  Nachlieferung (nachlieferung/):
+    B345_WRITE_PATH_MATRIX_CONTRACT
+                                   Schreibwege; kanonische Schreibziele
+                                   (SQL-08); Schreibwege des Panels
+                                   (BASE-000_010 §2.3)
+    B052_DB_OUTAGE_CONTRACT        unbestimmter Datenbankzustand wie
+                                   Ausfall (SQL-17); das Verhalten im
+                                   Einzelnen bleibt bei den Modulen
+  Nachlieferung, SQL-first-Entwuerfe (nachlieferung/entwuerfe/
+  sql-first/, nie im Kanon):
+    DECISION MATRIX                DEC-SQLF-001 eine Datenbank (SQL-06)
+    NORM-02, DOC-SET-PR-PFX        Prefix-Regeln PR-01..PR-06, Allowlist
+                                   (SQL-01..SQL-03), No-Alias-Write
+                                   (SQL-08); Alias-Tabelle nicht
+                                   uebernommen (BASE-090 DEC-ST-12)
+    NORM-03                        Schema-Drift (SQL-16, SQL-17)
+    NORM-06                        fail-closed ohne Schema (SQL-17)
+    OPEN REGISTER O-SQLF-030       schema_version-Modell (SQL-16;
+                                   entschieden: streng, SS-5)
+    NORM-01, DOC-SET-KEYCAT,       Katalog, Keys und Werte -> BASE-090
+    OWNER-FIX VALUE SHEET
+    NORM-04, DOC-SET-REGISTRY      Reason-Codes -> BASE-010
+                                   (vpn_reason_registry); Zustaende und
+                                   Drift der Settings -> BASE-090
+    NORM-05                        Diagnose (settings-trace, drift
+                                   flags) -> BASE-090, BASE-005
+    NORM-07                        Beweisplan -> Tests der Module
+    DOC-SET-WRITEPATH              Writer-Matrix -> SQL-08,
+                                   BASE-000_010 §2.3, Schreibwege der
+                                   Owner
+    Katalog- und Key-Harvest-      Quelle des Blocks M2-090 (Settings);
+    Entwuerfe (KH-*, CATALOG-*,    Verbleib je Datei:
+    OWNER DECISION MENU, OWNER-FIX governance/register/
+    DEFAULTS+BOUNDS, REASON MAP)   QUELLENINVENTAR.yaml
+  RetroTunnel (aufgeloest bzw. abgeloest):
+    model/TRUTH_MODEL §2.3, §3, §5 SQL-Prinzipien, Naming (TN-03 als
+                                   FN-07, GV-03/GV-04 als FN-08); Rest
+                                   BASE-090
+    model/DOMAIN_MODEL             Tabellennamen (K-01..K-12)
+
+================================================================================
+7) REFERENZEN
+================================================================================
 
 NEUES KONZEPT:
-  MANIFEST §3.1 (wg_ Prefix-Entscheidung)
+  00_MANIFEST Abschnitt 5 (wg_ Prefix-Entscheidung)
   ASSUMPTIONS A-04 (Single Server, Single DB)
-  TRUTH_MODEL §5 (Settings-Key Naming, teilweise Overlap)
-  DOMAIN_MODEL (Feld-Definitionen referenzieren Tabellennamen)
+  decisions/D004 (Session-Truth; vpn_sessions entfallen)
+  Owner-Module laut Registry (Schema und Rechte je Tabelle)
 
 ERARBEITET DURCH:
   Marco (Owner) + Claude (Analyse + Ausarbeitung) + ChatGPT (Drittreview

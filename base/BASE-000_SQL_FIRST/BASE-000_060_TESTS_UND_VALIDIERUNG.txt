@@ -2,55 +2,168 @@
 BASE-000 — TESTS UND VALIDIERUNG (DoD)
 ================================================================================
 DATEI: BASE-000_060_TESTS_UND_VALIDIERUNG.txt
+STATUS: ACTIVE
+
+BELEGSTAND ALLER TESTS: GEPLANT. Keiner dieser Tests wurde ausgefuehrt; es
+existiert keine Implementierung. Die Tests sind Abnahmekriterien fuer die
+spaetere Umsetzung (Definition of Done von BASE-000). Kennungen
+T-SQL-01..T-SQL-16; jeder Test nennt in eckigen Klammern die Invarianten
+(BASE-000_050), die er prueft.
+
+TESTARTEN:
+  [K]  Konzept- und Code-Pruefung (Review, statische Pruefung)
+  [D]  Pruefung an der Datenbank (information_schema, SHOW GRANTS,
+       Abfragen)
+  [L]  Laufzeitpruefung (Dienst starten oder verbinden, Verhalten
+       beobachten)
+
+Die Abfragen nennen den Zugang radius mit dem Host 'localhost'; massgeblich
+ist der Host laut BASE-005 (Einzelserver).
 
 ================================================================================
 1) TESTS
 ================================================================================
 
-T-SQL-01: Prefix-Compliance (Tabellen)
-  Alle Tabellen in retrotunnel_main_db beginnen mit erlaubtem Prefix
-  oder gehoeren zur reservierten FreeRADIUS-Familie.
-  SELECT table_name FROM information_schema.tables
-  WHERE table_schema='retrotunnel_main_db'
-  -> Kanonische Prefixe: ^(vpn_|web_|wg_|settings_|policy_|peak_|log_|spool_)
-  -> Reservierte FreeRADIUS-Tabellen (EXPLIZITE ALLOWLIST, kein Regex):
-     radacct, radcheck, radreply, radgroupcheck, radgroupreply,
-     radpostauth, radusergroup, nas, nasreload.
-     Jede Tabelle die NICHT in dieser Liste und NICHT mit einem
-     kanonischen Prefix beginnt, ist ein Fehler.
+  T-SQL-01  [D] Prefix-Compliance der Tabellen. [SQL-01, SQL-03, SQL-04]
+            SELECT table_name FROM information_schema.tables
+            WHERE table_schema='retrotunnel_main_db';
+            Jede Tabelle beginnt mit
+            ^(vpn_|web_|wg_|settings_|policy_|peak_|log_|spool_) oder
+            steht in der festen FreeRADIUS-Liste (kein Regex): radacct,
+            radcheck, radreply, radgroupcheck, radgroupreply, radpostauth,
+            radusergroup, nas, nasreload. Jede andere Tabelle ist ein
+            Fehler, auch eine mit radius_ (nur fuer Settings-Keys).
 
-T-SQL-02: RADIUS-User GRANTs
-  RADIUS-DB-User hat KEINEN Zugriff auf web_* und wg_* Tabellen.
-  SHOW GRANTS FOR 'radius'@'localhost'
-  -> Kein GRANT auf web_*, wg_*, settings_*, policy_*.
+  T-SQL-02  [D] Rechte des Zugangs radius. [SQL-07]
+            SHOW GRANTS FOR 'radius'@'localhost';
+            Erwartet genau die Allowlist von BASE-000_010 §2.2: an den
+            rad*-Tabellen hoechstens SELECT, INSERT, UPDATE (je Tabelle
+            laut Registry, nie DELETE); an vpn_connection_l2tp_ipsec_auth
+            ein Spaltenrecht SELECT ohne subaccount_password_enc; an
+            vpn_connections SELECT; EXECUTE an genau den zwei Routinen des
+            Zwecks L2TP_ADMISSION. Sonst nichts: kein Recht an
+            vpn_session_locks selbst, an web_*, wg_*, settings_*,
+            policy_*, peak_*, log_*, spool_*, kein datenbankweites Recht.
 
-T-SQL-03: Auth-Split Integritaet
-  Jede L2TP_IPSEC-Connection hat genau 1 Row in vpn_connection_l2tp_ipsec_auth.
-  Jede WIREGUARD-Connection hat genau 1 Row in wg_connection_auth.
-  Keine L2TP_IPSEC-Connection hat eine Row in wg_connection_auth.
-  Keine WIREGUARD-Connection hat eine Row in vpn_connection_l2tp_ipsec_auth.
+  T-SQL-03  [D] Auth-Split-Integritaet. [SQL-09, SQL-10]
+            Jede L2TP_IPSEC-Connection hat genau 1 Row in
+            vpn_connection_l2tp_ipsec_auth, jede WIREGUARD-Connection
+            genau 1 Row in wg_connection_auth. Keine L2TP_IPSEC-Connection
+            hat eine Row in wg_connection_auth, keine WIREGUARD-Connection
+            eine Row in vpn_connection_l2tp_ipsec_auth (Abfragen mit
+            LEFT JOIN je Richtung; Ergebnis jeweils 0 Zeilen).
 
-T-SQL-04: Kanonische Namen in Konzeptdateien
-  ALLE normativen Konzeptdateien (model/, base/, decisions/, modules/)
-  verwenden ausschliesslich die in 040_TABELLEN_REGISTRY/ definierten
-  Tabellennamen. Kein prefixloser Tabellenname. Kein Altname ohne
-  Begriffs-Bruecke. Pruefung per Grep ueber alle kanonischen Dateien.
+  T-SQL-04  [K] Kanonische Namen in Konzeptdateien. [SQL-05]
+            Alle normativen Konzeptdateien (model/, base/, decisions/,
+            modules/) verwenden ausschliesslich die Tabellennamen der
+            Registry. Kein prefixloser Tabellenname, kein Altname ohne
+            Begriffs-Bruecke. Eine Tabelle mit Status ENTFALLEN (heute
+            vpn_sessions) erscheint nur als entfallen oder in der
+            Geschichte. Pruefung per Grep ueber alle kanonischen Dateien.
 
-T-SQL-05: Single DB
-  SHOW DATABASES -> nur retrotunnel_main_db (+ mysql, information_schema etc.)
-  Keine zweite Anwendungs-DB.
+  T-SQL-05  [D] Single DB. [SQL-06]
+            SHOW DATABASES zeigt neben den Systemdatenbanken (mysql,
+            information_schema, performance_schema, sys) nur
+            retrotunnel_main_db. Keine zweite Anwendungs-DB.
 
-T-SQL-06: Prefix-Compliance (Settings-Keys)
-  Alle Settings-Keys in settings_catalog beginnen mit einem erlaubten
-  Prefix aus BASE-000_010 §3.
-  SELECT `key` FROM settings_catalog
-  -> Jeder Key muss matchen: ^(vpn_|web_|wg_|settings_|policy_|peak_|log_|spool_|radius_)
-  -> Kein prefixloser Key. Kein Key mit unbekanntem Prefix.
+  T-SQL-06  [D] Prefix-Compliance der Settings-Keys. [SQL-02, SQL-03]
+            Alle Keys in settings_catalog (Spalte laut BASE-090_050
+            Abschnitt 1) matchen
+            ^(vpn_|web_|wg_|settings_|policy_|peak_|log_|spool_|radius_).
+            Kein prefixloser Key, kein Key mit unbekanntem Prefix, kein
+            Key mit max_ oder allow_ am Anfang (das sind Policy-Keys,
+            Katalog policy_catalog). Gegenprobe: jeder Key in
+            policy_catalog beginnt mit max_ oder allow_.
 
-T-SQL-07: Writer-Kanonizitaet (Code-Review Checkpoint)
-  Jede Schreiboperation (INSERT, UPDATE) auf Tabellen- oder Key-Namen
-  verwendet den kanonischen Namen aus 040_TABELLEN_REGISTRY/ bzw.
-  settings_catalog. Kein Writer darf einen Altnamen, Alias oder
-  prefixlosen Namen als Schreibziel verwenden (PR-05, SQL-08).
-  Pruefung: Code-Review aller Provisioner/Apply/Panel-Schreibpfade.
+  T-SQL-07  [K] Writer-Kanonizitaet (Code-Review). [SQL-08]
+            Jede Schreiboperation (INSERT, UPDATE, DELETE) auf Tabellen-
+            oder Key-Namen verwendet den kanonischen Namen aus der Registry
+            bzw. dem Katalog. Kein Writer verwendet einen Altnamen, Alias
+            oder prefixlosen Namen als Schreibziel (PR-05). Pruefung:
+            Code-Review aller Provisioner-, Apply-, Routinen- und
+            Panel-Schreibpfade.
+
+  T-SQL-08  [D] Rechte aller Zugaenge gleich der Registry. [SQL-11]
+            Fuer jeden Zugang (radius, webpanel, system, jeder
+            system_<komp>, system_schema): SHOW GRANTS mit den Zeilen
+            "Rechte" der Registry vergleichen (Tabellen, Spalten, Sichten,
+            Routinen). Jede Abweichung ist ein Fehler, auch ein Recht, das
+            die Registry nicht nennt (system_schema: gegen
+            BASE-000_010 ZG-5). webpanel hat INSERT, UPDATE oder
+            DELETE nur dort, wo die Registry eine begruendete Ausnahme
+            fuehrt (BASE-000_010 §2.3). Kein Zugang ausser system_schema
+            hat ein datenbankweites Recht.
+
+  T-SQL-09  [D] Geheimnisspalten. [SQL-12]
+            Fuer jede Geheimnisspalte (heute subaccount_password_enc,
+            subaccount_nt_hash, wg_preshared_key_enc, der Code in
+            web_plan_payment_codes) die Zugaenge mit Lesezugriff
+            ermitteln (Tabellen-, Spalten- und Sichtrechte): nur die in
+            der Registry dafuer genannten, je ueber ein Spaltenrecht oder
+            eine Sicht; webpanel und der allgemeine Zugang system keiner.
+            Ein Dump der Datenbank enthaelt kein Test-Passwort und keinen
+            Test-Schluessel im Klartext.
+
+  T-SQL-10  [D] Keine Strukturrechte im Betrieb. [SQL-13]
+            SHOW GRANTS fuer alle Zugaenge ausser system_schema: kein
+            Struktur-, Rechte- oder Verwaltungsrecht, insbesondere kein
+            CREATE, ALTER, DROP, INDEX, REFERENCES, TRIGGER, CREATE VIEW,
+            CREATE ROUTINE, ALTER ROUTINE, EVENT, CREATE USER, SET USER,
+            GRANT OPTION, FILE, PROCESS, SUPER. system_schema hat genau
+            die Rechte nach BASE-000_010 ZG-5. Die Zugangsdaten von
+            system_schema liegen nur dem Einspielablauf vor
+            (Secret-Inventar BASE-005).
+
+  T-SQL-11  [L] Verbindungsregeln. [SQL-14]
+            Je Dienst nach dem Verbinden lesen: @@session.time_zone =
+            '+00:00', @@session.transaction_isolation = 'READ-COMMITTED',
+            @@session.sql_mode enthaelt STRICT_TRANS_TABLES,
+            ERROR_FOR_DIVISION_BY_ZERO und NO_ENGINE_SUBSTITUTION,
+            @@session.character_set_connection = 'utf8mb4'. Code-Review:
+            keine Komponente setzt diese Sitzungswerte anders. Server:
+            ist log_bin eingeschaltet, gilt binlog_format = ROW.
+
+  T-SQL-12  [D] Byteweiser Vergleich. [SQL-15]
+            information_schema.columns: jede Spalte der Liste KO-2 hat
+            eine binaere Kollation (utf8mb4_bin, ascii_bin) oder einen
+            binaeren Typ. Probe: eine Suche nach subaccount_login,
+            connection_ref oder einem Key in anderer Gross-/Kleinschrei-
+            bung findet keine Zeile.
+
+  T-SQL-13  [D] Migrationsbuch und Schema-Stand. [SQL-16]
+            log_schema_migrations: Versionen aufsteigend und lueckenlos
+            bis zum Schema-Stand, jede mit checksum, started_at,
+            finished_at und result SUCCESS. Ein Abgleich des
+            tatsaechlichen Schemas (information_schema) mit dem Soll
+            der Version zeigt keine Abweichung. Auf einem Testsystem
+            wird eine von Hand angelegte Spalte als Drift erkannt.
+
+  T-SQL-14  [L] Schema-Abweichung fuehrt zu keinem Betrieb. [SQL-17]
+            Testsystem: Schema-Stand ungleich dem Soll eines Dienstes
+            (niedriger, hoeher, oder eine Migration mit result RUNNING
+            oder FAILED). Jeder Dienst nimmt beim Start und nach dem
+            Wiederverbinden keinen normalen Betrieb auf, verhaelt sich
+            wie bei nicht erreichbarer Datenbank, nimmt keine
+            Standardwerte an und meldet SCHEMA_MISMATCH. Nach der
+            Korrektur nimmt er den Betrieb wieder auf.
+
+  T-SQL-15  [K] Registry vollstaendig und stimmig. [SQL-05, SQL-11]
+            Jede Tabelle, die ein Owner-Modul in einem Schema-Abschnitt
+            definiert, steht in der Registry mit diesem Owner und dieser
+            Fundstelle; jeder Registry-Eintrag ausser ENTFALLEN hat eine
+            Schema-Fundstelle, die es gibt.
+            Die Zeile "Rechte" jedes Eintrags entspricht dem
+            Rechte-Abschnitt des Owners und dem Rahmen von BASE-000_010
+            §2. Die Zaehlung im Registry-INDEX stimmt mit den Eintraegen
+            ueberein.
+
+  T-SQL-16  [K] Kern und Verlauf. [SQL-18]
+            Fuer jede Kerntabelle (BASE-000_010 KV-1) die Spalten im
+            Schema-Abschnitt des Owners durchgehen: Keine Spalte fuehrt
+            eine Folge von Ereignissen oder fruehere Werte; jede Spalte
+            gilt fuer alle Zeilen der Tabelle und wird von deren
+            Schreibern geschrieben, oder ihre Ausnahme ist im
+            Schema-Abschnitt begruendet (heute: Gruppe D, D004). Jede
+            neue Tabelle wird bei ihrem Registry-Eintrag gegen KV-1 und
+            KV-2 geprueft (BASE-000_000 Abschnitt 3.1).
 ================================================================================

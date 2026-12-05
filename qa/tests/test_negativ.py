@@ -1317,6 +1317,13 @@ class Haertung(DateiHelfer):
         self.schreibe("governance/register/MODULPRUEFUNG.yaml", cfg)
         self.erwarte_fehler(f"MODUL {weg['modul']}: {weg['pfad']} hat Moduldateien, steht aber nicht in")
 
+    def test_nachgezogenes_altmodul_aus_der_modulpruefung_entfernt(self):
+        # BASE-000 steht seit dem Nachzug (2026-12-05) unter der Modulpruefung und nicht mehr in ALT_MODULE.
+        cfg = self.lade("governance/register/MODULPRUEFUNG.yaml")
+        cfg["module"] = [m for m in cfg["module"] if m["modul"] != "BASE-000"]
+        self.schreibe("governance/register/MODULPRUEFUNG.yaml", cfg)
+        self.erwarte_fehler("MODUL BASE-000: base/BASE-000_SQL_FIRST hat Moduldateien, steht aber nicht in")
+
     def test_register_mit_neuem_feld_auf_oberster_ebene(self):
         bf = self.lade(BEFUNDE)
         bf["stand_je_paket"] = {"M2-040": "fertig"}
@@ -1336,7 +1343,7 @@ class Haertung(DateiHelfer):
         self.erwarte_fehler("Zaehlbereich PF-01..17 stimmt nicht")
 
     def test_zaehlangabe_fremdes_modul_neben_vermerk(self):              # V2
-        self.datei("01_GLOSSARY.txt", lambda t: t.replace("SQL-01..SQL-10", "SQL-01..SQL-12"))
+        self.datei("01_GLOSSARY.txt", lambda t: t.replace("SQL-01..SQL-18", "SQL-01..SQL-12"))
         self.erwarte_fehler("Zaehlbereich SQL-01..12 stimmt nicht")
 
     def test_zaehlangabe_bestand_im_phasenplan_erfunden(self):           # V3

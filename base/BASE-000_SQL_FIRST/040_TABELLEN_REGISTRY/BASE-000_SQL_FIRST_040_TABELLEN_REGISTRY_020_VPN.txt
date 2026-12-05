@@ -2,37 +2,104 @@
 BASE-000 — TABELLEN-REGISTRY — ZONE: vpn_ (VPN-Operationen)
 ================================================================================
 DATEI: BASE-000_SQL_FIRST_040_TABELLEN_REGISTRY_020_VPN.txt
+STATUS: ACTIVE
 
   vpn_connections                                       [BESTEHEND, BASE-010]
     Zweck: Shared Connection-Basistabelle. Lifecycle, IP-Zuordnung,
-           Tunnel-Typ, Rolle, operativer Zustand. Tunnelneutral.
-           Auth-Daten sind NICHT hier (-> vpn_connection_l2tp_ipsec_auth
-           bzw. wg_connection_auth).
+           Tunnel-Typ, Rolle, operativer Zustand, Verbrauch (Gruppe D,
+           geschrieben von BASE-070). Tunnelneutral. Auth-Daten sind
+           NICHT hier (-> vpn_connection_l2tp_ipsec_auth bzw.
+           wg_connection_auth).
+    Schema: BASE-010_020 Abschnitt 1; Gruppe D: BASE-070_050 Abschnitt 1
+    Rechte: radius SELECT | webpanel SELECT | system alle
+            (Uebergang BASE-000_010 §2.3; Gruppe D: BASE-070_070
+            Abschnitt 4; Festlegung durch BASE-010 beantragt:
+            ANF-SQL-01). Kein Zugang ausser system schreibt.
     Konzeptname: "vpn_connections" (DOMAIN_MODEL §3) — korrekt.
 
   vpn_connection_l2tp_ipsec_auth                        [NEU, BASE-010]
     Zweck: L2TP_IPSEC-spezifische Auth-Daten. Nur fuer
            tunnel_type=L2TP_IPSEC. subaccount_login (RADIUS-Username),
-           subaccount_nt_hash (MSCHAPv2 Secret). RADIUS liest diese Tabelle.
+           subaccount_nt_hash (MSCHAPv2-Artefakt), subaccount_password_enc
+           (CEK-verschluesselt). RADIUS liest diese Tabelle.
+    Schema: BASE-010_030 Abschnitt 1
+    Rechte: radius SELECT als Spaltenrecht ohne subaccount_password_enc |
+            webpanel SELECT ohne Geheimnisspalten | system INSERT,
+            UPDATE, DELETE, SELECT ohne Geheimnisspalten |
+            Reveal-Helfer (system_<komp>, BASE-110) SELECT als
+            Spaltenrecht mit subaccount_password_enc, ohne
+            subaccount_nt_hash
+            (BASE-000_010 §2.2, §2.3, ZG-4; Festlegung durch BASE-010
+            beantragt: ANF-SQL-01, ANF-SQL-08)
+    Hinweis: BASE-010_030 Abschnitt 4 gibt system und webpanel SELECT an
+             der ganzen Tabelle; Angleichung beantragt (ANF-SQL-01,
+             ANF-SQL-08).
     FK: vpn_connection_id -> vpn_connections.id (1:0..1)
-    Bisheriger Konzeptname: Felder lagen in vpn_connections (DOMAIN_MODEL §3.1/§3.3)
+    Konzeptname: keiner (die Felder lagen in vpn_connections,
+                 DOMAIN_MODEL §3.1/§3.3)
     KORREKTUR: Physisch getrennte Tabelle (Auth-Split, Sicherheitszone).
 
-  vpn_sessions                                          [NEU, BASE-070]
-    Zweck: Session-Truth. Eine Row = eine VPN-Session (offen oder closed).
-           Tunnelneutral. Ersetzt radacct als Session-Truth (SM_SESSION §1).
-    FK: vpn_connection_id -> vpn_connections.id
+  vpn_sessions                                          [ENTFALLEN, -]
+    Zweck (frueher): Session-Truth, eine Row je VPN-Session.
+    Entfallen mit D004 (E02, P-06): Den Laufzeitzustand fuehren
+    log_runtime_activity und die Hinweisfelder (BASE-070). Kein Recht;
+    der Name wird nicht wieder verwendet (T-SQL-04).
 
   vpn_session_locks                                     [BESTEHEND, BASE-070]
     Zweck: Atomarer SimUse-Guard (Mutex). Kein Session-State.
-           Schuetzt gegen parallele Login-Races.
+           Schuetzt gegen parallele Login-Races und Umbauten.
+    Schema: BASE-070_030 Abschnitt 2
+    Rechte: radius Routinen (die zwei Routinen des Zwecks
+            L2TP_ADMISSION, BASE-070_030 Abschnitt 4), kein
+            Tabellenrecht | webpanel - | system alle
+            (BASE-070_070 Abschnitt 4)
     FK: vpn_connection_id -> vpn_connections.id (UNIQUE)
-    Bisheriger Konzeptname: "active_session_locks" (DOMAIN_MODEL §4)
+    Konzeptname: "active_session_locks" (DOMAIN_MODEL §4)
     KORREKTUR: Kanonischer Name ist vpn_session_locks (Prefix vpn_).
 
   vpn_reason_registry                                   [NEU, BASE-010]
     Zweck: Kanonische Reason-Codes mit Policy-Attributen (is_restoreable,
            revocation_mode, precedence_rank, auto_finalize_to_reason_code).
+    Schema: BASE-010_050 Abschnitt 1
+    Rechte: radius - | webpanel SELECT | system alle
+            (Uebergang BASE-000_010 §2.3; ANF-SQL-01)
     Konzeptname: "reason_registry" (DOMAIN_MODEL §7A)
     KORREKTUR: Kanonischer Name ist vpn_reason_registry (Prefix vpn_).
+
+  vpn_l2tp_acct_state                                   [NEU, BASE-070]
+    Zweck: Buchungsstand je L2TP-Abrechnungssitzung (radacct) fuer die
+           Verbrauchsbuchung.
+    Schema: BASE-070_050 Abschnitt 3
+    Rechte: radius - | webpanel - | system alle (BASE-070_070 Abschnitt 4)
+
+  vpn_pool_config                                       [NEU, BASE-070]
+    Zweck: Adresspools je Rolle (Grundlage der Adressvergabe).
+    Schema: BASE-070_060 Abschnitt 2
+    Rechte: radius - | webpanel SELECT | system alle
+            (BASE-070_070 Abschnitt 4)
+
+  vpn_ip_quarantine                                     [NEU, BASE-070]
+    Zweck: Zurueckgegebene Tunneladressen in Quarantaene.
+    Schema: BASE-070_060 Abschnitt 6
+    Rechte: radius - | webpanel SELECT (Anzeige nur fuer ADMIN) |
+            system alle (BASE-070_070 Abschnitt 4)
+
+  vpn_runtime_marks                                     [NEU, BASE-070]
+    Zweck: Laufzeitmarken (Schluessel-Wert) der Laeufe und Dienste.
+    Schema: BASE-070_070 Abschnitt 1
+    Rechte: radius - | webpanel SELECT | system alle
+            (BASE-070_070 Abschnitt 4; Marken von BASE-080:
+            BASE-080_070 Abschnitt 4)
+
+  vpn_policy_outbox                                     [NEU, BASE-080]
+    Zweck: Auftragsbuch der Policy-Herstellung (ausstehende Auftraege je
+           Bereich und Bezug).
+    Schema: BASE-080_050 Abschnitt 2
+    Rechte: radius - | webpanel Sicht (ohne Adressen) | system alle
+            (BASE-080_070 Abschnitt 4)
+
+  vpn_policy_restore_checks                             [NEU, BASE-080]
+    Zweck: Pruefvermerke der Restore-Fenster des Bewerters.
+    Schema: BASE-080_020 Abschnitt 12
+    Rechte: radius - | webpanel - | system alle (BASE-080_070 Abschnitt 4)
 ================================================================================
