@@ -1,7 +1,7 @@
 ================================================================================
 RetroTunnel — BASE-000: SQL-FIRST GOVERNANCE — INDEX
 ================================================================================
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-05
 STATUS: ACTIVE
 PFAD: base/BASE-000_SQL_FIRST/BASE-000_000_INDEX.txt
@@ -30,7 +30,7 @@ Rechten der Datenbankzugaenge.
   - Welche Datenbank existiert, wie sie heisst, mit welcher Kollation
     und welchen Verbindungsregeln jeder Dienst arbeitet
   - Welche Prefixe existieren und was sie bedeuten (Sicherheitszonen)
-  - Welche Datenbankzugaenge es gibt (abschliessende Kontoliste) und in
+  - Welche Datenbankzugaenge es gibt (Kontoliste) und in
     welchem Rahmen ihre Rechte liegen (Rechte je Tabelle: Registry)
   - Welche Spalten geheim sind und wer sie liest; Rahmen fuer Sicherung
     und Protokolle des Servers
@@ -39,6 +39,8 @@ Rechten der Datenbankzugaenge.
     sind, wer ihr Owner ist und wer welches Recht hat
   - Wie das Schema entsteht und sich aendert (Migrationen,
     Migrationsbuch, Schema-Stand)
+  - Welche Annahmen ueber das Verhalten von MariaDB gelten und welcher
+    Test sie prueft (BASE-000_010 §6)
   - Was ein Credential ist vs. ein Identifier vs. ein UI-Alias
 
   WAS HIER NICHT STEHT:
@@ -141,11 +143,38 @@ Rechten der Datenbankzugaenge.
 4) STAND UND NACHZUG
 ================================================================================
 
+  v1.3 (2026-12-05; Block M2-000). Eingearbeitet ist die schmale
+  Bestaetigung von v1.2 (governance/pruefungen/
+  BASE-000_BESTAETIGUNG_V12_2026-12-05.md; BF-0141 und die Reste von
+  BF-0140); bestaetigt wird es mit einer weiteren schmalen Pruefung.
+  - Schema-Stand: FreeRADIUS prueft in jeder Abfrageart; ein
+    Fehlschlag ist ein Backend-Fehler ohne Ban, Accounting und Postauth
+    schreiben nicht; Bezugsmenge aus der Kontoliste, mit Ausnahmen fuer
+    Einspielung, Wiederherstellung und Sicherung (SS-5; ANF-SQL-03 d,
+    ANF-SQL-09).
+  - Einspielablauf: Pruefen vor und nach dem Einspielen (checksum,
+    Soll-Schema, Definierer; nach einer Wiederherstellung die
+    Zeilenzahlen), Drift fuehrt zum Halt; keine Sicherung bei Stand 0,
+    kein zweiter Sicherungslauf; Neuanlage; Preis des Zuruecksetzens;
+    Abgrenzung zu B151 (SS-3, SS-4).
+  - Sicherung: Mindestregel der Aufbewahrung, Werte bei der Plattform;
+    Konten und Rechte bei der Wiederherstellung (§2.6, §2.7; T-SQL-20).
+  - Zugaenge: system_schema ohne CREATE USER, Reichweite von SET USER
+    benannt, Sperren sofort nach dem Verbinden, Begruendung des eigenen
+    Kontos (ZG-5, §2.4); Konten legt die Plattform an; Kontoliste mit
+    Uebergang und allen vorgesehenen Zugaengen; root nur fuer die
+    Ablaeufe der Plattform (§2.7).
+  - Geheimnisspalten: Routinen, Trigger und Ereignisse als Lesepfade;
+    Kennzeichnung ZIEL und BEDINGT; Ist-Spalte wg_preshared_key;
+    claim_token_hash bis zur Festlegung geheim; holder eingeordnet;
+    radpostauth.pass durch Spaltenrecht geschuetzt; DELETE an
+    radpostauth beim Aufbewahrungslauf (ZG-4, §2.2, §2.6; Registry).
+  - Annahmen zu MariaDB gesammelt und je einem Test zugeordnet (§6).
+
   v1.2 (2026-12-05; Block M2-000). Eingearbeitet ist die unabhaengige
   Pruefung von v1.1 (governance/pruefungen/
   BASE-000_PRUEFUNG_V11_2026-12-05.md; BF-0140 und der Rest von
-  BF-0057); bestaetigt wird es mit einer schmalen unabhaengigen
-  Pruefung.
+  BF-0057); die schmale Bestaetigung hat es geprueft (Ergebnis: v1.3).
   - Migrationsbuch als vollstaendiger Ablauf: Versuchszaehler, eine
     Regel fuer den Stand, Einspielablauf mit Sperre auf einer
     Verbindung, Abbruch, erster Version und verfaelschtem Buch,
@@ -218,7 +247,10 @@ Rechten der Datenbankzugaenge.
        GRANT-Tabelle in BASE-010_030 Abschnitt 4 und den Satz in
        BASE-010_080 Abschnitt 3 angleichen (Namen radius, system,
        webpanel statt radius_user; Spaltenrecht von radius ohne
-       subaccount_password_enc).
+       subaccount_password_enc), ebenso den HINWEIS in BASE-010_080
+       Abschnitt 5: radius legt den Guard nicht selbst an, an
+       vpn_session_locks hat es nur EXECUTE an den zwei Routinen
+       (BASE-000_010 §2.2, §2.3 ABGLEICH).
     b) Panel-Lesepfad (Entscheidung 2026-04-18, INV-80) auf den
        Reveal-Helfer umstellen: Geheimnisse sieht das Panel nur ueber
        BASE-110 (ZG-4).
@@ -231,27 +263,48 @@ Rechten der Datenbankzugaenge.
        Vergleich normalisiert); Schluessel nach FN-07, ENUMs nach FN-08
        pruefen.
     e) claim_token_hash: Das Claim-Token hat mindestens 128 Bit aus
-       einem sicheren Zufallsgenerator und wird nur als Hash gespeichert
-       (BASE-000_010 ZG-4, §2.6); sonst ist die Spalte geheim. radius und
-       webpanel lesen vpn_connections nur als Spaltenrecht ohne sie.
+       einem sicheren Zufallsgenerator und wird nur als Hash gespeichert;
+       das Schema nennt die Entropie (BASE-000_010 ZG-4, §2.6). Bis
+       dahin ist die Spalte BEDINGT und gilt als geheim: Der allgemeine
+       Zugang system liest vpn_connections nur als Spaltenrecht ohne
+       sie, die Claim-Pruefung bekommt einen eigenen Zugang
+       system_<komp> (§2.7). Ist die Entropie festgelegt, liest system
+       die Spalte wieder, und dieser Zugang entfaellt. radius und
+       webpanel lesen vpn_connections in jedem Fall nur als
+       Spaltenrecht ohne sie.
     f) BASE-010_INDEX (Abschnitt Abhaengigkeiten): vpn_sessions als
        entfallen fuehren (T-SQL-04).
+    g) Credential-Spalten im Zielstand (BASE-000_010 §2.6 ZIEL):
+       subaccount_password_enc in vpn_connection_l2tp_ipsec_auth anlegen
+       (Nachzug v2.1.13, BF-0010); wg_preshared_key durch
+       wg_preshared_key_enc ersetzen (BASE-040 ANF-WT-11). Bis dahin ist
+       wg_preshared_key Geheimnisspalte mit denselben Lesern.
 
   ANF-SQL-02 (BASE-005)
     a) Secret-Inventar um die Zugaenge system_schema, system_backup und
-       system_<komp> ergaenzen; der Verwaltungszugang des Servers (root)
-       dient nur der Einrichtung und dem Ent- und Sperren von
-       system_schema und wird von keinem Dienst benutzt. Verwahrung von
-       system_schema nach BASE-000_010 §2.4 (Datei 0600 root:root;
-       ACCOUNT LOCK ausserhalb der Einspielung; ein nach einem Abbruch
-       offener Zugang wird beim naechsten Start gesperrt).
+       system_<komp> ergaenzen; den Verwaltungszugang des Servers (root)
+       benutzen allein die Ablaeufe der Plattform (Einrichtung, Anlegen
+       der Konten, Ent- und Sperren von system_schema), kein
+       Betriebsdienst. Konten: Die Plattform legt jedes Konto der
+       Kontoliste als root an, ausserhalb der Migrationen, mit den
+       Zugangsdaten aus dem Secret-Inventar zur Laufzeit; bei einer
+       Wiederherstellung auf einem leeren Server zuerst (BASE-000_010
+       §2.7). Verwahrung von system_schema nach BASE-000_010 §2.4 (Datei
+       0600 root:root; ACCOUNT LOCK ausserhalb der Einspielung; der
+       Ablauf sperrt zuerst und sofort nach dem Verbinden wieder; ein
+       offen gebliebener Zugang wird beim naechsten Ablauf und beim
+       Start der Plattform gesperrt).
     b) Einspiel- und Wartungsablauf (SS-3): alle Dienste mit
-       Datenbankverbindung anhalten, Sicherung, system_schema
-       entsperren, Migrationen nach SS-3 a bis e, sperren, Pruefung,
-       Start; Startreihenfolge Datenbank vor Diensten; Startbedingung
-       von FreeRADIUS mit Pruefung des Schema-Stands als Zugang radius
-       (SS-5); die Wiederherstellung einer Sicherung laeuft als
-       derselbe Ablauf (BASE-000_010 §2.6).
+       Datenbankverbindung anhalten, Sicherung (bei Stand 0 keine;
+       waehrend des Ablaufs kein anderer Sicherungslauf), system_schema
+       nach §2.4 ent- und sperren, Pruefen nach SS-3 f, Migrationen nach
+       SS-3 a bis e, Pruefen, Start; dieselbe Pruefung beim Start der
+       Plattform; Neuanlage nach SS-4; Startreihenfolge Datenbank vor
+       Diensten; Startbedingung von FreeRADIUS mit Pruefung des
+       Schema-Stands als Zugang radius (SS-5); die Wiederherstellung
+       einer Sicherung laeuft als derselbe Ablauf (BASE-000_010 §2.6).
+       Den Dienst oder Lauf, der den Ablauf ausfuehrt, in BASE-005_070
+       fuehren.
     c) Server-Einstellungen fuer VR-1 bis VR-4: default_time_zone
        '+00:00', transaction_isolation READ-COMMITTED, sql_mode,
        character_set_server utf8mb4, collation_server
@@ -263,14 +316,17 @@ Rechten der Datenbankzugaenge.
        (BF-0010); BASE-000_010 ZG-4 verweist darauf.
     f) Server-Protokolle nach BASE-000_010 §2.6: general_log,
        slow_query_log, innodb_print_all_deadlocks aus; Binaerprotokoll
-       nur mit Grund und dann wie eine Sicherung; performance_schema aus
-       oder ohne Verlaeufe der Anweisungen.
+       nur mit Grund und dann wie eine Sicherung, mit einem
+       Aufbewahrungswert; performance_schema aus oder ohne Verlaeufe der
+       Anweisungen.
     g) Sicherung bis es MOD-008 gibt: Zugang system_backup (SELECT an
        allen Tabellen, sonst nichts; Zugangsdaten nur fuer root, allein
-       vom Sicherungslauf gelesen), reiner Datendump, Verschluesselung
-       (PF-14, T-PF-18), nur root lesbar; Wiederherstellung ueber die
+       vom Sicherungslauf gelesen), reiner Datendump mit der Zahl der
+       Zeilen je Tabelle, Verschluesselung (PF-14, T-PF-18), nur root
+       lesbar; Aufbewahrung mit Werten (Dauer, Zahl) und der Mindestregel
+       von BASE-000_010 §2.6; Wiederherstellung: Konten, dann die
        Migrationen bis zum Stand der Sicherung, dann die Daten (§2.6,
-       T-SQL-20).
+       §2.7, T-SQL-20).
     h) BASE-005_095 (Pruefung der Anmeldung ueber pppX oder wg0): statt
        "aktive vpn_sessions Row" den Laufzeitnachweis nach BASE-070
        nennen (T-SQL-04).
@@ -292,14 +348,23 @@ Rechten der Datenbankzugaenge.
        subaccount_login byteweise (KO-2; BASE-070 ANF-SC-16 b).
     c) VR-1 bis VR-4 fuer die Verbindung von FreeRADIUS (Weltzeit
        verlangt auch BASE-070 ANF-SC-04).
-    d) Schema-Stand in jeder Anmeldung (SS-5): Die Abfrage der
-       Anmeldung liefert nur dann einen Treffer, wenn der Stand nach der
-       Regel STAND (SS-2) gleich dem Soll der FreeRADIUS-Konfiguration
-       ist; sonst wird abgelehnt, mit R_AUTH_BACKEND_SQL_FAIL und dem
-       Detail SCHEMA_MISMATCH, wo der Grund gefuehrt wird.
-    e) Die Abfrage nach der Anmeldung (radpostauth) schreibt kein
-       Passwort; die Spalte pass bleibt leer (BASE-020_030 Abschnitt 5,
-       R-12; BASE-000_010 §2.6).
+    d) Schema-Stand in jeder Abfrageart (SS-5): Anmeldung, Accounting
+       und Postauth pruefen den Stand nach der Regel STAND (SS-2) gegen
+       das Soll der FreeRADIUS-Konfiguration, die Anmeldung vor der
+       Identitaetsabfrage. Ein Fehlschlag ist ein Fehler des
+       SQL-Backends, nie "kein Treffer": in der Anmeldung
+       R_AUTH_BACKEND_SQL_FAIL mit dem Detail SCHEMA_MISMATCH, ohne Ban
+       (BASE-020_070, AAA-07), nie R_AUTH_UNKNOWN_IDENTITY (BASE-020_030
+       Abschnitt 2.2); Accounting und Postauth schreiben nicht. Den
+       technischen Weg und die Antwort an den NAS waehlt BASE-020.
+    e) Die Abfrage nach der Anmeldung (radpostauth) nennt die Spalte
+       pass nicht: radius hat dort INSERT nur als Spaltenrecht ohne pass
+       (BASE-000_010 §2.2); eine Abfrage, die pass nennt, scheitert. Die
+       Standardabfrage wird angepasst, falls sie pass nennt
+       (BASE-020_030 Abschnitt 5, R-12).
+    f) Aufbewahrung von radpostauth festlegen (Dauer); geloescht wird
+       allein im Aufbewahrungslauf (MOD-007) ueber dessen eigenen Zugang
+       (BASE-000_010 §2.4; Registry radpostauth).
 
   ANF-SQL-04 (BASE-070)
     a) log_quota_period in log_quota_periods umbenennen (TN-04), samt
@@ -307,7 +372,9 @@ Rechten der Datenbankzugaenge.
     b) KO-2 kennzeichnen: Kopien von connection_ref, mark_key,
        acctuniqueid.
     c) Zugaenge system_<komp> der Komponenten benennen, darunter den
-       Definierer der zwei Routinen des Zwecks L2TP_ADMISSION (ZG-3).
+       Definierer der zwei Routinen des Zwecks L2TP_ADMISSION und den
+       Definierer der Sicht des Panels ueber log_runtime_activity
+       (BASE-070_020 E-3; ZG-3, §2.7).
     d) Gruppe D: Jeder Schreiber der Zaehler auf vpn_connections
        (BASE-070_050 Abschnitt 1) bekommt einen eigenen Zugang
        system_<komp> mit Spaltenrechten an genau seinen Spalten; dann
@@ -352,17 +419,25 @@ Rechten der Datenbankzugaenge.
        liest die Herstellung als system, BASE-080_070 Abschnitt 4) und
        die Anzeige eines Zahlungscodes fuer den Admin (MOD-010). Der
        Reveal-Helfer: ANF-SQL-07 b.
+    c) BASE-080: den Definierer der Sicht des Panels ueber
+       vpn_policy_outbox (ohne Adressen; BASE-080_070 Abschnitt 4) als
+       Zugang system_<komp> mit genau den Rechten der Sicht benennen
+       (BASE-000_010 ZG-3, §2.7).
 
-  ANF-SQL-09 (alle Owner von Diensten mit Datenbankverbindung: BASE-005,
-             BASE-020, BASE-030, BASE-040, BASE-070, BASE-080, BASE-090,
-             BASE-100, BASE-110, MOD-010; MOD-007 und MOD-008, sobald es
-             sie gibt)
+  ANF-SQL-09 (alle Owner von Diensten und Laeufen, die sich mit einem
+             Konto der Kontoliste verbinden, BASE-000_010 §2.7, SS-5;
+             heute bekannt: BASE-005, BASE-010 (Provisionierer,
+             Claim-Pruefung), BASE-020, BASE-030, BASE-040, BASE-070,
+             BASE-080, BASE-090, BASE-100, BASE-110, MOD-010; MOD-007,
+             MOD-008 und MOD-009 (vpn-peak-monitor, BASE-005_070), sobald
+             es sie gibt. Ausgenommen: Einspielablauf, Wiederherstellung
+             und Sicherungslauf, SS-5)
     a) Schema-Stand nach BASE-000_010 SS-5: Soll in der ausgelieferten
        Fassung; Lesen beim Start, nach jedem Wiederverbinden und im
        Betrieb in einem Abstand, den der Owner festlegt; das Panel je
        Anfrage oder ueber einen gemeinsamen Wert, der nicht aelter als
-       dieser Abstand ist; FreeRADIUS in jeder Anmeldung (ANF-SQL-03 d);
-       ein Lauf bei seinem Beginn.
+       dieser Abstand ist; FreeRADIUS in jeder Abfrageart (ANF-SQL-03
+       d); ein Lauf bei seinem Beginn.
     b) Bei ungleichem oder unbestimmtem Stand das Verhalten nach B052
        DB_UNKNOWN (SS-5): keine neue Anmeldung, FREEZE, TEMPFAIL, kein
        Schreiben, keine stillen Standardwerte, Meldung SCHEMA_MISMATCH.
@@ -379,6 +454,9 @@ Rechten der Datenbankzugaenge.
        in vpn_sessions, kein DELETE an vpn_session_locks.
     b) Jede Nennung von vpn_sessions in BASE-030 (INDEX, _040, _050,
        _070, _090, _095) erscheint nur noch als entfallen (T-SQL-04).
+    c) Den Zugang von vpn-l2tp-sync benennen (der allgemeine Zugang
+       system oder ein eigener system_<komp>, BASE-000_010 §2.4) und in
+       die Kontoliste eintragen (§2.7); mit BASE-070.
 
 ================================================================================
 6) VORGAENGER (Altkonzept)

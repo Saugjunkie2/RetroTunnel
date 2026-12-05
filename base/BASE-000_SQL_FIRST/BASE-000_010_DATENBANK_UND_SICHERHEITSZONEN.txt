@@ -41,7 +41,8 @@ STATUS: ACTIVE
         Policy-Kataloge (auch in den Wert-Tabellen), mark_key,
         acctuniqueid, die Spalten username der rad*-Tabellen und die
         Anmelde-E-Mail web_customers.email. Weitere Spalten dieser Art
-        kennzeichnet ihr Owner im Schema.
+        kennzeichnet ihr Owner im Schema. Verhalten der Kollationen:
+        Annahme MA-1 (§6).
         Die E-Mail steht in der Normalform ihres Owners (BASE-010_010
         CI-01a: klein geschrieben, ohne Leerraum am Rand, Domain in
         Punycode); die Anwendung bringt eine Eingabe vor dem Vergleich in
@@ -134,10 +135,11 @@ STATUS: ACTIVE
         braucht - nie system_schema, nie ein Konto der Installation
         (root, mysql, mariadb.sys), nie ein Konto ausserhalb der
         Kontoliste. Grund: system_schema kann mit SET USER jeden
-        Definierer setzen (ZG-5); ein zu maechtiger Definierer gaebe
-        jedem mit EXECUTE dessen Rechte. Die Systemsichten der
-        Installation (Definierer mariadb.sys) liegen ausserhalb dieser
-        Datenbank. Pruefung ueber alle Gegenstaende: T-SQL-18.
+        Definierer setzen (ZG-5, Annahme MA-4); ein zu maechtiger
+        Definierer gaebe jedem mit EXECUTE dessen Rechte. Die
+        Systemsichten der Installation (Definierer mariadb.sys) liegen
+        ausserhalb dieser Datenbank. Pruefung ueber alle Gegenstaende:
+        T-SQL-18.
   ZG-4  GEHEIMNISSPALTEN: Geheim ist eine Spalte, deren Inhalt eine
         Anmeldung, eine Entschluesselung oder eine Zahlung ermoeglicht
         oder erleichtert. Ein Hash ist nur dann nicht geheim, wenn sein
@@ -146,55 +148,74 @@ STATUS: ACTIVE
         mindestens 128 Bit oder ein Schluessel-Hash, dessen Schluessel
         nicht in der Datenbank liegt. Die Einordnung jeder Spalte steht in
         der Liste §2.6; eine neue Spalte ordnet ihr Owner im Schema ein,
-        und die Liste wird in derselben Aenderung nachgezogen.
+        und die Liste wird in derselben Aenderung nachgezogen. Haengt die
+        Einordnung an einer Festlegung, die noch aussteht (BEDINGT), gilt
+        die Spalte bis dahin als geheim.
         Lesen darf eine Geheimnisspalte nur ein Zugang, dessen Zweck sie
-        verlangt, ueber ein Spaltenrecht oder eine Sicht: radius den
-        NT-Hash (2.2), sonst je Zweck ein eigener Zugang system_<komp>
-        (2.4). webpanel und der allgemeine Zugang system lesen keine.
+        verlangt, ueber ein Spaltenrecht, eine Sicht oder eine Routine
+        (unten): radius den NT-Hash (2.2), sonst je Zweck ein eigener
+        Zugang system_<komp> (2.4). webpanel und der allgemeine Zugang
+        system lesen keine.
         Offen ausgewiesene Ausnahmen, beide keine Betriebszugaenge:
         system_schema haelt alle Rechte, um sie weitergeben zu koennen
         (ZG-5); system_backup liest alle Spalten fuer die Sicherung
         (§2.6).
+        ROUTINEN, TRIGGER, EREIGNISSE: Auch sie sind Lesepfade. Liest
+        einer dieser Gegenstaende eine Geheimnisspalte, sind sein
+        Definierer und jeder Inhaber von EXECUTE Leser dieser Spalte nach
+        §2.6; sonst ist der Gegenstand unzulaessig. Ein Trigger oder ein
+        Ereignis gibt den Wert nicht weiter (KOPIEN).
         SCHREIBEN OHNE LESEN: Wer eine Geheimnisspalte anlegt oder
         rotiert (system), verwendet sie in keiner WHERE-Bedingung, in
         keinem RETURNING und in keinem Ausdruck, der den gespeicherten
         Wert liest (SET c = c, ON DUPLICATE KEY UPDATE mit dem alten
-        Wert). Annahme nach der MariaDB-Dokumentation: Die Datenbank
-        verlangt fuer jede so gelesene Spalte das Leserecht und weist die
-        Anweisung sonst ab; T-SQL-09 prueft das mit einer Gegenprobe.
+        Wert). Die Datenbank verlangt fuer jede so gelesene Spalte das
+        Leserecht und weist die Anweisung sonst ab (Annahme MA-2, §6);
+        T-SQL-09 prueft das mit einer Gegenprobe je Form.
         KOPIEN: Der Wert einer Geheimnisspalte steht in keiner anderen
         Tabelle, keiner Sicht ausser der eines berechtigten Lesers,
         keinem Protokoll und keiner Meldung (Sicherung und Protokolle des
         Servers: §2.6).
         Passwoerter und Schluessel liegen nur verschluesselt in der
         Datenbank (CEK, BASE-005_060 Abschnitt 6; Nachzug ANF-SQL-02);
-        der CEK liegt nicht in der Datenbank. Die Anzeige im Panel laeuft
-        ueber den privilegierten Reveal-Helfer (BASE-110; BASE-040
-        DEC-WT-11), der jede fremde Einsicht protokolliert.
-  ZG-5  Struktur- und Rechteaenderungen (CREATE, ALTER, DROP, INDEX,
-        REFERENCES, TRIGGER, CREATE VIEW, CREATE ROUTINE, ALTER
-        ROUTINE, EVENT, GRANT, REVOKE, CREATE USER) fuehrt allein der
+        der CEK liegt nicht in der Datenbank. Das ist der Zielstand: Heute
+        fuehrt das Schema von BASE-010 den WireGuard-PresharedKey noch im
+        Klartext (wg_preshared_key), und subaccount_password_enc steht
+        dort noch nicht; beides ist beantragt (§2.6 ZIEL; ANF-SQL-01 g).
+        Die Anzeige im Panel laeuft ueber den privilegierten
+        Reveal-Helfer (BASE-110; BASE-040 DEC-WT-11), der jede fremde
+        Einsicht protokolliert.
+  ZG-5  Struktur- und Rechteaenderungen an retrotunnel_main_db (CREATE,
+        ALTER, DROP, INDEX, REFERENCES, TRIGGER, CREATE VIEW, CREATE
+        ROUTINE, ALTER ROUTINE, EVENT, GRANT, REVOKE) fuehrt allein der
         Zugang system_schema aus, im Einspielablauf (§5, SS-3). Er haelt
         dafuer alle Rechte an retrotunnel_main_db mit GRANT OPTION
-        (weitergeben kann er nur, was er selbst hat) und die globalen
-        Rechte CREATE USER und SET USER (Definierer, ZG-3), sonst kein
-        globales Recht. Damit ist er faktisch Vollzugriff auf die
-        Datenbank: Er liest jede Geheimnisspalte (Ausnahme von ZG-4),
-        legt Konten an und setzt jeden Definierer. Deshalb ist er
-        ausserhalb der Einspielung gesperrt (Verwahrung §2.4). Kein
-        Betriebszugang hat ein Struktur-, Rechte- oder Verwaltungsrecht:
-        keines der oben genannten, kein GRANT OPTION, kein SET USER, kein
-        FILE, PROCESS oder SUPER.
+        (weitergeben kann er nur, was er selbst hat) und das globale
+        Recht SET USER (Definierer, ZG-3), sonst kein globales Recht,
+        auch nicht CREATE USER: Konten legt die Plattform an (§2.7
+        ENTSTEHUNG DER KONTEN). Damit ist er faktisch Vollzugriff auf die
+        Datenbank: Er liest jede Geheimnisspalte (Ausnahme von ZG-4).
+        Mit SET USER setzt er jeden Definierer, auch root, und ein
+        Gegenstand mit diesem Definierer laeuft mit allen Rechten des
+        Servers (Annahme MA-4): Seine Reichweite ist der Server, nicht
+        nur die Datenbank. Deshalb ist er ausserhalb der Einspielung
+        gesperrt (Verwahrung §2.4), und T-SQL-18 meldet jeden Definierer
+        ausserhalb der Kontoliste. Kein Betriebszugang hat ein
+        Struktur-, Rechte- oder Verwaltungsrecht: keines der oben
+        genannten, kein GRANT OPTION, kein CREATE USER, kein SET USER,
+        kein FILE, PROCESS oder SUPER.
 
 2.2) ZUGANG radius (FreeRADIUS) - ALLOWLIST, ABSCHLIESSEND
 
   RADIUS ist ein L2TP_IPSEC-Protokoll. WIREGUARD-Connections gehen
   nie durch RADIUS.
     radacct                          SELECT, INSERT, UPDATE (Accounting)
-    radpostauth                      INSERT (Protokoll jedes
-                                     Anmeldeversuchs; ohne Passwort, die
-                                     Spalte pass bleibt leer,
-                                     BASE-020_030 Abschnitt 5)
+    radpostauth                      INSERT als Spaltenrecht ohne pass
+                                     (Protokoll jedes Anmeldeversuchs;
+                                     pass bleibt leer, weil radius die
+                                     Spalte nicht schreiben kann:
+                                     Annahme MA-3; BASE-020_030
+                                     Abschnitt 5, ANF-SQL-03 e)
     radcheck, radreply,              KEIN Recht: Die Anmeldung liest
     radgroupcheck, radgroupreply,    direkt aus der Auth-Tabelle; diese
     radusergroup                     Standardtabellen bleiben leer, ihre
@@ -217,7 +238,7 @@ STATUS: ACTIVE
                                      L2TP_ADMISSION (BASE-070_030
                                      Abschnitt 4)
     log_schema_migrations            SELECT (Schema-Stand in jeder
-                                     Anmeldung, SS-5; kein Geheimnis)
+                                     Abfrageart, SS-5; kein Geheimnis)
   Alles andere: KEIN Zugriff. Insbesondere nicht auf web_*, wg_*,
   settings_*, policy_*, peak_*, spool_*, auf keine andere Tabelle der
   Zone log_ und kein Schreibrecht in vpn_*. Bestaetigung je Tabelle und
@@ -276,13 +297,21 @@ STATUS: ACTIVE
   keiner Zeile folgt ein Schreibrecht des Zugangs webpanel; die
   Ausnahmen oben stammen allein aus dem Schreibkern von BASE-090. Die
   Sperren (vpn_session_locks) schreibt allein das System, ueber die
-  Routinen von BASE-070 (B345 Abschnitt 3.3; BASE-010_080 Abschnitt 5).
+  Routinen von BASE-070 (B345 Abschnitt 3.3). ABWEICHUNG: Der HINWEIS
+  in BASE-010_080 Abschnitt 5 laesst den Zugang radius den Guard selbst
+  anlegen (INSERT); nach §2.2 hat radius an der Tabelle kein Recht,
+  nur EXECUTE an den zwei Routinen. Die Angleichung ist beantragt
+  (ANF-SQL-01 a), die Registry fuehrt den Hinweis.
 
   HINWEIS CREDENTIAL-ENTSCHLUESSELUNG (Entscheidung v2.1.13, geaendert
-  durch BASE-040 DEC-WT-11): Das L2TP-Passwort liegt als
+  durch BASE-040 DEC-WT-11): Im Zielstand liegt das L2TP-Passwort als
   subaccount_password_enc, der WireGuard-PresharedKey als
   wg_preshared_key_enc in der Datenbank, beide mit dem CEK verschluesselt
-  (VARBINARY); der CEK liegt nicht in der Datenbank (BASE-005_060).
+  (VARBINARY); der CEK liegt nicht in der Datenbank (BASE-005_060). Im
+  Schema von BASE-010 steht heute keine der beiden Spalten:
+  subaccount_password_enc kommt mit dem Nachzug von v2.1.13 (BF-0010),
+  wg_preshared_key_enc ersetzt die Klartextspalte wg_preshared_key
+  (BASE-040 ANF-WT-11); beantragt mit ANF-SQL-01 g (§2.6 ZIEL).
   Anders als in v2.1.13 beschrieben liest webpanel diese Spalten nicht:
   Entschluesselt und angezeigt wird ueber den Reveal-Helfer (ZG-4).
   Der NT-Hash bleibt fuer radius lesbar (Anmeldung; Restrisiko
@@ -308,18 +337,32 @@ STATUS: ACTIVE
                  Migrationsbuch. Kein Betriebszugang; Umfang ZG-5.
                  VERWAHRUNG: Host localhost; ausserhalb des
                  Einspielablaufs gesperrt (ACCOUNT LOCK). Der Ablauf
-                 entsperrt ihn als root und sperrt ihn am Ende wieder;
-                 bleibt er nach einem Abbruch offen, sperrt ihn die
-                 Plattform beim naechsten Start (ANF-SQL-02 a). Seine
-                 Zugangsdaten liegen in einer Datei, die nur root lesen
-                 kann (0600, root:root); kein Dienst liest sie.
+                 sperrt ihn als ersten Schritt (falls ein frueherer ihn
+                 offen liess), entsperrt ihn als root, verbindet sich
+                 und sperrt ihn sofort wieder; die bestehende Verbindung
+                 bleibt dabei bestehen (Annahme MA-6). Anmeldbar ist er
+                 so nur zwischen Entsperren und Verbinden; bricht der
+                 Ablauf dort ab, sperrt ihn der naechste Ablauf in
+                 seinem ersten Schritt oder die Plattform bei ihrem
+                 Start (ANF-SQL-02 a). Seine Zugangsdaten liegen in
+                 einer Datei, die nur root lesen kann (0600, root:root);
+                 kein Dienst liest sie.
+                 WARUM EIN EIGENES KONTO: Ein Migrationsskript laeuft so
+                 mit den Rechten an einer Datenbank statt mit allen
+                 Rechten des Servers; ein Fehler im Skript (andere
+                 Datenbank, Konto, Server-Einstellung) scheitert an
+                 fehlenden Rechten. Gegen ein absichtlich boeses Skript
+                 schuetzt das Konto nicht (SET USER, ZG-5); dagegen
+                 stehen die Durchsicht der Skripte vor der Auslieferung
+                 und T-SQL-18. Der Preis: eine weitere Zugangsdatei mit
+                 faktischem Vollzugriff auf die Datenbank, nur fuer root.
   system_backup  Nur Sicherung: SELECT an allen Tabellen, sonst nichts
                  (§2.6). Kein Betriebszugang. Host localhost; seine
                  Zugangsdaten liegen wie die von system_schema in einer
                  Datei nur fuer root (0600, root:root) und werden allein
                  vom Sicherungslauf gelesen.
   Die Zugangsdaten aller Zugaenge fuehrt das Secret-Inventar
-  (BASE-005_060; ANF-SQL-02).
+  (BASE-005_060; ANF-SQL-02); die Konten legt die Plattform an (§2.7).
 
 2.5) SICHERHEITSARGUMENT
 
@@ -351,34 +394,44 @@ STATUS: ACTIVE
 2.6) GEHEIMNISSPALTEN, SICHERUNG UND SERVER-PROTOKOLLE
 
   LISTE DER GEHEIMNISSPALTEN (Einordnung nach ZG-4, abgeleitet aus den
-  Schemata der Owner; Stand v1.2):
+  Schemata der Owner; Stand v1.3). ZIEL: Die Spalte steht noch in keinem
+  Schema, ihre Anlage ist beantragt. BEDINGT: Die Einordnung haengt an
+  einer ausstehenden Festlegung; bis dahin ist die Spalte geheim (ZG-4).
     Spalte                               Leser (Spaltenrecht oder Sicht)
     vpn_connection_l2tp_ipsec_auth.
       subaccount_nt_hash                 radius (Anmeldung; passwortgleich,
                                          Restrisiko getragen, v2.1.13)
-      subaccount_password_enc            Reveal-Helfer (BASE-110)
+      subaccount_password_enc (ZIEL)     Reveal-Helfer (BASE-110); Nachzug
+                                         v2.1.13 (BF-0010, ANF-SQL-01 g)
     wg_connection_auth.
-      wg_preshared_key_enc               Reveal-Helfer; wer den Schluessel
+      wg_preshared_key_enc (ZIEL)        Reveal-Helfer; wer den Schluessel
                                          fuer den Kernel setzt (BASE-040,
-                                         BASE-080)
+                                         BASE-080); ersetzt
+                                         wg_preshared_key (BASE-040
+                                         ANF-WT-11, ANF-SQL-01 g)
+      wg_preshared_key                   heute im Schema, Klartext
+                                         (BASE-010_030 Abschnitt 2); Leser
+                                         wie wg_preshared_key_enc bis zur
+                                         Umstellung
+    vpn_connections.
+      claim_token_hash (BEDINGT)         Claim-Pruefung (system_<komp>,
+                                         BASE-010; §2.7). Nicht geheim
+                                         erst, wenn BASE-010 fuer das Token
+                                         mindestens 128 Bit aus einem
+                                         sicheren Zufallsgenerator festlegt
+                                         (ANF-SQL-01 e); radius und
+                                         webpanel lesen die Spalte in
+                                         keinem Fall (§2.2, §2.3).
     web_plan_payment_codes.code          Anzeige fuer den Admin ueber
                                          BASE-110 (MOD-010; im Klartext
                                          bis zur Entscheidung, MOD-010_040
                                          CD-6)
-    radpostauth.pass                     niemand (bleibt leer, §2.2)
+    radpostauth.pass                     niemand; radius schreibt sie nicht
+                                         (Spaltenrecht, §2.2)
     radcheck.value, radgroupcheck.value  niemand (Tabellen leer, §2.2)
     nas.secret                           niemand (Clients in clients.conf)
   NICHT GEHEIM, mit Grund:
     web_customers.password_hash          Argon2id
-    vpn_connections.claim_token_hash     Hash eines Zufallswerts, wenn das
-                                         Token mindestens 128 Bit aus
-                                         einem sicheren Zufallsgenerator
-                                         hat (Bedingung an BASE-010,
-                                         ANF-SQL-01 e; sonst geheim).
-                                         radius und webpanel lesen die
-                                         Spalte in keinem Fall (§2.2,
-                                         §2.3); system prueft mit ihr
-                                         einen Claim.
     web_plan_payments.code_check         Schluessel-Hash, der Schluessel
                                          liegt nicht in der Datenbank
                                          (MOD-010_040 CD-5)
@@ -386,6 +439,16 @@ STATUS: ACTIVE
     wg_connection_auth.wg_public_key     oeffentlich
     log_runtime_activity.session_token   Episodenkennung, kein
                                          Anmelde-Artefakt (BASE-070_020)
+    vpn_session_locks.holder             Halterkennung, je Vorgang ein
+                                         frischer Zufallswert (mindestens
+                                         96 Bit, BASE-070_030 Abschnitt
+                                         5); kein Anmelde-, Schluessel-
+                                         oder Zahlungsmerkmal: Wer ihn
+                                         kennt, kann allein diese eine
+                                         Sperre freigeben (BASE-070_030
+                                         K-5). Er reist
+                                         im Attribut Class durch
+                                         FreeRADIUS.
   Token spaeterer Module (z. B. Bestaetigung der E-Mail, MOD-001)
   ordnet ihr Owner nach ZG-4 ein, bevor die Spalte entsteht.
 
@@ -393,18 +456,31 @@ STATUS: ACTIVE
   laeuft allein ueber den Zugang system_backup: SELECT an allen
   Tabellen von retrotunnel_main_db (Ausnahme von ZG-4), sonst kein
   Recht - kein TRIGGER, EVENT, SHOW VIEW, PROCESS und kein Schreiben.
-  Gesichert werden die Daten; Struktur, Sichten, Routinen, Trigger und
-  Ereignisse stellt die Wiederherstellung aus den Migrationen her, bis
-  zu der Version, die das Migrationsbuch der Sicherung zeigt, und
-  spielt danach die Daten der uebrigen Tabellen ein. Annahme nach der
-  MariaDB-Dokumentation: Ein reiner Datendump mit konsistenter Lesung
-  braucht nur SELECT; die Befehlszeile legt der Owner der Sicherung
-  fest (T-SQL-20). Die Sicherung ist verschluesselt (BASE-005 PF-14,
-  T-PF-18) und nur fuer root lesbar. Eine Wiederherstellung ist ein
-  Einspielablauf (SS-3); eine Sicherung, deren Buch den Stand
-  UNBESTIMMT zeigt (SS-2), wird nicht wiederhergestellt. Verfahren,
-  Aufbewahrung und Ablauf: MOD-008; bis es das Modul gibt, BASE-005
-  (ANF-SQL-02 g).
+  Gesichert werden die Daten, mit der Zahl der Zeilen je Tabelle;
+  Struktur, Sichten, Routinen, Trigger und Ereignisse stellt die
+  Wiederherstellung aus den Migrationen her, bis zu der Version, die
+  das Migrationsbuch der Sicherung zeigt, und spielt danach die Daten
+  der uebrigen Tabellen ein. Das setzt voraus, dass die Skripte aller
+  Versionen bis zu diesem Stand vorliegen und unveraendert sind; der
+  Ablauf prueft das an der checksum (SS-3 f). Konten und Rechte stehen
+  nicht in der Sicherung: Die Konten legt die Plattform an (§2.7), die
+  Rechte setzen die Migrationen. Ein reiner Datendump mit konsistenter
+  Lesung braucht nur SELECT (Annahme MA-8); die Befehlszeile legt der
+  Owner der Sicherung fest (T-SQL-20). Die Sicherung ist verschluesselt
+  (BASE-005 PF-14, T-PF-18) und nur fuer root lesbar. Eine
+  Wiederherstellung ist ein Einspielablauf (SS-3); abgeschlossen ist
+  sie erst, wenn auch die Daten vollstaendig geladen sind (SS-3 f).
+  Eine Sicherung, deren Buch den Stand UNBESTIMMT zeigt (SS-2), wird
+  nicht wiederhergestellt. Verfahren und Ablauf: MOD-008; bis es das
+  Modul gibt, BASE-005 (ANF-SQL-02 g).
+  AUFBEWAHRUNG: Die Werte (Dauer und Zahl der Sicherungen; ebenso fuer
+  ein eingeschaltetes Binaerprotokoll) fuehrt die Plattform (BASE-005,
+  spaeter MOD-008); T-SQL-20 prueft gegen sie. Mindestregel: Die
+  letzte Sicherung mit bestimmtem Stand wird weder geloescht noch
+  ersetzt, solange keine neuere mit bestimmtem Stand besteht;
+  Sicherungen mit Stand UNBESTIMMT zaehlen dafuer nicht. So hat das
+  Zuruecksetzen (SS-4) immer eine Quelle, auch nach vielen
+  gescheiterten Ablaeufen.
 
   SERVER-PROTOKOLLE (Einstellungen der Plattform, ANF-SQL-02 f):
     general_log, slow_query_log    aus: Sie enthielten Anweisungen samt
@@ -412,18 +488,21 @@ STATUS: ACTIVE
     Binaerprotokoll                aus, solange es keinen Grund gibt
                                    (Einzelserver ohne Replikation, A-04).
                                    Ist es an, enthalten seine
-                                   Zeilenbilder alle Spalten (VR-2):
-                                   Es wird behandelt wie eine Sicherung
-                                   (nur root, begrenzte Aufbewahrung,
+                                   Zeilenbilder alle Spalten (VR-2;
+                                   Annahme MA-9): Es wird behandelt wie
+                                   eine Sicherung (nur root, Aufbewahrung
+                                   nach dem Wert der Plattform, oben;
                                    im Secret-Inventar).
     innodb_print_all_deadlocks     aus: schreibt Anweisungen ins
                                    Fehlerprotokoll.
     performance_schema             aus; wird es eingeschaltet, ohne die
-                                   Verlaeufe der Anweisungen.
+                                   Verlaeufe der Anweisungen (sie
+                                   enthalten Anweisungen samt Werten;
+                                   Annahme MA-10).
   Kein Betriebszugang hat PROCESS (ZG-5): Er saehe sonst die laufenden
   Anweisungen anderer Zugaenge samt Werten.
 
-2.7) KONTOLISTE (abschliessend)
+2.7) KONTOLISTE
 
   Bezugsmenge der Pruefungen T-SQL-08, T-SQL-10 und T-SQL-19: Ein Konto,
   das hier nicht steht, gibt es auf dem Server nicht. Alle Konten sind an
@@ -437,26 +516,47 @@ STATUS: ACTIVE
                     siehe unten)
     system_schema   Einspielung                    ZG-5, §2.4
     system_backup   Sicherung                      §2.6
-    root            Einrichtung des Servers;       alle (Server)
-                    Ent- und Sperren von
+    root            Ablaeufe der Plattform:        alle (Server)
+                    Einrichtung, Anlegen der
+                    Konten, Ent- und Sperren von
                     system_schema (§2.4); von
-                    keinem Dienst benutzt
-  Dazu die Konten der Installation (Annahme, Debian-Standard): root und
-  mysql melden sich nur ueber den Socket des Servers an (unix_socket),
-  mariadb.sys ist gesperrt und Definierer der Systemsichten. Weitere
-  Konten gibt es nicht, auch kein anonymes, keines mit Host '%', keine
-  Rolle und kein Recht an PUBLIC.
-  VORGESEHENE system_<komp> (Namen legen die Owner fest; bis dahin
+                    keinem Betriebsdienst benutzt
+  Dazu die Konten der Installation (Annahme MA-11, Debian-Standard): root
+  und mysql melden sich nur ueber den Socket des Servers an
+  (unix_socket), mariadb.sys ist gesperrt und Definierer der
+  Systemsichten. Weitere Konten gibt es nicht, auch kein anonymes,
+  keines mit Host '%', keine Rolle und kein Recht an PUBLIC.
+  UEBERGANG: Abschliessend ist die Liste, sobald die Owner die Namen der
+  system_<komp> festgelegt haben. Bis dahin prueft T-SQL-08 die festen
+  Konten, und jedes Konto der Form system_*, das kein Owner benannt hat,
+  ist ein Befund.
+  VORGESEHENE ZUGAENGE OHNE NAMEN (Namen legen die Owner fest; bis dahin
   offen):
     Reveal-Helfer                        BASE-110 (ANF-SQL-07 b)
     Schluessel fuer den Kernel           BASE-040, BASE-080 (ANF-SQL-08 b)
     Anzeige eines Zahlungscodes          MOD-010 (ANF-SQL-08 b)
+    Claim-Pruefung, solange              BASE-010 (ANF-SQL-01 e)
+    claim_token_hash BEDINGT ist (§2.6)
     Definierer der Sperr-Routinen und    BASE-070 (ANF-SQL-04 c, d)
     Schreiber der Gruppe D
+    Definierer der Sicht des Panels      BASE-070 (ANF-SQL-04 c)
+    ueber log_runtime_activity
+    Definierer der Sicht des Panels      BASE-080 (ANF-SQL-08 c)
+    ueber vpn_policy_outbox
+    vpn-l2tp-sync (system oder ein       BASE-030 mit BASE-070
+    eigener Zugang)                      (ANF-SQL-10 c)
     Aufbewahrungslauf                    MOD-007 (ANF-SQL-06 c)
     Schreibkerne                         BASE-100, MOD-010 (ANF-SQL-06 c);
                                          BASE-090 nach ANF-SQL-05 b
   Ein neuer Zugang wird hier eingetragen, bevor er entsteht (§2.4).
+  ENTSTEHUNG DER KONTEN: Die Konten legt die Plattform als root an,
+  ausserhalb der Migrationen, mit den Zugangsdaten aus dem
+  Secret-Inventar zur Laufzeit; kein Geheimnis steht in einem
+  Migrationsskript. Die Migrationen setzen nur GRANT und REVOKE an
+  diese Konten; ein GRANT an ein Konto, das es nicht gibt, scheitert,
+  weil system_schema kein CREATE USER hat (Annahme MA-5). Bei einer
+  Wiederherstellung auf einem leeren Server legt die Plattform die
+  Konten zuerst an (ANF-SQL-02 a; T-SQL-20).
 
 ================================================================================
 3) PREFIX-ALLOWLIST (kanonisch)
@@ -569,16 +669,22 @@ STATUS: ACTIVE
         allein der Einspielablauf (SS-3), nie eine Hand; eine
         Wiederherstellung baut es mit den Migrationen neu auf (§2.6).
   SS-3  EINSPIELABLAUF: allein ueber den Zugang system_schema, nach einer
-        Sicherung (§2.6) und bei angehaltenen Diensten - allen mit einer
-        Verbindung zur Datenbank, auch den nur lesenden. Den Ablauf
-        (Anhalten, Sichern, Entsperren von system_schema, Einspielen,
-        Sperren, Pruefen, Starten) beschreibt die Plattform (BASE-005;
-        ANF-SQL-02 b). Fuer das Buch gilt:
+        Sicherung (§2.6; bei Stand 0 entfaellt sie, es gibt nichts zu
+        sichern) und bei angehaltenen Diensten - allen mit einer
+        Verbindung zur Datenbank, auch den nur lesenden. Waehrend des
+        Ablaufs laeuft kein anderer Sicherungslauf. Den Ablauf (Anhalten,
+        Sichern, Sperren und Entsperren von system_schema nach §2.4,
+        Pruefen, Einspielen, Pruefen, Starten) fuehrt die Plattform aus;
+        ihn und den Dienst, der ihn ausfuehrt, beschreibt BASE-005
+        (ANF-SQL-02 b). Er ist keine Wartung nach B151 (dort bleibt die
+        Datenbank erreichbar, und die Dienste laufen eingeschraenkt
+        weiter): Waehrend des Ablaufs ruhen alle Dienste. Fuer das Buch
+        gilt:
           a) Es laeuft hoechstens ein Einspielablauf; er haelt die Sperre
              GET_LOCK('retrotunnel_schema') bis zu seinem Ende, auf einer
-             einzigen Verbindung (die Sperre haengt an ihr). Bricht die
-             Verbindung ab, endet der Ablauf; er setzt nicht auf einer
-             neuen fort.
+             einzigen Verbindung (die Sperre haengt an ihr, Annahme
+             MA-7). Bricht die Verbindung ab, endet der Ablauf; er setzt
+             nicht auf einer neuen fort.
           b) Version 1 legt zuerst das Buch an und traegt sich dann nach
              e) ein, bevor sie den Rest ihres Skripts ausfuehrt.
           c) Findet der Ablauf beim Beginn eine Zeile RUNNING, ist ein
@@ -593,31 +699,65 @@ STATUS: ACTIVE
           e) Vor dem Skript setzt er die Zeile auf RUNNING (attempt um 1
              hoeher, checksum des jetzigen Skripts, started_at neu),
              danach auf SUCCESS oder FAILED, jeweils mit finished_at.
+          f) PRUEFEN, vor und nach dem Einspielen: (1) Die checksum jeder
+             Zeile mit SUCCESS ist die des ausgelieferten Skripts dieser
+             Version. (2) Ist der Stand bestimmt, gleicht das Schema dem
+             Soll-Schema dieses Stands (Abgleich wie T-SQL-13, gegen die
+             mit den Migrationen ausgelieferte Beschreibung). (3) Die
+             Definierer folgen ZG-3. Nach einer Wiederherstellung
+             zusaetzlich: (4) Das Laden der Daten endete ohne Fehler, und
+             jede Tabelle hat so viele Zeilen, wie die Sicherung nennt.
+             Weicht etwas ab, ist es Drift: Der Ablauf spielt nichts
+             (weiter) ein, meldet die Abweichung und endet; die Dienste
+             bleiben angehalten, heraus fuehrt das Zuruecksetzen (SS-4).
+             Dieselbe Pruefung macht die Plattform bei ihrem Start. Drift
+             zwischen zwei Ablaeufen verlangt root (kein Betriebszugang
+             hat ein Strukturrecht, ZG-5); sie wird beim naechsten Ablauf
+             oder Start bemerkt, nicht im laufenden Betrieb, denn SS-5
+             liest nur das Buch. Grenze: Eine Migration, die nur Daten
+             aendert, hinterlaesst im Schema keine Spur; ein von Hand
+             eingetragenes SUCCESS fuer sie erkennt allein (1), und nur
+             bei falscher checksum.
         Eine Wiederherstellung aus einer Sicherung ist ein
         Einspielablauf (§2.6).
   SS-4  FEHLERWEG: Strukturaenderungen sind in MariaDB nicht
         transaktional. Jede Migration ist daher wiederholbar gebaut
         (bedingte Anweisungen) und setzt SUCCESS erst am Ende. Scheitert
-        sie (FAILED), bleiben alle Dienste angehalten. Es gibt zwei Wege
-        hinaus:
+        sie (FAILED) oder findet der Ablauf Drift (SS-3 d, f), bleiben
+        alle Dienste angehalten. Es gibt drei Wege hinaus:
           WIEDERHOLEN: dieselbe Version erneut einspielen; das Skript
             darf dafuer berichtigt werden (neue checksum). Eine
             gescheiterte Migration gilt nicht als eingespielt.
           ZURUECKSETZEN: die letzte Sicherung mit bestimmtem Stand
             wiederherstellen (§2.6; in der Regel die von vor dem ersten
-            gescheiterten Ablauf), danach wiederholen.
+            gescheiterten Ablauf, die Mindestregel der AUFBEWAHRUNG
+            haelt sie vor), danach wiederholen. Verloren geht, was nach
+            dieser Sicherung geschrieben wurde; weil die Dienste seit
+            dem Ablauf ruhen, ist das im Regelfall nichts. Daten in einer
+            Struktur, die keine Migration kennt (Drift), gehen verloren;
+            laesst sich die Sicherung deshalb nicht laden (SS-3 f, (4)),
+            entscheidet der Betreiber ueber eine aeltere.
+          NEUANLAGE: Gibt es keine Sicherung mit bestimmtem Stand (die
+            erste Einspielung ist gescheitert), loescht die Plattform die
+            Datenbank als root und legt sie leer neu an; der naechste
+            Ablauf beginnt bei Stand 0.
         Eine hoehere Version laeuft erst, wenn die gescheiterte SUCCESS
         hat (SS-3 d).
-  SS-5  Jeder Dienst fuehrt in seiner ausgelieferten Fassung den
-        Schema-Stand, fuer den er gebaut ist (Soll), und arbeitet nur,
-        wenn der Stand (SS-2) gleich dem Soll ist (SQL-17). Er liest den
-        Stand beim Start, nach jedem Wiederverbinden und im Betrieb in
-        einem Abstand, den sein Owner festlegt. Das Panel liest ihn je
-        Anfrage oder ueber einen gemeinsamen Wert, der nicht aelter als
-        dieser Abstand ist; FreeRADIUS prueft ihn in jeder
-        Anmeldeabfrage (ANF-SQL-03 d), seine Startbedingung zusaetzlich
-        beim Start (ANF-SQL-02 b); ein Lauf (Janitor, Aufbewahrung) bei
-        seinem Beginn.
+  SS-5  Jeder Dienst und jeder Lauf, der sich mit einem Konto der
+        Kontoliste (§2.7) verbindet, fuehrt in seiner ausgelieferten
+        Fassung den Schema-Stand, fuer den er gebaut ist (Soll), und
+        arbeitet nur, wenn der Stand (SS-2) gleich dem Soll ist
+        (SQL-17). Ausgenommen sind allein die Ablaeufe, deren Zweck einen
+        anderen Stand verlangt: Einspielablauf und Wiederherstellung
+        (system_schema, SS-3) und der Sicherungslauf (system_backup,
+        §2.6). Der Dienst liest den Stand beim Start, nach jedem
+        Wiederverbinden und im Betrieb in einem Abstand, den sein Owner
+        festlegt. Das Panel liest ihn je Anfrage oder ueber einen
+        gemeinsamen Wert, der nicht aelter als dieser Abstand ist;
+        FreeRADIUS prueft ihn in jeder Abfrageart - Anmeldung,
+        Accounting, Postauth (ANF-SQL-03 d) -, seine Startbedingung
+        zusaetzlich beim Start (ANF-SQL-02 b); ein Lauf (Janitor,
+        Aufbewahrung) bei seinem Beginn.
         UNGLEICH ODER UNBESTIMMT: Der Dienst behandelt die Datenbank als
         unbestimmt (B052 DB_UNKNOWN), mit denselben Folgen wie bei einer
         nicht erreichbaren Datenbank: keine neue Anmeldung, bestehende
@@ -626,6 +766,13 @@ STATUS: ACTIVE
         stillen Standardwerte. Er meldet SCHEMA_MISMATCH im Statusweg der
         Plattform (ANF-SQL-02 d); wo er einen Reason-Code fuehrt, ist es
         R_AUTH_BACKEND_SQL_FAIL mit dem Detail SCHEMA_MISMATCH.
+        FreeRADIUS: Der Fehlschlag der Pruefung ist ein Fehler des
+        SQL-Backends, nie "kein Treffer". Die Anmeldung endet mit
+        R_AUTH_BACKEND_SQL_FAIL (Detail SCHEMA_MISMATCH), nie mit
+        R_AUTH_UNKNOWN_IDENTITY, und wie jeder Backend-Fehler ohne Ban
+        (BASE-020_070, AAA-07); Accounting und Postauth schreiben nicht,
+        wie bei einer nicht erreichbaren Datenbank (die Antwort an den
+        NAS legt BASE-020 fest, ANF-SQL-03 d).
         SCHEMA_MISMATCH entspricht DRIFT_SCHEMA der Entwuerfe (NORM-03).
         Die Pflichten je Dienst: ANF-SQL-09. UEBERGANG: Bis die Owner sie
         nachgezogen haben, prueft kein Dienst den Stand; das Konzept ist
@@ -635,10 +782,55 @@ STATUS: ACTIVE
         der passenden Fassung zugleich und ein Wartungsfenster; auch ein
         Dienst, der die geaenderte Tabelle nicht beruehrt, haelt an; ein
         einzelner Dienst kann nicht auf eine aeltere Fassung zurueck
-        (Stand hoeher als Soll: kein Betrieb); es gibt keinen rollenden
-        Betrieb und keinen Notausweg.
+        (Stand hoeher als Soll: kein Betrieb), zurueck geht nur die ganze
+        Datenbank ueber das Zuruecksetzen (SS-4, mit dessen Preis); es
+        gibt keinen rollenden Betrieb und keinen Notausweg. Bei einem
+        Stand-Fehler schreibt FreeRADIUS kein Accounting: Endet eine
+        Sitzung in dieser Zeit, fehlt ihr letzter Verbrauch in radacct
+        und in der Buchung (BASE-070).
   SS-6  Die Einspielung von Katalogen (Settings BASE-090, Policy
         BASE-100) und von Stammdaten ist keine Migration: Sie folgt dem
         Ablauf ihres Owners, ueber dessen Zugang, und aendert keine
         Struktur.
+
+================================================================================
+6) ANNAHMEN ZU MARIADB 11.8
+================================================================================
+
+  Aussagen ueber das Verhalten des Servers, die dieses Modul nicht am
+  Server belegt hat (nach der MariaDB-Dokumentation bzw. dem Schema der
+  Installation). Jede ist einem Test zugeordnet, der sie prueft oder ihre
+  Folge begrenzt; bis zu seiner Ausfuehrung bleibt sie Annahme.
+    MA-1   utf8mb4_bin und ascii_bin fuellen beim Vergleich auf (PAD
+           SPACE), die Kollationen _nopad_bin nicht, auch nicht fuer
+           UNIQUE (KO-2). Test: T-SQL-12.
+    MA-2   Wer eine Spalte in WHERE, RETURNING oder einem Ausdruck liest
+           (SET c = c, ON DUPLICATE KEY UPDATE), braucht das Leserecht
+           an ihr; sonst wird die Anweisung abgewiesen (ZG-4). Test:
+           T-SQL-09, Gegenproben.
+    MA-3   Ein INSERT, das eine Spalte ohne Recht nennt, wird
+           abgewiesen; eine nicht genannte Spalte bekommt ihren
+           Standardwert (radpostauth.pass: '' im Schema von FreeRADIUS
+           3; §2.2). Test: T-SQL-02, Gegenprobe und Probe.
+    MA-4   Mit SET USER setzt ein Konto jeden Definierer, auch root; ein
+           Gegenstand mit Definierer root laeuft mit allen Rechten des
+           Servers (ZG-3, ZG-5). Folge begrenzt durch T-SQL-18.
+    MA-5   Ohne CREATE USER scheitert ein GRANT an ein Konto, das es
+           nicht gibt (kein stilles Anlegen), ebenso ALTER USER an einem
+           anderen Konto (§2.7). Test: T-SQL-10, Gegenproben.
+    MA-6   ACCOUNT LOCK weist nur neue Anmeldungen ab; eine bestehende
+           Verbindung bleibt (§2.4). Test: T-SQL-17, T-SQL-18.
+    MA-7   Eine Sperre mit GET_LOCK haengt an der Verbindung und endet
+           mit ihr (SS-3 a). Test: T-SQL-17 (c), (e).
+    MA-8   Ein reiner Datendump mit konsistenter Lesung braucht nur
+           SELECT (§2.6). Test: T-SQL-20.
+    MA-9   Die Zeilenbilder des Binaerprotokolls enthalten alle Spalten
+           (binlog_row_image FULL, Standard; §2.6). Folge begrenzt durch
+           T-SQL-20.
+    MA-10  Die Verlaeufe der Anweisungen in performance_schema enthalten
+           die Anweisungen samt Werten (§2.6). Folge begrenzt durch
+           T-SQL-20.
+    MA-11  Konten der Installation (Debian-Standard): root und mysql
+           melden sich nur ueber den Socket an (unix_socket),
+           mariadb.sys ist gesperrt (§2.7). Test: T-SQL-08.
 ================================================================================

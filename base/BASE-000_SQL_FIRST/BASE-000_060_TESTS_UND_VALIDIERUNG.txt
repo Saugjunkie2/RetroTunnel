@@ -37,9 +37,9 @@ ist der Host laut BASE-005 (Einzelserver).
   T-SQL-02  [D] Rechte des Zugangs radius. [SQL-07]
             SHOW GRANTS FOR 'radius'@'localhost';
             Erwartet genau die Allowlist von BASE-000_010 §2.2: an
-            radacct SELECT, INSERT, UPDATE; an radpostauth INSERT; an
-            radcheck, radreply, radgroupcheck, radgroupreply,
-            radusergroup, nas und nasreload kein Recht; an
+            radacct SELECT, INSERT, UPDATE; an radpostauth INSERT als
+            Spaltenrecht ohne pass; an radcheck, radreply, radgroupcheck,
+            radgroupreply, radusergroup, nas und nasreload kein Recht; an
             vpn_connection_l2tp_ipsec_auth ein Spaltenrecht SELECT ohne
             subaccount_password_enc; an vpn_connections ein Spaltenrecht
             SELECT ohne claim_token_hash; an log_schema_migrations
@@ -48,8 +48,11 @@ ist der Host laut BASE-005 (Einzelserver).
             vpn_session_locks selbst, an web_*, wg_*, settings_*,
             policy_*, peak_*, spool_*, an einer anderen Tabelle der Zone
             log_, kein datenbankweites Recht. Gegenproben als radius
-            scheitern: INSERT in radcheck, SELECT claim_token_hash aus
-            vpn_connections, SELECT aus einer Tabelle settings_*.
+            scheitern: INSERT in radcheck, INSERT in radpostauth mit der
+            Spalte pass (MA-3), SELECT claim_token_hash aus
+            vpn_connections, SELECT aus einer Tabelle settings_*. Probe:
+            Ein INSERT in radpostauth ohne pass gelingt, pass ist danach
+            leer.
 
   T-SQL-03  [D] Auth-Split-Integritaet. [SQL-09, SQL-10]
             Jede L2TP_IPSEC-Connection hat genau 1 Row in
@@ -103,21 +106,36 @@ ist der Host laut BASE-005 (Einzelserver).
             INSERT, UPDATE oder DELETE nur dort, wo die Registry eine
             begruendete Ausnahme fuehrt (BASE-000_010 §2.3). Kein Zugang
             ausser system_schema und system_backup hat ein
-            datenbankweites Recht.
+            datenbankweites Recht. UEBERGANG (BASE-000_010 §2.7): Solange
+            die Namen der system_<komp> offen sind, ist jedes Konto der
+            Form system_*, das kein Owner benannt hat, ein Befund.
 
   T-SQL-09  [D] Geheimnisspalten. [SQL-12]
-            Fuer jede Spalte der Liste BASE-000_010 §2.6 die Zugaenge
-            mit Lesezugriff ermitteln (Tabellen-, Spalten- und
-            Sichtrechte): genau die dort genannten Leser, je ueber ein
-            Spaltenrecht oder eine Sicht, dazu system_schema und
-            system_backup; webpanel und der allgemeine Zugang system
-            keiner. Gegenproben: Als system scheitern UPDATE ... SET
-            c = c und UPDATE ... WHERE c = ... an einer Geheimnisspalte c
-            (Schreiben ohne Lesen, ZG-4); als webpanel scheitert SELECT
-            claim_token_hash. [K] Die Liste wird mit den Schemata der
-            Owner abgeglichen: Jede Spalte mit einem Passwort, einem
+            Fuer jede Spalte der Liste BASE-000_010 §2.6, die im Schema
+            steht (ZIEL ab ihrer Anlage, BEDINGT als geheim), die
+            Zugaenge mit Lesezugriff ermitteln: Tabellen-, Spalten- und
+            Sichtrechte, dazu Routinen, Trigger und Ereignisse, deren
+            Text die Spalte nennt (information_schema.routines,
+            .triggers, .events), mit Definierer und Inhabern von
+            EXECUTE. Erwartet: genau die dort genannten Leser, dazu
+            system_schema und system_backup; webpanel und der allgemeine
+            Zugang system keiner. Gegenproben als system an einer
+            Geheimnisspalte c (Schreiben ohne Lesen, ZG-4, MA-2):
+            UPDATE ... SET c = c, UPDATE ... WHERE c = ..., INSERT ...
+            RETURNING c, DELETE ... RETURNING c und INSERT ... ON
+            DUPLICATE KEY UPDATE c = c scheitern; als webpanel scheitert
+            SELECT claim_token_hash. Abnahme auf einem Testsystem: Eine
+            Routine mit EXECUTE fuer system, die c zurueckgibt, und ein
+            Trigger, der c in eine andere Tabelle schreibt, werden
+            gemeldet. [K] Die Liste wird mit den Schemata der Owner
+            abgeglichen: Jede Spalte mit einem Passwort, einem
             Schluessel, einem Code, einem Token oder einem Hash ist
-            eingeordnet. Sicherung und Server-Protokolle: T-SQL-20.
+            eingeordnet; eine Spalte der Liste ohne Schema-Fundstelle
+            ist als ZIEL gekennzeichnet und beantragt; eine BEDINGTE
+            Spalte wird als geheim geprueft, bis ihr Owner die Bedingung
+            im Schema festlegt (claim_token_hash: Entropie, BASE-010).
+            Keine Tabelle, Sicht und kein Trigger-Ziel fuehrt eine Kopie
+            (ZG-4 KOPIEN). Sicherung und Server-Protokolle: T-SQL-20.
 
   T-SQL-10  [D] Keine Strukturrechte im Betrieb. [SQL-13]
             SHOW GRANTS fuer alle Konten der Kontoliste ausser
@@ -127,9 +145,12 @@ ist der Host laut BASE-005 (Einzelserver).
             kein CREATE, ALTER, DROP, INDEX, REFERENCES, TRIGGER, CREATE
             VIEW, CREATE ROUTINE, ALTER ROUTINE, EVENT, CREATE USER, SET
             USER, GRANT OPTION, FILE, PROCESS, SUPER. system_schema hat
-            genau die Rechte nach BASE-000_010 ZG-5. Verwahrung von
-            system_schema und Definierer: T-SQL-18; Gegenproben:
-            T-SQL-19.
+            genau die Rechte nach BASE-000_010 ZG-5 (SET USER, kein
+            CREATE USER). Gegenproben als system_schema (Testsystem):
+            CREATE USER, ALTER USER an root und ein GRANT an ein Konto,
+            das es nicht gibt, scheitern (MA-5). Verwahrung von
+            system_schema und Definierer: T-SQL-18; Gegenproben der
+            uebrigen Konten: T-SQL-19.
 
   T-SQL-11  [L] Verbindungsregeln. [SQL-14]
             Je Dienst nach dem Verbinden lesen: @@session.time_zone =
@@ -168,10 +189,15 @@ ist der Host laut BASE-005 (Einzelserver).
             Ereignisse) zeigt keine Abweichung. Auf einem Testsystem
             wird eine von Hand angelegte Spalte als Drift erkannt.
             Stand-Faelle: Buch fehlt: 0; Buch leer: 0; eine Zeile FAILED
-            oder RUNNING: UNBESTIMMT; eine Luecke: UNBESTIMMT.
+            oder RUNNING: UNBESTIMMT; eine Luecke: UNBESTIMMT. Derselbe
+            Abgleich ist der Schritt PRUEFEN des Einspielablaufs
+            (BASE-000_010 SS-3 f), gegen die mit den Migrationen
+            ausgelieferte Beschreibung des Soll-Schemas.
 
   T-SQL-14  [L] Schema-Abweichung fuehrt zu keinem Betrieb. [SQL-17]
-            Testsystem, fuer jeden Dienst der Liste in ANF-SQL-09: Stand
+            Testsystem, fuer jeden Dienst und Lauf, der sich mit einem
+            Konto der Kontoliste verbindet (BASE-000_010 SS-5; ausser
+            Einspielablauf, Wiederherstellung und Sicherungslauf): Stand
             niedriger als das Soll, hoeher (gewollt: kein Rueckweg eines
             einzelnen Dienstes, SS-5), UNBESTIMMT (eine Zeile RUNNING
             oder FAILED), Buch fehlt. Der Dienst nimmt beim Start und nach
@@ -180,8 +206,12 @@ ist der Host laut BASE-005 (Einzelserver).
             Owners ein: keine neue Anmeldung, bestehende Sitzungen
             eingefroren, kein Schreiben, keine Standardwerte; er meldet
             SCHEMA_MISMATCH (B052 DB_UNKNOWN). FreeRADIUS lehnt jede
-            Anmeldung ab, auch nach einem Wiederverbinden seines
-            SQL-Moduls. Nach der Wiederherstellung einer aelteren
+            Anmeldung ab, mit R_AUTH_BACKEND_SQL_FAIL und dem Detail
+            SCHEMA_MISMATCH, ohne Ban-Ereignis und nie mit
+            R_AUTH_UNKNOWN_IDENTITY, auch nach einem Wiederverbinden
+            seines SQL-Moduls; Accounting-Start, -Interim, -Stop und
+            Postauth schreiben keine Zeile. Nach der Wiederherstellung
+            einer aelteren
             Sicherung nimmt kein Dienst mit dem neueren Soll den Betrieb
             auf. Nach der Korrektur nimmt er den Betrieb wieder auf.
 
@@ -207,23 +237,38 @@ ist der Host laut BASE-005 (Einzelserver).
             KV-2 geprueft (BASE-000_000 Abschnitt 3.1).
 
   T-SQL-17  [L] Einspielablauf und Fehlerweg. [SQL-16]
-            Testsystem: (a) leere Datenbank: Version 1 legt das Buch an
-            und steht danach mit SUCCESS darin; (b) eine Migration
-            scheitert: FAILED, Stand UNBESTIMMT; die Wiederholung mit
-            berichtigtem Skript fuehrt zu attempt 2, neuer checksum und
-            SUCCESS, der Stand rueckt vor; (c) Abbruch des Ablaufs oder
-            seiner Verbindung waehrend einer Migration: Die Zeile bleibt
-            RUNNING, der Ablauf setzt nicht fort; der naechste setzt sie
-            auf FAILED und wiederholt sie; (d) eine hoehere Version vor
-            der gescheiterten wird abgewiesen; (e) ein zweiter
-            gleichzeitiger Ablauf bekommt die Sperre nicht und aendert
-            nichts; (f) eine Zeile mit SUCCESS aendert kein Ablauf;
-            (g) Zuruecksetzen: Die letzte Sicherung mit bestimmtem Stand
-            wird wiederhergestellt, eine mit Stand UNBESTIMMT
-            abgewiesen; die Wiederholung endet mit SUCCESS; (h) ein von
-            Hand verfaelschtes Buch (Luecke; FAILED unter SUCCESS): Der
-            Ablauf spielt nichts ein und endet. Vor und nach jedem Fall
-            ist system_schema gesperrt.
+            Testsystem: (a) leere Datenbank: Es wird keine Sicherung
+            verlangt; Version 1 legt das Buch an und steht danach mit
+            SUCCESS darin; scheitert sie, fuehren Wiederholen und
+            Neuanlage (SS-4) heraus; (b) eine Migration scheitert:
+            FAILED, Stand UNBESTIMMT; die Wiederholung mit berichtigtem
+            Skript fuehrt zu attempt 2, neuer checksum und SUCCESS, der
+            Stand rueckt vor; (c) Abbruch des Ablaufs oder seiner
+            Verbindung waehrend einer Migration: Die Zeile bleibt
+            RUNNING, der Ablauf setzt nicht fort; SHOW CREATE USER zeigt
+            fuer system_schema ACCOUNT LOCK (MA-6); der naechste Ablauf
+            setzt die Zeile auf FAILED und wiederholt sie; (d) eine
+            hoehere Version vor der gescheiterten wird abgewiesen; (e) ein
+            zweiter gleichzeitiger Ablauf bekommt die Sperre nicht und
+            aendert nichts (MA-7); (f) eine Zeile mit SUCCESS aendert kein
+            Ablauf; (g) Zuruecksetzen: Die letzte Sicherung mit
+            bestimmtem Stand wird wiederhergestellt, eine mit Stand
+            UNBESTIMMT abgewiesen; die Wiederholung endet mit SUCCESS;
+            nach mehreren gescheiterten Ablaeufen nacheinander bei
+            kleinster Aufbewahrung ist diese Sicherung noch da
+            (Mindestregel, §2.6); (h) Drift: ein von Hand verfaelschtes
+            Buch (Luecke; FAILED unter SUCCESS; eine von Hand
+            eingetragene SUCCESS-Zeile fuer eine nie eingespielte
+            Version mit Strukturaenderung), das Skript einer
+            SUCCESS-Version nachtraeglich geaendert, eine von Hand
+            angelegte Spalte: Der Ablauf spielt nichts ein und endet
+            (SS-3 d, f); (i) Abbruch zwischen Entsperren und Verbinden:
+            Der naechste Ablauf sperrt system_schema in seinem ersten
+            Schritt, ebenso die Plattform bei ihrem Start; (j) eine
+            Wiederherstellung, deren Laden der Daten abbricht: PRUEFEN
+            meldet es, die Dienste bleiben angehalten. Vor jedem Fall
+            ist system_schema gesperrt, nach jedem Fall ausser (i)
+            ebenfalls.
 
   T-SQL-18  [D] Definierer und Verwahrung von system_schema. [SQL-13]
             information_schema.views, .routines, .triggers und .events,
@@ -232,9 +277,10 @@ ist der Host laut BASE-005 (Einzelserver).
             system_schema, kein Konto der Installation (root, mysql,
             mariadb.sys) und kein Konto ausserhalb der Liste.
             system_schema: Host localhost; ausserhalb eines
-            Einspielablaufs zeigt SHOW CREATE USER ACCOUNT LOCK, und eine
-            Anmeldung scheitert. Die Datei mit seinen Zugangsdaten
-            gehoert root und hat die Rechte 0600.
+            Einspielablaufs und in ihm ab dem Verbinden zeigt SHOW CREATE
+            USER ACCOUNT LOCK, und eine neue Anmeldung scheitert (MA-6).
+            Die Datei mit seinen Zugangsdaten gehoert root und hat die
+            Rechte 0600.
 
   T-SQL-19  [D] Gegenproben je Konto. [SQL-11, SQL-13]
             Je Konto der Kontoliste ein Verstoss, der scheitern muss:
@@ -250,17 +296,23 @@ ist der Host laut BASE-005 (Einzelserver).
             system_backup hat SELECT an den Tabellen von
             retrotunnel_main_db und sonst kein Recht (kein TRIGGER,
             EVENT, SHOW VIEW, PROCESS). Eine Sicherung laeuft mit diesem
-            Zugang durch; die Wiederherstellung (Migrationen bis zum
-            Stand der Sicherung, danach die Daten) ergibt das Schema
-            nach T-SQL-13 und dieselben Daten. Die Sicherungsdatei ist
-            verschluesselt und nur fuer root lesbar; die Datei mit den
-            Zugangsdaten von system_backup gehoert root und hat die
-            Rechte 0600. Server:
+            Zugang durch (MA-8) und nennt die Zahl der Zeilen je
+            Tabelle. Die Wiederherstellung auf einem leeren Server (die
+            Plattform legt die Konten an, die Migrationen bis zum Stand
+            der Sicherung setzen Schema und Rechte, danach die Daten)
+            ergibt das Schema nach T-SQL-13 und dieselben Daten; danach
+            bestehen T-SQL-08, T-SQL-10 und T-SQL-19. Die Sicherungsdatei
+            ist verschluesselt und nur fuer root lesbar; die Datei mit
+            den Zugangsdaten von system_backup gehoert root und hat die
+            Rechte 0600. Aufbewahrung: Sicherungen und ein
+            eingeschaltetes Binaerprotokoll halten die Werte der
+            Plattform ein (BASE-005), Sicherungen dazu die Mindestregel
+            (BASE-000_010 §2.6). Server:
             general_log, slow_query_log und innodb_print_all_deadlocks
             sind OFF, performance_schema ist OFF oder ohne Verlaeufe der
-            Anweisungen; ist log_bin an, sind die Dateien nur fuer root
-            lesbar und ihre Aufbewahrung ist begrenzt. Probe: Nach dem
-            Anlegen einer Test-Verbindung steht ihr Test-Passwort im
-            Klartext weder in der entschluesselten Sicherung noch in
-            einem Protokoll des Servers.
+            Anweisungen (MA-10); ist log_bin an, sind die Dateien nur fuer
+            root lesbar (MA-9). Probe: Nach dem Anlegen einer
+            Test-Verbindung steht ihr Test-Passwort im Klartext weder in
+            der entschluesselten Sicherung noch in einem Protokoll des
+            Servers.
 ================================================================================
