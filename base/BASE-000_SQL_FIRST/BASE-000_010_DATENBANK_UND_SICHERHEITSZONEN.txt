@@ -9,7 +9,8 @@ STATUS: ACTIVE
 ================================================================================
 
   Datenbankname: retrotunnel_main_db
-  Engine: MariaDB 11.8+
+  Engine: MariaDB 11.8+; jede Tabelle mit der Speicher-Engine InnoDB
+  (Transaktionen, Fremdschluessel, Schnappschuss der Sicherung, §2.6)
   Charset: utf8mb4
   Collation (Standard): utf8mb4_unicode_ci (Ausnahmen: 1a, KO-2)
   MIGRATION: Der bisherige Server verwendet "retrowork_vpn" als
@@ -74,14 +75,17 @@ STATUS: ACTIVE
         STRICT_TRANS_TABLES, ERROR_FOR_DIVISION_BY_ZERO,
         NO_ENGINE_SUBSTITUTION und NO_AUTO_CREATE_USER. Ein ungueltiger
         oder abgeschnittener Wert ist ein Fehler, kein stiller
-        Ersatzwert, und ein GRANT legt kein Konto an (Annahme MA-5, §6).
-        Die Plattform setzt den Modus als Standard des Servers
-        (ANF-SQL-02 c); so gilt er auch fuer die Verbindung von
-        system_schema.
+        Ersatzwert, und ein GRANT ohne Passwort legt kein Konto an. Dass
+        system_schema gar kein Konto anlegen kann, traegt sein fehlendes
+        Recht CREATE USER (ZG-5; Annahme MA-5, §6). Die Plattform setzt
+        den Modus als Standard des Servers (ANF-SQL-02 c); so gilt er
+        auch fuer die Verbindung von system_schema.
   VR-4  ZEICHENSATZ: utf8mb4 fuer die Verbindung.
   VR-1 und VR-2 stammen aus dem Sitzungskern (BASE-070_070 U-6, U-7) und
-  gelten hier fuer alle Dienste. Die Server-Einstellungen, die diese
-  Werte vorgeben, gehoeren zur Plattform (BASE-005; ANF-SQL-02).
+  gelten hier fuer alle Dienste. Der Sicherungslauf ist kein Dienst: Er
+  liest abweichend von VR-2 in einem Schnappschuss (§2.6). Die
+  Server-Einstellungen, die diese Werte vorgeben, gehoeren zur Plattform
+  (BASE-005; ANF-SQL-02).
 
 1c) KERN UND VERLAUF (Zuschnitt der Tabellen)
 
@@ -202,13 +206,13 @@ STATUS: ACTIVE
         ALTER, DROP, INDEX, REFERENCES, TRIGGER, CREATE VIEW, CREATE
         ROUTINE, ALTER ROUTINE, EVENT, GRANT, REVOKE) fuehrt allein der
         Zugang system_schema aus, im Einspielablauf (§5, SS-3);
-        ausgenommen sind allein die Schritte der Plattform als root nach
-        §2.7 ROOT (Einrichtung; Entzug und Ruecksetzen der Rechte vor
-        dem Leeren, SS-7 W3; Ruecknahme einer Drift auf Entscheidung des
-        Betreibers, SS-4). system_schema haelt dafuer alle Rechte an
-        retrotunnel_main_db mit GRANT OPTION (weitergeben kann er nur,
-        was er selbst hat) und das globale
-        Recht SET USER (Definierer, ZG-3), sonst kein globales Recht,
+        ausgenommen sind allein die Schritte der Plattform als root, die
+        §2.7 ROOT abschliessend nennt (Einrichtung; Entzug der Rechte vor
+        dem Leeren, SS-7 W3; Angleichen der Konten an den Stand;
+        Ruecknahme einer Drift auf Entscheidung des Betreibers, SS-4).
+        system_schema haelt dafuer alle Rechte an retrotunnel_main_db mit
+        GRANT OPTION (weitergeben kann er nur, was er selbst hat) und das
+        globale Recht SET USER (Definierer, ZG-3), sonst kein globales Recht,
         auch nicht CREATE USER: Konten legt die Plattform an (§2.7
         ENTSTEHUNG DER KONTEN). Damit ist er faktisch Vollzugriff auf die
         Datenbank: Er liest jede Geheimnisspalte (Ausnahme von ZG-4).
@@ -352,18 +356,19 @@ STATUS: ACTIVE
                  (§2.7), bevor der Zugang entsteht.
   system_schema  Nur Einspielung (§5): Struktur- und Rechteaenderungen,
                  Migrationsbuch. Kein Betriebszugang; Umfang ZG-5.
-                 VERWAHRUNG: Host localhost; ausserhalb des
-                 Einspielablaufs gesperrt (ACCOUNT LOCK). Der Ablauf
-                 sperrt ihn als ersten Schritt (falls ein frueherer ihn
-                 offen liess), entsperrt ihn als root, verbindet sich
-                 und sperrt ihn sofort wieder; die bestehende Verbindung
-                 bleibt dabei bestehen (Annahme MA-6). Anmeldbar ist er
-                 so nur zwischen Entsperren und Verbinden; bricht der
-                 Ablauf dort ab, sperrt ihn der naechste Ablauf in
-                 seinem ersten Schritt oder die Plattform bei ihrem
-                 Start (ANF-SQL-02 a). Seine Zugangsdaten liegen in
-                 einer Datei, die nur root lesen kann (0600, root:root);
-                 kein Dienst liest sie.
+                 VERWAHRUNG: Host localhost; ausserhalb des Einspielablaufs
+                 gesperrt (ACCOUNT LOCK). Der Ablauf prueft in seinem ersten
+                 Schritt als root, dass die Sperre frei ist und die Rechte des
+                 Kontos ZG-5 gleichen (sonst endet er ohne Aenderung; SS-3,
+                 Schritt 1), sperrt ihn (falls ein frueherer ihn offen liess),
+                 entsperrt ihn, verbindet sich und sperrt ihn sofort wieder; die
+                 bestehende Verbindung bleibt dabei bestehen (Annahme MA-6) und
+                 arbeitet mit genau den Rechten nach ZG-5 (Annahme MA-16).
+                 Anmeldbar ist er nur zwischen Entsperren und Verbinden; bricht
+                 der Ablauf dort ab, sperrt ihn der naechste Ablauf in seinem
+                 ersten Schritt oder die Plattform bei ihrem Start
+                 (ANF-SQL-02 a). Seine Zugangsdaten liegen in einer Datei, die
+                 nur root lesen kann (0600, root:root); kein Dienst liest sie.
                  WARUM EIN EIGENES KONTO: Ein Migrationsskript laeuft so
                  mit den Rechten an einer Datenbank statt mit allen
                  Rechten des Servers; ein Fehler im Skript (andere
@@ -475,29 +480,37 @@ STATUS: ACTIVE
   laeuft allein ueber den Zugang system_backup: SELECT an allen
   Tabellen von retrotunnel_main_db (Ausnahme von ZG-4), sonst kein
   Recht - kein TRIGGER, EVENT, SHOW VIEW, PROCESS und kein Schreiben.
-  Gesichert werden die Daten aller Tabellen, mit der Zahl der Zeilen je
-  Tabelle; das Buch in der Sicherung nennt ihren Stand. Struktur,
-  Sichten, Routinen, Trigger, Ereignisse und Rechte stellt die
-  Wiederherstellung aus den Migrationen her (SS-7); Konten stehen nicht
-  in der Sicherung, sie legt die Plattform an (§2.7). Ein reiner
-  Datendump mit konsistenter Lesung braucht nur SELECT (Annahme MA-8);
-  die Befehlszeile legt der Owner der Sicherung fest (T-SQL-20). Die
-  Sicherung ist verschluesselt (BASE-005 PF-14, T-PF-18) und nur fuer
-  root lesbar. Verfahren und Ablauf: MOD-008; bis es das Modul gibt,
-  BASE-005 (ANF-SQL-02 g).
+  INHALT: die Daten aller Tabellen samt Buch (es nennt ihren Stand) und
+  die Zahl der Zeilen je Tabelle; die Marke GEPRUEFT (unten) fuehrt der
+  Sicherungslauf neben der Datei. Struktur, Sichten, Routinen, Trigger,
+  Ereignisse und Rechte stellt die Wiederherstellung aus den Migrationen
+  her (SS-7); Konten stehen nicht in der Sicherung, sie legt die
+  Plattform an (§2.7). SCHNAPPSCHUSS: Die Sicherung liest alle Tabellen
+  in einer Transaktion mit konsistentem Schnappschuss; ihre Sitzung
+  setzt dafuer REPEATABLE READ (START TRANSACTION WITH CONSISTENT
+  SNAPSHOT; abweichend von VR-2, das fuer Dienste gilt). So zeigt sie
+  den Stand eines Zeitpunkts, auch waehrend die Dienste schreiben, und
+  braucht nur SELECT (Annahme MA-8); die Befehlszeile legt der Owner der
+  Sicherung fest (T-SQL-20). Die Sicherung ist verschluesselt (BASE-005
+  PF-14, T-PF-18) und nur fuer root lesbar. Verfahren und Ablauf:
+  MOD-008; bis es das Modul gibt, BASE-005 (ANF-SQL-02 g).
   SPERRE UND MARKE: Ein planmaessiger Sicherungslauf nimmt zuerst die Sperre
   GET_LOCK('retrotunnel_schema') ohne zu warten, auf der Verbindung von
   system_backup, und haelt sie bis zu seinem Ende (SS-3 a; Annahme MA-7).
-  Bekommt er sie nicht, laeuft ein Einspielablauf oder eine Ruecknahme von Hand
-  (SS-4), und er sichert diesmal nicht (die Plattform holt es nach). So laeuft
-  keine Sicherung waehrend einer Strukturaenderung (MA-8). Vor dem Sichern
-  laesst er PRUEFEN laufen (SS-3 f, als root). Ist der Stand bestimmt und
-  groesser als 0 und besteht PRUEFEN, bekommt die Sicherung die Marke GEPRUEFT;
-  bei Stand 0 sichert er nicht; sonst bleibt die Sicherung ohne Marke, und die
-  Plattform meldet die Abweichung (SS-3 f). Die Sicherung eines Einspielablaufs
-  (SS-3, Schritt 5) laeuft unter dessen Sperre, nach dessen PRUEFEN, und bekommt
-  die Marke ebenso. Wiederhergestellt wird nur eine Sicherung mit der Marke
-  (SS-7 W1).
+  Bekommt er sie nicht, haelt sie ein anderer Ablauf nach SS-3 a, und er
+  sichert diesmal nicht (die Plattform holt es nach). So laeuft keine
+  Sicherung waehrend einer Strukturaenderung (MA-8). Vor dem Sichern laesst
+  er PRUEFEN laufen (SS-3 f, als root). Ist der Stand bestimmt und groesser
+  als 0 und besteht PRUEFEN, bekommt die Sicherung die Marke GEPRUEFT; bei
+  Stand 0 sichert er nicht; sonst bleibt die Sicherung ohne Marke, und die
+  Plattform meldet die Abweichung (SS-3 f). Die Sicherung eines
+  Einspielablaufs (SS-3, Schritt 5) laeuft unter dessen Sperre, nach dessen
+  PRUEFEN, und bekommt die Marke ebenso; die Sicherung vor einer Ruecknahme
+  von Hand laeuft unter deren Sperre und bleibt ohne Marke (SS-4).
+  Wiederhergestellt wird nur eine Sicherung mit der Marke (SS-7 W1). Die
+  Marke sagt: Stand bestimmt und PRUEFEN bestanden; ob sich die Sicherung
+  laden laesst, zeigt erst die Wiederherstellungsprobe (BASE-005_095
+  T-PF-18).
   AUFBEWAHRUNG: Die Werte (Dauer und Zahl der Sicherungen; ebenso fuer
   ein eingeschaltetes Binaerprotokoll) fuehrt die Plattform (BASE-005,
   spaeter MOD-008); T-SQL-20 prueft gegen sie. Mindestregel: Die zwei
@@ -545,30 +558,48 @@ STATUS: ACTIVE
                     unten); von keinem
                     Betriebsdienst benutzt
   Dazu die Konten der Installation (Annahme MA-11, Debian-Standard): root
-  und mysql melden sich nur ueber den Socket des Servers an
-  (unix_socket, ohne Passwort), mariadb.sys ist gesperrt und Definierer
-  der Systemsichten. Weitere Konten gibt es nicht, auch kein anonymes,
-  keines mit Host '%', keine Rolle und kein Recht an PUBLIC.
+  und mysql melden sich nur ueber den Socket des Servers an (unix_socket,
+  ohne nutzbares Passwort), mariadb.sys ist gesperrt und Definierer der
+  Systemsichten. Weitere Konten gibt es nicht, auch kein anonymes, keines
+  mit Host '%', keine Rolle und kein Recht an PUBLIC (Annahme MA-15).
   ROOT: Ihn benutzen allein Ablaeufe der Plattform, nie ein
-  Betriebsdienst, und nur fuer diese Schritte:
-    a) Einrichtung: die leere Datenbank retrotunnel_main_db anlegen, die
-       Konten anlegen (ENTSTEHUNG, unten) und system_schema seine Rechte
-       nach ZG-5 erteilen;
-    b) system_schema ent- und sperren (§2.4);
+  Betriebsdienst, und nur fuer diese Schritte (abschliessend; jeder
+  andere Schritt von root an der Datenbank oder an Konten ist Drift):
+    a) Einrichtung auf einem neuen Server: die leere Datenbank
+       retrotunnel_main_db mit Zeichensatz und Kollation nach §1
+       anlegen, die Konten anlegen (ENTSTEHUNG, unten) und system_schema
+       seine Rechte nach ZG-5 erteilen;
+    b) vor jeder Anmeldung von system_schema dessen Rechte gegen ZG-5
+       lesen und das Konto ent- und sperren (§2.4; SS-3, Schritt 1);
     c) PRUEFEN, nur lesend (SS-3 f): im Einspielablauf, beim Start der
-       Plattform und vor jeder planmaessigen Sicherung (§2.6);
-    d) in einer Wiederherstellung und einer Neuanlage den Konten ihre
-       Rechte entziehen und die von system_schema auf ZG-5 setzen (SS-7
-       W3, SS-4);
+       Plattform, vor jeder planmaessigen Sicherung (§2.6) und
+       planmaessig mindestens taeglich;
+    d) in einer Wiederherstellung und einer Neuanlage Rechte entziehen und
+       jede Rolle loeschen, wie SS-7 W3 es nennt (allen Konten ausser
+       system_schema, auch PUBLIC; SS-4);
     e) eine Drift in Struktur oder Rechten zuruecknehmen, allein auf
-       Entscheidung des Betreibers (SS-4).
-  Nur a), d) und e) aendern Struktur oder Rechte; sie sind die Ausnahmen
-  in ZG-5 und SQL-13. Die Schritte von root sind nicht an den
-  Schema-Stand gebunden (SS-5).
-  UEBERGANG: Abschliessend ist die Liste, sobald die Owner die Namen der
-  system_<komp> festgelegt haben. Bis dahin prueft T-SQL-08 die festen
-  Konten, und jedes Konto der Form system_*, das kein Owner benannt hat,
-  ist ein Befund.
+       Entscheidung des Betreibers (SS-4);
+    f) die Konten an den Stand angleichen, im Einspielablauf unter der
+       Sperre (ANGLEICHEN, unten);
+    g) im Einspielablauf nach dem Anhalten der Dienste jede uebrige
+       Verbindung beenden, ausser denen der Konten der Installation und
+       der des Ablaufs (SS-3, Schritt 3);
+    h) die Zugangsdaten eines Kontos der Kontoliste erneuern (ALTER
+       USER; BASE-005_060 Abschnitt 4), unter der Sperre (SS-3 a).
+  Nur a), d), e) und f) aendern Struktur, Rechte oder den Bestand der Konten;
+  sie sind die Ausnahmen in ZG-5 und SQL-13. b) aendert allein die Sperre von
+  system_schema, h) allein Zugangsdaten; beides vergleicht PRUEFEN nicht. Die
+  Schritte von root sind nicht an den Schema-Stand gebunden (SS-5). Die Pflege
+  der Installation (Paket-Aktualisierung, mariadb-upgrade) ist keiner dieser
+  Schritte; sie gehoert zur Plattform (BASE-005) und darf nichts aendern, was
+  die BESCHREIBUNG DES SOLL fuehrt (SS-3 f); eine Abweichung danach meldet
+  PRUEFEN. Jeden Schritt von root zeichnet die Plattform auf (Zeitpunkt,
+  Schritt, Anlass, Ergebnis; bei e) die Entscheidung des Betreibers;
+  ANF-SQL-02 a).
+  UEBERGANG: Abschliessend ist die Kontoliste, sobald die Owner die
+  Namen der system_<komp> festgelegt haben. Bis dahin prueft T-SQL-08
+  die festen Konten, und jedes Konto der Form system_*, das kein Owner
+  benannt hat, ist ein Befund.
   VORGESEHENE ZUGAENGE OHNE NAMEN (heute bekannt, nicht abschliessend;
   die Namen legen die Owner fest, bis dahin offen):
     Reveal-Helfer                        BASE-110 (ANF-SQL-07 b)
@@ -599,10 +630,21 @@ STATUS: ACTIVE
   Secret-Inventar zur Laufzeit; kein Geheimnis steht in einem
   Migrationsskript. Die Migrationen setzen nur GRANT und REVOKE an
   diese Konten; ein GRANT an ein Konto, das es nicht gibt, scheitert,
-  weil system_schema kein CREATE USER hat und der SQL-Modus das stille
-  Anlegen ausschliesst (VR-3, Annahme MA-5). Auf einem neuen Server geht
-  die Einrichtung (ROOT a) jeder Wiederherstellung voraus (SS-7;
-  ANF-SQL-02 a; T-SQL-20).
+  weil system_schema kein CREATE USER hat (ZG-5, Annahme MA-5). Auf
+  einem neuen Server geht die Einrichtung (ROOT a) jeder
+  Wiederherstellung voraus (SS-7; ANF-SQL-02 a; T-SQL-20).
+  ANGLEICHEN (ROOT f): Im Einspielablauf legt root nach dem Sichern (SS-3,
+  Schritt 5) und vor dem Einspielen (in einer Wiederherstellung vor W4) jedes
+  Konto der Kontoliste an, das fehlt, und jedes, dem die BESCHREIBUNG DES SOLL
+  (SS-3 f) eines einzuspielenden Stands ein Recht gibt; fuehrt die Kontoliste
+  ein solches Konto nicht mehr (Wiederherstellung eines aelteren Stands), legt
+  er es gesperrt und ohne nutzbares Passwort an. Nach dem Einspielen, vor
+  PRUEFEN (Schritt 7), entfernt root jedes Konto, das die Plattform angelegt hat
+  (laut ihrer Aufzeichnung, ROOT oben) und das weder die Kontoliste fuehrt noch
+  die BESCHREIBUNG des erreichten Stands nennt. Ein Konto, das weder die
+  Kontoliste fuehrt noch die Plattform angelegt hat noch zur Installation
+  gehoert, ist Drift und bleibt der Entscheidung des Betreibers (T-SQL-08);
+  seine Rechte entzieht eine Wiederherstellung (SS-7 W3).
 
 ================================================================================
 3) PREFIX-ALLOWLIST (kanonisch)
@@ -727,22 +769,33 @@ STATUS: ACTIVE
         alle uebrigen Zeilen SUCCESS haben.
   SS-3  EINSPIELABLAUF: allein ueber den Zugang system_schema, bei
         angehaltenen Diensten - allen mit einer Verbindung zur Datenbank,
-        auch den nur lesenden. Die Plattform fuehrt ihn in dieser
-        Reihenfolge aus: (1) system_schema sperren (falls ein frueherer
-        Ablauf ihn offen liess), entsperren, verbinden und sofort wieder
-        sperren (§2.4); (2) auf dieser Verbindung die Sperre nehmen (a);
-        (3) die Dienste anhalten; (4) PRUEFEN (f) - weicht etwas ab,
-        endet der Ablauf, ausser er ist eine Wiederherstellung (SS-7)
-        oder Neuanlage (SS-4);
+        auch den nur lesenden - und ohne Laeufe. Die Plattform fuehrt ihn
+        in dieser Reihenfolge aus und startet hoechstens einen zugleich:
+        (1) Vorpruefung als root: Haelt eine Verbindung die Sperre (a;
+        IS_USED_LOCK, Annahme MA-7), wartet der Ablauf hoechstens die
+        Wartezeit und endet sonst ohne Aenderung; gleichen die Rechte
+        von system_schema nicht ZG-5, endet er ohne Aenderung (Drift,
+        heraus fuehrt die Ruecknahme von Hand, SS-4). Dann system_schema
+        sperren (falls ein frueherer Ablauf ihn offen liess),
+        entsperren, verbinden und sofort wieder sperren (§2.4);
+        (2) auf dieser Verbindung die Sperre nehmen (a);
+        (3) die Dienste anhalten und die Zeitgeber, die Laeufe mit einem
+        Konto der Kontoliste starten (SS-5); danach beendet root jede
+        uebrige Verbindung ausser denen der Konten der Installation und
+        der des Ablaufs (§2.7 ROOT g; Annahme MA-16);
+        (4) PRUEFEN (f) - weicht etwas ab, endet der Ablauf, ausser er
+        ist eine Wiederherstellung (SS-7) oder Neuanlage (SS-4);
         (5) sichern, wenn der Stand bestimmt und groesser als 0 ist und
         PRUEFEN bestanden hat, mit der Marke GEPRUEFT (§2.6), sonst
-        nicht (bei Stand 0 gibt es nichts zu sichern); (6) einspielen (b
-        bis e), wiederherstellen (SS-7) oder neu anlegen (SS-4); (7)
-        PRUEFEN; (8) die Dienste starten. Ihn und den Dienst, der ihn
-        ausfuehrt, beschreibt BASE-005 (ANF-SQL-02 b). Er ist keine
-        Wartung nach B151 (dort bleibt die Datenbank erreichbar, und die
-        Dienste laufen eingeschraenkt weiter): Waehrend des Ablaufs ruhen
-        alle Dienste.
+        nicht (bei Stand 0 gibt es nichts zu sichern);
+        (6) einspielen (b bis e), wiederherstellen (SS-7) oder neu
+        anlegen (SS-4), davor und danach die Konten an den Stand
+        angleichen (§2.7 ANGLEICHEN);
+        (7) PRUEFEN; (8) die Dienste und Zeitgeber starten.
+        Ihn und den Dienst, der ihn ausfuehrt, beschreibt BASE-005
+        (ANF-SQL-02 b). Er ist keine Wartung nach B151 (dort bleibt die
+        Datenbank erreichbar, und die Dienste laufen eingeschraenkt
+        weiter): Waehrend des Ablaufs ruhen alle Dienste und Laeufe.
         Fuer das Buch gilt:
           a) Es laeuft hoechstens ein Einspielablauf; er nimmt die Sperre
              GET_LOCK('retrotunnel_schema') auf der Verbindung von
@@ -753,11 +806,13 @@ STATUS: ACTIVE
              jeder planmaessige Sicherungslauf (§2.6): Waehrend eines Ablaufs
              laeuft keine andere Sicherung, waehrend einer Sicherung kein
              Ablauf; die Sicherung des Ablaufs selbst (Schritt 5) laeuft unter
-             seiner Sperre; root nimmt sie auch fuer die Ruecknahme von Hand
-             (SS-4). Bricht die Verbindung ab, endet der Ablauf; er setzt nicht
-             auf einer neuen fort. Alle Schritte von system_schema laufen auf
-             dieser Verbindung, auch das Laden der Daten (SS-7 W5): Eine neue
-             Anmeldung scheitert an der Sperre des Kontos.
+             seiner Sperre. root nimmt sie auf seiner Verbindung fuer die
+             Ruecknahme von Hand (SS-4), den Start der Plattform und das
+             planmaessige PRUEFEN (f) und fuer das Erneuern von Zugangsdaten
+             (§2.7 ROOT h). Bricht die Verbindung ab, endet der Ablauf; er
+             setzt nicht auf einer neuen fort. Alle Schritte von system_schema
+             laufen auf dieser Verbindung, auch das Laden der Daten (SS-7
+             W5): Eine neue Anmeldung scheitert an der Sperre des Kontos.
           b) Version 1 legt zuerst das Buch an (steht es schon, etwa nach
              SS-7 W2, nicht) und traegt sich dann nach e) ein, bevor sie
              den Rest ihres Skripts ausfuehrt.
@@ -784,14 +839,18 @@ STATUS: ACTIVE
              Soll-Schema dieses Stands (Abgleich wie T-SQL-13, gegen die
              BESCHREIBUNG, unten). (3) Die Definierer folgen ZG-3. (4)
              Nach einer Wiederherstellung: Das Laden der Daten endete ohne
-             Fehler, und jede Tabelle ausser dem Buch hat so viele Zeilen,
-             wie die Sicherung nennt. (5) Ist der Stand bestimmt, gleichen
-             die Rechte von radius, webpanel, system, jedem
-             system_<komp>, system_backup und system_schema an
-             retrotunnel_main_db den Soll-Rechten dieses Stands
-             (BESCHREIBUNG; system_schema: ZG-5), und kein anderes Konto
-             hat dort ein Recht (ausgenommen die globalen Rechte von root
-             und mysql). Steht die Marke (SS-2), gilt c).
+             Fehler, jede Tabelle ausser dem Buch hat so viele Zeilen, wie
+             die Sicherung nennt, und keine Zeile verletzt einen
+             Fremdschluessel (je Fremdschluessel eine Abfrage nach Zeilen
+             ohne Gegenstueck). (5) Ist der Stand bestimmt, gleichen die
+             Rechte von radius, webpanel, system, jedem system_<komp>,
+             system_backup und system_schema den Soll-Rechten dieses
+             Stands (BESCHREIBUNG; system_schema: ZG-5); kein anderes
+             Konto hat ein Recht an retrotunnel_main_db, auch kein
+             globales, ausser den globalen Rechten von root und mysql
+             (mariadb.sys hat keines); es gibt keine Rolle, und PUBLIC hat
+             kein Recht (§2.7; Annahme MA-15). Steht die Marke (SS-2),
+             gilt c).
              PRUEFEN liest als root, nur lesend (§2.7 ROOT c): Trigger,
              Ereignisse und die Rechte anderer Konten zeigt der Server nur
              einem Konto mit den Rechten dafuer (Annahme MA-13), und
@@ -799,33 +858,60 @@ STATUS: ACTIVE
              Weicht etwas ab, ist es Drift: Der Ablauf spielt nichts
              (weiter) ein, meldet die Abweichung und endet; die Dienste
              bleiben angehalten, heraus fuehren das Zuruecksetzen oder die
-             Ruecknahme von Hand (SS-4). Dieselbe Pruefung macht die
-             Plattform bei ihrem Start: Weicht dort etwas ab oder ist der
-             Stand UNBESTIMMT, startet kein Dienst mit einer Verbindung zur
-             Datenbank, und die Plattform meldet SCHEMA_MISMATCH
-             (ANF-SQL-02 b, d). Ebenso jeder planmaessige Sicherungslauf
-             vor dem Sichern: Weicht etwas ab, bekommt die Sicherung die
+             Ruecknahme von Hand (SS-4).
+             START DER PLATTFORM: Dienste mit einer Verbindung zur
+             Datenbank und die Zeitgeber der Laeufe startet allein die
+             Plattform, bei ihrem Start oder in Schritt 8, nie die
+             Dienstverwaltung von sich aus (ANF-SQL-02 b). Bei ihrem Start
+             nimmt sie die Sperre (a) als root; haelt sie ein Ablauf,
+             wartet sie hoechstens eine Wartezeit, die sie festlegt, und
+             startet sonst nichts und meldet es. Unter der Sperre sperrt
+             sie system_schema, falls er offen ist (§2.4), macht PRUEFEN,
+             startet die Dienste und Zeitgeber und gibt die Sperre frei.
+             Weicht etwas ab oder ist der Stand UNBESTIMMT, startet sie
+             keinen Dienst mit einer Verbindung zur Datenbank und meldet
+             SCHEMA_MISMATCH (ANF-SQL-02 b, d). So startet nichts, solange
+             ein Ablauf die Sperre haelt, und was vor ihm gestartet ist,
+             haelt er in Schritt 3 an.
+             PLANMAESSIG: Jeder planmaessige Sicherungslauf macht PRUEFEN
+             vor dem Sichern (§2.6); unabhaengig davon laesst die
+             Plattform PRUEFEN mindestens taeglich laufen, unter der
+             Sperre (a), die sie dafuer ohne zu warten nimmt (bekommt sie
+             sie nicht, holt sie es nach, sobald die Sperre frei ist;
+             ANF-SQL-02 b). Weicht etwas ab, bekommt eine Sicherung die
              Marke GEPRUEFT nicht, und die Plattform meldet die
              Abweichung; die Dienste laufen weiter bis zum naechsten
              Ablauf oder Start, ob sie vorher anhalten, entscheidet der
              Betreiber (§2.6). Drift zwischen zwei Ablaeufen verlangt root
              (kein Betriebszugang hat ein Struktur- oder Rechterecht,
-             ZG-5); sie wird vor der naechsten planmaessigen Sicherung,
-             beim naechsten Ablauf oder Start bemerkt, nicht von den
-             Diensten, denn SS-5 liest nur das Buch. Grenze: Eine
-             Migration, die nur Daten aendert, hinterlaesst im Schema
-             keine Spur; ein von Hand eingetragenes SUCCESS fuer sie
-             erkennt allein (1), und nur bei falscher checksum.
+             ZG-5); sie wird spaetestens beim naechsten planmaessigen
+             PRUEFEN bemerkt, also binnen eines Tages, nicht von den
+             Diensten, denn SS-5 liest nur das Buch.
+             GRENZE: Eine Migration, die nur Daten aendert, hinterlaesst
+             im Schema keine Spur; ein von Hand eingetragenes SUCCESS fuer
+             sie erkennt allein (1), und nur bei falscher checksum. Was die
+             BESCHREIBUNG nicht fuehrt (Daten, Zaehlerstaende, Statistiken
+             der Tabellen), vergleicht PRUEFEN nicht.
              BESCHREIBUNG DES SOLL: Fuer jede Version entsteht sie, indem
              die Migrationen 1 bis zu ihr auf einer leeren Datenbank
-             laufen (die Konten bestehen) und das Ergebnis ausgelesen
-             wird: Tabellen, Spalten mit Typ, Kollation und NULL, Indizes,
-             Fremdschluessel, Sichten, Routinen, Trigger und Ereignisse je
-             mit Definierer, und die Rechte jedes Kontos an
-             retrotunnel_main_db. Sie wird mit den Migrationen
-             ausgeliefert und nie von Hand geaendert; Erzeugung und
-             Format: BASE-005 (ANF-SQL-02 b); T-SQL-13 prueft sie gegen
-             das Ergebnis.
+             laufen (eingerichtet nach §2.7 ROOT a, die Konten bestehen)
+             und das Ergebnis ausgelesen wird, abschliessend: Zeichensatz
+             und Kollation der Datenbank; je Gegenstand die vollstaendige
+             Definition, wie SHOW CREATE sie ausgibt - Tabelle (auch
+             Sequenz) mit Spalten, Standardwerten, Indizes,
+             Fremdschluesseln, CHECK, Engine und Zeilenformat, ohne den
+             Zaehlerstand AUTO_INCREMENT; Sicht, Routine, Trigger und
+             Ereignis mit Rumpf, Definierer, SQL SECURITY, Zeitplan und
+             Zustand -; die Rechte von radius, webpanel, system, jedem
+             system_<komp>, system_backup und system_schema, global und
+             an jeder Datenbank, wie SHOW GRANTS sie zeigt, ohne
+             Anmeldeangaben (kein Passworthash). Andere Arten von
+             Gegenstaenden legt keine Migration an; ein Ereignis ist
+             wiederkehrend und bleibt bestehen (ON COMPLETION PRESERVE),
+             sonst wiche es nach seinem Lauf vom Soll ab. Die
+             BESCHREIBUNG wird mit den Migrationen ausgeliefert und nie
+             von Hand geaendert; Erzeugung und Format: BASE-005
+             (ANF-SQL-02 b); T-SQL-13 prueft sie gegen das Ergebnis.
         Eine Wiederherstellung aus einer Sicherung ist ein
         Einspielablauf (SS-7).
   SS-4  FEHLERWEG: Strukturaenderungen sind in MariaDB nicht
@@ -855,28 +941,35 @@ STATUS: ACTIVE
             angehalten.
           NEUANLAGE: Nur wenn sich keine Sicherung mit der Marke GEPRUEFT
             laden laesst (keine besteht, etwa weil die erste Einspielung
-            gescheitert ist, oder jede scheitert), und nur auf
-            ausdrueckliche Entscheidung des Betreibers, nie durch eine
-            Automatik. Sie ist wie die Wiederherstellung ein
-            Einspielablauf (SS-3, Schritte 1 bis 5). Vorher nennt der
-            Ablauf jede Tabelle ausser dem Buch, die Zeilen hat, mit
-            ihrer Zahl; hat eine Zeilen, weist er die Neuanlage ab, ausser
-            der Betreiber bestaetigt ausdruecklich, dass diese Daten
-            verloren gehen. Nach einer gescheiterten ersten Einspielung
-            sind die Tabellen leer, denn keine Migration fuegt Stammdaten
-            ein (SS-6). Die Neuanlage setzt die Marke (SS-7 W2), leert die
-            Datenbank wie W3 und loescht zuletzt das Buch; der naechste
-            Ablauf beginnt bei Stand 0. Die Datenbank selbst bleibt
-            bestehen.
+            gescheitert ist, oder jede scheitert), und nur auf ausdrueckliche
+            Entscheidung des Betreibers, nie durch eine Automatik. Sie ist wie
+            die Wiederherstellung ein Einspielablauf (SS-3, Schritte 1 bis 5).
+            Vorher nennt der Ablauf jede Tabelle ausser dem Buch, die Zeilen
+            hat, mit ihrer Zahl; hat eine Zeilen, weist er die Neuanlage ab,
+            ausser der Betreiber bestaetigt ausdruecklich, dass diese Daten
+            verloren gehen. Nach einer gescheiterten ersten Einspielung sind die
+            Tabellen leer, denn keine Migration fuegt Stammdaten ein (SS-6). Die
+            Neuanlage setzt die Marke (SS-7 W2), leert die Datenbank wie W3 und
+            loescht zuletzt das Buch. Es folgen das Angleichen der Konten (§2.7
+            ANGLEICHEN) und die Schritte 7 (PRUEFEN auf Stand 0: die leere
+            Datenbank der Einrichtung, §2.7 ROOT a) und 8; kein Dienst arbeitet,
+            denn Stand 0 gleicht keinem Soll (SS-5). Der naechste Ablauf beginnt
+            bei Stand 0. Die Datenbank selbst bleibt bestehen.
         RUECKNAHME VON HAND: Eine Drift in Struktur oder Rechten (nicht
         im Buch) darf der Betreiber statt des Zuruecksetzens als root
         zuruecknehmen lassen (§2.7 ROOT e), bei angehaltenen Diensten und
-        unter der Sperre (SS-3 a), die root dafuer nimmt; behoben ist
-        sie, wenn PRUEFEN besteht. Sie ist selbst eine Aenderung von Hand
-        (SS-1) und deshalb allein seine Entscheidung; dafuer bleiben die
-        Daten seit der letzten Sicherung erhalten (verloren geht nur, was
-        in der zurueckgenommenen Struktur stand). Ein von Hand
-        veraendertes Buch nimmt allein das Zuruecksetzen zurueck (SS-2).
+        unter der Sperre (SS-3 a), die root dafuer nimmt. Davor sichert
+        die Plattform unter dieser Sperre, ohne Marke (§2.6): Die
+        Sicherung dient dem Nachsehen, nie als Quelle (W1). Behoben ist
+        die Drift, wenn PRUEFEN besteht. Zulaessig ist die Ruecknahme
+        auch, waehrend die Marke steht (SS-2); behoben ist die Drift dann
+        erst, wenn die naechste Wiederherstellung W6 besteht. Die
+        Ruecknahme ist selbst eine Aenderung von Hand (SS-1) und deshalb
+        allein seine Entscheidung; dafuer bleiben die Daten seit der
+        letzten Sicherung erhalten (verloren geht nur, was in der
+        zurueckgenommenen Struktur stand). Die Plattform zeichnet sie auf
+        (§2.7 ROOT). Ein von Hand veraendertes Buch nimmt allein das
+        Zuruecksetzen zurueck (SS-2).
   SS-5  Jeder Dienst und jeder Lauf, der sich mit einem Konto der
         Kontoliste (§2.7) verbindet, fuehrt in seiner ausgelieferten
         Fassung den Schema-Stand, fuer den er gebaut ist (Soll), und
@@ -932,10 +1025,13 @@ STATUS: ACTIVE
   SS-7  WIEDERHERSTELLUNG: eine Schrittfolge an dieser einen Stelle;
         §2.6, SS-3, SS-4 und ANF-SQL-02 g verweisen hierher. Sie ist ein
         Einspielablauf (SS-3, Schritte 1 bis 5): Er haelt die Sperre,
-        alle Dienste ruhen, system_schema ist verbunden und gesperrt.
-        Auf einem neuen Server geht die Einrichtung voraus (§2.7 ROOT
-        a). Anfangszustand: beliebig - leere Datenbank, Drift,
-        gescheiterte Migration, abgebrochene Wiederherstellung (Marke).
+        alle Dienste und Laeufe ruhen, keine fremde Verbindung besteht,
+        und system_schema ist mit den Rechten nach ZG-5 verbunden und
+        gesperrt. Auf einem neuen Server geht die Einrichtung voraus
+        (§2.7 ROOT a). Anfangszustand: beliebig - leere Datenbank,
+        Drift, gescheiterte Migration, abgebrochene Wiederherstellung
+        (Marke) -, nur die Rechte von system_schema gleichen ZG-5 (sonst
+        endet Schritt 1; heraus fuehrt die Ruecknahme von Hand, SS-4).
         Endzustand: Schema, Rechte und Daten der Sicherung bei deren
         Stand, PRUEFEN bestanden, Marke geloescht - oder die Marke steht,
         und der Stand ist UNBESTIMMT.
@@ -952,18 +1048,22 @@ STATUS: ACTIVE
               SS-2 an. Steht die Marke schon, erhoeht er attempt und setzt
               checksum und started_at neu. Ab hier ist der Stand
               UNBESTIMMT, bis W7.
-          W3  LEEREN: root entzieht jedem Konto ausser den Konten der
-              Installation und system_schema alle Rechte (REVOKE ALL
-              PRIVILEGES, GRANT OPTION), auch einem, das nicht in der
-              Kontoliste steht (Drift), und setzt die Rechte von
-              system_schema auf die nach ZG-5. Danach loescht
-              system_schema jede Sicht, Routine, jeden Trigger, jedes
-              Ereignis und jede Tabelle ausser dem Buch (mit
-              foreign_key_checks = 0 in seiner Sitzung) und im Buch jede
-              Zeile ausser der Marke. Die Rechte zuerst: Rechte an
-              Tabellen, Spalten und Routinen bleiben nach dem Loeschen
-              stehen und gaelten fuer einen gleichnamigen neuen
-              Gegenstand (Annahme MA-12).
+          W3  LEEREN: root entzieht jedem Konto ausser system_schema und
+              denen der Installation alle Rechte (REVOKE ALL PRIVILEGES, GRANT
+              OPTION) - den Betriebszugaengen, system_backup, einem Konto eines
+              aelteren Stands (§2.7 ANGLEICHEN) und jedem der Drift -, den
+              Konten der Installation (root, mysql, mariadb.sys) jedes Recht an
+              retrotunnel_main_db und ihren Gegenstaenden (ihre globalen Rechte
+              bleiben) und PUBLIC jedes Recht, und er loescht jede Rolle (§2.7:
+              es gibt keine; Annahme MA-15). system_schema behaelt seine Rechte
+              (SS-3, Schritt 1). Danach setzt system_schema Zeichensatz und
+              Kollation der Datenbank auf die nach §1 und loescht jede Sicht,
+              Routine, jeden Trigger, jedes Ereignis und jede Tabelle (auch
+              Sequenz) ausser dem Buch (mit foreign_key_checks = 0 in seiner
+              Sitzung) und im Buch jede Zeile ausser der Marke. Die Rechte
+              zuerst: Rechte an Tabellen und Spalten bleiben nach dem Loeschen
+              stehen und gaelten fuer einen gleichnamigen neuen Gegenstand
+              (Annahme MA-12).
           W4  SCHEMA: Die Migrationen 1 bis zum Stand der Sicherung
               laufen nach SS-3 b bis e; sie setzen Struktur, Gegenstaende,
               Definierer und Rechte. Scheitert eine, endet der Ablauf; die
@@ -971,33 +1071,63 @@ STATUS: ACTIVE
               Server beheben und neu wiederherstellen, aeltere Sicherung).
           W5  DATEN: system_schema schaltet die Ereignisse ab (ALTER EVENT
               ... DISABLE; ihren Zustand haelt er fest), liest die
-              Definition jedes Triggers und loescht ihn, setzt
-              foreign_key_checks = 0 in seiner Sitzung, leert jede Tabelle
-              ausser dem Buch und laedt die Daten aller Tabellen der
-              Sicherung ausser dem Buch, auf der Verbindung des Ablaufs
-              (SS-3 a). Danach setzt er foreign_key_checks = 1, legt die
-              Trigger mit den gelesenen Definitionen und Definierern
-              wieder an und stellt den Zustand der Ereignisse her. So
-              wirkt beim Laden kein Trigger und kein Ereignis, und Zeilen,
-              die eine Migration oder ein Ereignis in W4 erzeugt hat,
-              ersetzt die Sicherung. Die Fremdschluessel prueft der
-              Server beim Laden nicht; die Sicherung ist eine konsistente
-              Lesung (MA-8).
+              Definition jedes Triggers (SHOW CREATE TRIGGER) und loescht
+              ihn, setzt foreign_key_checks = 0 in seiner Sitzung, leert
+              jede Tabelle ausser dem Buch und laedt die Daten aller
+              Tabellen der Sicherung ausser dem Buch, auf der Verbindung
+              des Ablaufs (SS-3 a). Danach setzt er foreign_key_checks =
+              1, legt die Trigger mit den gelesenen Definitionen wieder an
+              und stellt den Zustand der Ereignisse her. Jedes ALTER EVENT
+              und CREATE TRIGGER nennt den bisherigen Definierer
+              ausdruecklich (DEFINER; Annahme MA-17). So wirkt beim Laden
+              kein Trigger und kein Ereignis, und Zeilen, die eine
+              Migration oder ein Ereignis in W4 erzeugt hat, ersetzt die
+              Sicherung. Die Fremdschluessel prueft der Server beim Laden
+              nicht; das tut W6 (PRUEFEN (4)). Vorsorge: Heute legt keine
+              Migration einen Trigger oder ein Ereignis an; die Regeln
+              dafuer gelten, sobald eine es tut.
           W6  PRUEFEN (1) bis (5) nach SS-3 f fuer den Stand der
               Sicherung; die Marke bleibt dabei ausser Betracht. Weicht
               etwas ab, endet der Ablauf; die Marke bleibt.
           W7  Erst dann loescht er die Marke: Der Stand ist der der
               Sicherung.
-        Bricht der Ablauf vor W7 ab, gleich wo und wodurch (Fehler,
-        Prozess, Verbindung, Rechner), steht die Marke noch: Jeder Dienst
-        sieht UNBESTIMMT (SS-5), die Plattform startet keinen Dienst
-        (SS-3 f), eine Sicherung bekommt die Marke GEPRUEFT nicht (§2.6),
-        und der naechste Ablauf spielt nichts ein (SS-3 c); heraus fuehrt
-        allein eine neue Wiederherstellung von W1 an (oder die
-        Neuanlage, SS-4). Nach W7 laeuft der Einspielablauf weiter: beim
-        Zuruecksetzen mit dem Wiederholen (SS-4), dann Schritte 7 und 8;
-        die Dienste starten nur, wenn der Stand ihrem Soll gleicht
-        (SS-5). Verfahren: BASE-005, spaeter MOD-008 (ANF-SQL-02 g).
+        Bricht der Ablauf vor W7 ab, gleich wo und wodurch (Fehler, Prozess,
+        Verbindung, Rechner), steht die Marke noch: Jeder Dienst sieht
+        UNBESTIMMT (SS-5), die Plattform startet keinen Dienst (SS-3 f), eine
+        Sicherung bekommt die Marke GEPRUEFT nicht (§2.6), und der naechste
+        Ablauf spielt nichts ein (SS-3 c); heraus fuehrt allein eine neue
+        Wiederherstellung von W1 an (oder die Neuanlage, SS-4), bei Bedarf nach
+        einer Ruecknahme von Hand (SS-4). Nach W7 laeuft der Einspielablauf
+        weiter: beim Zuruecksetzen mit dem Wiederholen (SS-4), dann mit dem
+        Angleichen der Konten (§2.7 ANGLEICHEN) und den Schritten 7 und 8; die
+        Dienste starten nur, wenn der Stand ihrem Soll gleicht (SS-5).
+        Verfahren: BASE-005, spaeter MOD-008 (ANF-SQL-02 g).
+
+  LESEHILFE (nicht verbindlich; es gelten die genannten Stellen):
+    Anfangszustand              Weg                           Test
+    neuer Server                Einrichtung (§2.7 ROOT a),    T-SQL-20
+                                dann Ablauf ab Version 1
+    Stand 0                     Ablauf ab Version 1 (SS-3 b)  T-SQL-17 (a)
+    Stand gleich Soll, neue     Ablauf (SS-3)                 T-SQL-17 (a),
+    Version ausgeliefert                                      (b)
+    Zeile FAILED                Wiederholen oder              T-SQL-17 (b),
+                                Zuruecksetzen (SS-4)          (d), (g)
+    Zeile RUNNING (Ablauf       naechster Ablauf: FAILED,     T-SQL-17 (c)
+    abgebrochen)                dann Wiederholen (SS-3 c)
+    system_schema offen         naechster Ablauf oder Start   T-SQL-17 (i)
+    (Abbruch in Schritt 1)      der Plattform sperrt (§2.4)
+    Drift in Struktur oder      Zuruecksetzen oder            T-SQL-17 (g),
+    Rechten                     Ruecknahme von Hand (SS-4)    (h)
+    Drift im Buch               Zuruecksetzen (SS-3 d)        T-SQL-17 (h)
+    Rechte von system_schema    Ruecknahme von Hand, dann     T-SQL-17 (g)
+    ungleich ZG-5               Ablauf (SS-3, Schritt 1)
+    Marke steht                 neue Wiederherstellung oder   T-SQL-17 (j),
+                                Neuanlage (SS-7, SS-4)        (m)
+    keine ladbare Sicherung     Neuanlage auf Entscheidung    T-SQL-17 (l)
+    mit der Marke GEPRUEFT      des Betreibers (SS-4)
+  Jeder Weg endet mit bestandenem PRUEFEN und bestimmtem Stand (nach der
+  Neuanlage 0), oder der Ablauf endet mit einer Meldung, die Dienste
+  bleiben angehalten, und die Tafel nennt den naechsten Weg.
 
 ================================================================================
 6) ANNAHMEN ZU MARIADB 11.8
@@ -1021,23 +1151,30 @@ STATUS: ACTIVE
     MA-4   Mit SET USER setzt ein Konto jeden Definierer, auch root; ein
            Gegenstand mit Definierer root laeuft mit allen Rechten des
            Servers (ZG-3, ZG-5). Folge begrenzt durch T-SQL-18.
-    MA-5   Ein GRANT an ein Konto, das es nicht gibt, legt es nur an,
-           wenn der Ausfuehrende Konten anlegen darf (CREATE USER) und
-           sql_mode NO_AUTO_CREATE_USER nicht enthaelt. system_schema
-           darf es nicht (ZG-5), und VR-3 verlangt den Modus (Standard
-           der Installation): Der GRANT scheitert, ebenso ALTER USER an
-           einem anderen Konto (§2.7). Test: T-SQL-10, Gegenproben mit
-           gelesenem sql_mode.
+    MA-5   Ein GRANT an ein Konto, das es nicht gibt, legt es an, wenn der
+           Ausfuehrende Konten anlegen darf (CREATE USER) und entweder
+           sql_mode NO_AUTO_CREATE_USER nicht enthaelt oder der GRANT ein
+           Passwort nennt (IDENTIFIED BY). system_schema darf es nicht
+           (ZG-5): Jeder solche GRANT scheitert, ebenso ALTER USER an
+           einem anderen Konto (§2.7); der Modus (VR-3) sichert GRANTs
+           ohne Passwort zusaetzlich. Test: T-SQL-10, Gegenproben mit und
+           ohne IDENTIFIED BY, mit gelesenem sql_mode.
     MA-6   ACCOUNT LOCK weist nur neue Anmeldungen ab; eine bestehende
            Verbindung bleibt (§2.4). Test: T-SQL-17, T-SQL-18.
     MA-7   Eine Sperre mit GET_LOCK haengt an der Verbindung und endet
            mit ihr (SS-3 a); sie zu nehmen braucht kein Recht, auch
-           system_backup nimmt sie (§2.6). Test: T-SQL-17 (c), (e), (k).
-    MA-8   Ein reiner Datendump mit konsistenter Lesung braucht nur
-           SELECT und liefert einen einheitlichen Stand, solange keine
-           Strukturaenderung gleichzeitig laeuft (dagegen die Sperre,
-           §2.6); geladen erfuellen seine Zeilen die Fremdschluessel
-           (SS-7 W5). Test: T-SQL-20, T-SQL-17 (k).
+           system_backup nimmt sie (§2.6). IS_USED_LOCK zeigt ohne Recht,
+           ob eine Verbindung sie haelt (SS-3, Schritt 1). Test: T-SQL-17
+           (c), (e), (k), (n).
+    MA-8   Ein reiner Datendump in einer Transaktion mit konsistentem
+           Schnappschuss (REPEATABLE READ, START TRANSACTION WITH
+           CONSISTENT SNAPSHOT) braucht nur SELECT und liest alle
+           InnoDB-Tabellen im Stand eines Zeitpunkts, auch waehrend andere
+           schreiben, solange keine Strukturaenderung gleichzeitig laeuft
+           (dagegen die Sperre, §2.6); unter READ-COMMITTED laese jede
+           Anweisung einen eigenen Stand. Folge begrenzt durch PRUEFEN
+           (4) nach dem Laden (Fremdschluessel, SS-7 W6). Test: T-SQL-20,
+           T-SQL-17 (k).
     MA-9   Die Zeilenbilder des Binaerprotokolls enthalten alle Spalten
            (binlog_row_image FULL, Standard; §2.6). Folge begrenzt durch
            T-SQL-20.
@@ -1045,14 +1182,17 @@ STATUS: ACTIVE
            die Anweisungen samt Werten (§2.6). Folge begrenzt durch
            T-SQL-20.
     MA-11  Konten der Installation (Debian-Standard): root und mysql
-           melden sich nur ueber den Socket an (unix_socket, ohne
-           Passwort), mariadb.sys ist gesperrt (§2.7). Ein Eintrag
-           PUBLIC entsteht erst mit einem GRANT ... TO PUBLIC.
-           Test: T-SQL-08.
-    MA-12  Rechte an einer Tabelle, Spalte oder Routine bleiben nach dem
-           Loeschen des Gegenstands stehen und gelten fuer einen
-           gleichnamigen neuen (SS-7 W3). Folge begrenzt durch W3 und
-           PRUEFEN (5); Test: T-SQL-17 (g), (h).
+           melden sich nur ueber den Socket an (unix_socket; ein
+           ungueltiger Passworthash daneben ist kein nutzbares Passwort),
+           mariadb.sys ist gesperrt (§2.7). Ein Eintrag PUBLIC entsteht
+           erst mit einem GRANT ... TO PUBLIC. Test: T-SQL-08.
+    MA-12  Rechte an einer Tabelle oder Spalte bleiben nach dem Loeschen
+           der Tabelle stehen und gelten fuer eine gleichnamige neue
+           (SS-7 W3). Rechte an einer Routine entfernt DROP, solange
+           automatic_sp_privileges = ON ist (Standard), sonst bleiben auch
+           sie; W3 entzieht die Rechte vor dem Loeschen und haengt daran
+           nicht. Folge begrenzt durch W3 und PRUEFEN (5); Test: T-SQL-17
+           (g), (h).
     MA-13  information_schema zeigt Trigger nur einem Konto mit dem
            Recht TRIGGER, Ereignisse nur mit EVENT, den Text einer Sicht
            nur mit SHOW VIEW; die Rechte anderer Konten zeigt der Server
@@ -1062,4 +1202,22 @@ STATUS: ACTIVE
            dem Schreibenden, dass der Wert in einer anderen Zeile steht
            (ZG-4 GLEICHHEIT). Folge begrenzt durch ZG-4; Test: T-SQL-09
            [K].
+    MA-15  PUBLIC ist kein Konto: Ein Recht an PUBLIC gilt fuer jedes
+           Konto. REVOKE ALL PRIVILEGES, GRANT OPTION FROM <konto>
+           entzieht weder ein Recht an PUBLIC noch eine Rolle, die das
+           Konto hat; DROP ROLE entzieht die Rolle jedem Inhaber (§2.7,
+           SS-3 f (5), SS-7 W3). Test: T-SQL-08, T-SQL-17 (g).
+    MA-16  Eine Rechteaenderung wirkt auf eine schon offene Verbindung so:
+           Tabellen-, Spalten- und Routinenrechte sofort, Datenbankrechte
+           ab dem naechsten USE, globale Rechte erst bei einer neuen
+           Anmeldung. Darum liest root die Rechte von system_schema vor
+           dessen Anmeldung und beendet nach dem Anhalten der Dienste die
+           uebrigen Verbindungen (SS-3, Schritte 1 und 3). Test: T-SQL-17
+           (g).
+    MA-17  SHOW CREATE TRIGGER liefert eine Definition, mit der der
+           Trigger samt Definierer, sql_mode und Zeichensatz gleich
+           wieder entsteht; ALTER EVENT ... DISABLE und ENABLE mit
+           ausdruecklichem DEFINER aendern nur den Zustand des Ereignisses
+           (ohne DEFINER ist offen, ob der Definierer bleibt; SS-7 W5).
+           Test: T-SQL-17 (g).
 ================================================================================
