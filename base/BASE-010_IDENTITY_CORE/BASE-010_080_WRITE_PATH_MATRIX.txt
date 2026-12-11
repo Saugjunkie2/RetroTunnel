@@ -2,7 +2,7 @@
 BASE-010 - WRITE PATH MATRIX UND RECHTE
 ================================================================================
 DATEI: BASE-010_080_WRITE_PATH_MATRIX.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
         Abschnitt 6)
@@ -25,14 +25,14 @@ AKTEURE:
   USER       der Kunde (nur eigene Daten)
 
 GRUNDSAETZE (MUST):
-  G1) Keine Rolle schreibt direkt in eine Tabelle dieses Moduls. Jede
+  SW-1 Keine Rolle schreibt direkt in eine Tabelle dieses Moduls. Jede
       Handlung einer Person kommt ueber den privilegierten Auftragsweg
       (BASE-080 ANF-PA-03 a) als Ablauf mit Schreibprozedur
       (BASE-010_070 Abschnitt 0). "W" in den Tabellen heisst: ueber die
       genannte Routine. INV-49
-  G2) Anlage, Claim, Tombstone, Rollenwechsel und T-10 sind atomar (eine
+  SW-2 Anlage, Claim, Tombstone, Rollenwechsel und T-10 sind atomar (eine
       Transaktion). INV-50
-  G3) Fristen kommen aus Settings-Keys bzw. aus vpn_reason_registry
+  SW-3 Fristen kommen aus Settings-Keys bzw. aus vpn_reason_registry
       (keine Zahl im Code). INV-51
 
   ZEICHEN: W = schreibt ueber die Routine; W! = schreibt ueber die
@@ -46,9 +46,10 @@ GRUNDSAETZE (MUST):
   Feld               SYSTEM ADMIN USER  Routine / Bedingung
   ------------------ ------ ----- ----- ----------------------------------
   email              W      R     (REQ) C-0 Anlage; danach unveraenderlich
+                                        (Wechsel: OFFEN-ID-05)
   password_hash      W      W!    (REQ) C-6 (eigenes Kennwort; Zuruecksetzen
                                         durch ADMIN)
-  display_name       W      W!    (REQ) bereinigt, escaped
+  display_name       W      W!    (REQ) C-7; bereinigt, escaped
   access_role        W      W!    R     C-5 nur im Rollenwechsel (T-09)
   role_changed_at    W      R     R     C-5
   status             W      W!    R     C-1 (SYSTEM), C-2 bis C-4 (ADMIN)
@@ -70,14 +71,16 @@ GRUNDSAETZE (MUST):
   tunnel_type                W      R     R     Anlage; unveraenderlich
   access_role                W      W!    R     Anlage; T-09
   v6_addr_policy             W      R     R     Anlage, aus tunnel_type
-  ip_slot, fixed_ip,         W      R     R     Allokator (BASE-070) in
-  fixed_ipv6                                    Anlage, T-09, H-10
-                                                (Adress-Reparatur)
+  ip_slot, fixed_ip,         W      R     R     Werte des Allokators
+  fixed_ipv6                                    (BASE-070), geschrieben
+                                                von der SP: Anlage, T-09,
+                                                H-10
   op_status, op_reason_code  W      (REQ) (REQ) Uebergaenge T-01 bis T-10,
                                                 Tombstone (INV-55)
   customer_id, claimed_at    W      R     (REQ) T-01 bzw. Weg U/B; monoton
   claim_token_hash           W      W!    R     Anlage Weg A; H-4; T-01
-                                                setzt NULL
+                                                und jeder Widerruf setzen
+                                                NULL
   unclaimed_grace_until      W      W!    R     Anlage; H-5 (Grace-Reset)
   claim_deadline             W      R     R     Anlage; unveraenderlich
   expiry_date                W      W!    R     H-3 (SYSTEM und ADMIN; nie
@@ -156,18 +159,20 @@ GRUNDSAETZE (MUST):
 8) RANDFAELLE UND ATOMARITAET (MUST)
 ================================================================================
 
-  R1)  Doppel-Claim: wiederholbar ohne Fehler; der Ablauf prueft unter
-       den Sperren (070 T-01). INV-52
-  R2)  Doppelte Bestaetigung der E-Mail: ohne Wirkung (C-1). INV-53
-  R3)  Rollenwechsel (T-09): an Ort und Stelle (Rolle und Slot der
+  RF-1 Doppel-Claim: Derselbe Kunde mit demselben Claim-Code endet ohne
+       Aenderung und ohne Fehler ("schon uebernommen"), ein anderer mit
+       CLAIM_CODE_INVALID; der Ablauf prueft unter den Sperren (070
+       T-01 b). INV-52
+  RF-2 Doppelte Bestaetigung der E-Mail: ohne Wirkung (C-1). INV-53
+  RF-3 Rollenwechsel (T-09): an Ort und Stelle (Rolle und Slot der
        vorhandenen Zeilen); Sitzungen werden geschnitten; keine
        Connection wird geloescht; widerrufene bleiben unberuehrt.
-  R3b) Wechsel des Tunneltyps: tunnel_type ist unveraenderlich (VC-08).
+  RF-3b Wechsel des Tunneltyps: tunnel_type ist unveraenderlich (VC-08).
        "Wechsel" = die alte Connection wird mit T-10 entzogen, eine neue
        wird angelegt (Weg U).
-  R4)  Datenbank nicht erreichbar: nichts wird geschrieben (fail-closed),
+  RF-4 Datenbank nicht erreichbar: nichts wird geschrieben (fail-closed),
        kein halber Zustand, kein "best effort". INV-54
-  R5)  Kunde geloescht: Tombstone je Connection in EINER Transaktion
+  RF-5 Kunde geloescht: Tombstone je Connection in EINER Transaktion
        (070 Abschnitt 5); die Loeschung der Zeile nach der Quarantaene
        fuehrt BASE-070 ueber die Routine LO aus.
 
@@ -181,20 +186,23 @@ GRUNDSAETZE (MUST):
   subaccount_nt_hash, subaccount_password_enc, wg_preshared_key_enc.
   NICHT geheim: password_hash (Argon2id), wg_public_key,
   claim_token_hash (130 Bit Zufall, CT-2; damit entfaellt der Vorbehalt
-  BEDINGT und das eigene Konto der Claim-Pruefung).
+  BEDINGT und das eigene Konto der Claim-Pruefung: Das Konto system
+  liest die Spalte wieder, ANF-SQL-01 e; radius und webpanel nicht).
 
   Tabelle / Spalten        radius   webpanel  system      system_ident
   ------------------------ -------- --------- ----------- ---------------
   web_customers            -        SELECT    SELECT      SELECT, INSERT,
                                                           UPDATE
   log_customer_lifecycle   -        SELECT    SELECT      INSERT
-  vpn_connections          SELECT   SELECT    SELECT      SELECT, INSERT,
-                           ohne     ohne      ohne        UPDATE (alle
-                           claim_   claim_    claim_      Spalten ausser
-                           token_   token_    token_      Gruppe D);
-                           hash     hash      hash;       DELETE (nur in
-                                              UPDATE nur  Routine LO)
-                                              Gruppe D
+  vpn_connections          SELECT   SELECT    SELECT      SELECT; INSERT
+                           ohne     ohne      (alle       (alle Spalten,
+                           claim_   claim_    Spalten);   Gruppe D mit
+                           token_   token_    UPDATE nur  Anfangswerten);
+                           hash     hash      Gruppe D    UPDATE (alle
+                                                          ausser Gruppe
+                                                          D); DELETE
+                                                          (nur Routine
+                                                          LO)
   vpn_connection_l2tp_     SELECT   SELECT    SELECT ohne SELECT ohne die
   ipsec_auth               ohne     ohne die  die zwei    zwei Geheimnis-
                            subac-   zwei      Geheimnis-  spalten; INSERT,
@@ -214,9 +222,9 @@ GRUNDSAETZE (MUST):
   WEITERE ZUGAENGE (Konten system_<komp>, BASE-000_010 Abschnitt 2.4):
     system_ident    Definierer der Schreibprozeduren dieses Moduls; ohne
                     Anmeldung nutzbar nur als Definierer (gesperrtes
-                    Konto). Dazu EXECUTE an den Routinen, die die
-                    Schreibprozeduren rufen: Allokator und Periode
-                    (BASE-070), Auftrag eintragen (BASE-080_050).
+                    Konto). Keine Rechte an fremden Tabellen und kein
+                    EXECUTE an fremden Routinen: Eine SP ruft nichts
+                    (BASE-010_070 Abschnitt 0).
     Reveal-Helfer   (BASE-110; Name dort) SELECT an subaccount_password_
                     enc und wg_preshared_key_enc mit vpn_connection_id;
                     nichts sonst an den Geheimnisspalten, kein
@@ -229,9 +237,13 @@ GRUNDSAETZE (MUST):
     system_backup   SELECT an allen Tabellen fuer den Dump (BASE-000_010
                     Abschnitt 2.6); die Geheimnisspalten nur
                     verschluesselt bzw. als NT-Hash.
-  EXECUTE an den Ablaeufen bzw. Schreibprozeduren dieses Moduls: system
-  (Werkzeuge dieses Moduls, BASE-080, BASE-070). radius und webpanel:
-  keines.
+  EXECUTE an den Schreibprozeduren dieses Moduls: system (die Ablaeufe
+  der Werkzeuge dieses Moduls, von BASE-080 und BASE-070). radius und
+  webpanel: keines. Was die Ablaeufe an FREMDEN Bausteinen brauchen
+  (Allokator, Periode und Quarantaene von BASE-070; das Auftragsbuch von
+  BASE-080, dort AB-6: es schreibt nur system; Budget und Auskuenfte von
+  BASE-100; Buchungskern von MOD-010), erteilt der jeweilige Owner dem
+  Konto system.
 
   BEGRUENDUNGEN:
   - radius liest die Auth-Zeile ohne das Chiffrat (MSCHAPv2 braucht
@@ -247,8 +259,10 @@ GRUNDSAETZE (MUST):
     (INV-80 neu gefasst; ANF-SQL-01 b).
   - system liest keine Geheimnisspalte (ANF-SQL-08 a); geschrieben
     werden sie von system_ident in den Schreibprozeduren, OHNE Lesen
-    (AS-11). Gruppe D schreibt system direkt (Schreiber von BASE-070);
-    alles andere nur ueber die Routinen (INV-94).
+    (AS-11). Gruppe D schreibt system nach der Anlage direkt (die
+    Schreiber von BASE-070); alles andere nur ueber die
+    Schreibprozeduren (INV-94). claim_token_hash liest system fuer den
+    Claim (CT-4); die Spalte ist nicht geheim (CT-2).
   - SELECT ... FOR UPDATE an web_customers und vpn_connections nimmt
     der Ablauf mit dem Konto system (AM-2). Annahme E-ID-01: In MariaDB
     genuegt dafuer SELECT. Haelt sie nicht: system erhaelt UPDATE an
@@ -256,7 +270,44 @@ GRUNDSAETZE (MUST):
   SCHEMA-STAND (BASE-000 ANF-SQL-09; SS-5): Die Werkzeuge dieses
   Moduls fuehren das Soll des Schema-Stands und arbeiten nur, wenn der
   Stand gleich ist; sonst schreiben sie nichts und melden
-  SCHEMA_MISMATCH.
+  SCHEMA_MISMATCH (Test T-WP-12).
+
+================================================================================
+10) OWNER-GRENZEN (REVIEW_STANDARD 9, PATTERN-01; neu in v1.2)
+================================================================================
+
+  OWNT:
+  - Schema, Bedingungen und Rechte von web_customers, vpn_connections
+    (Gruppe D nur das Schema), vpn_connection_l2tp_ipsec_auth,
+    wg_connection_auth, vpn_reason_registry, log_connection_lifecycle,
+    log_customer_lifecycle.
+  - Die Schreibprozeduren und die Ablaeufe aller Uebergaenge und
+    Handlungen (BASE-010_070), die Kundenroutinen C-0 bis C-7
+    (BASE-010_010), die Routinen LO und FN.
+  - Die Kennungen und ihre Erzeugung (BASE-010_040), das Verzeichnis
+    der Gruende mit Rang und Fenstern (BASE-010_050).
+  OWNT NICHT:
+  - WANN ein berechneter Uebergang faellig ist: Bewerter BASE-080; die
+    Herstellung im Kernel und das Auftragsbuch: BASE-080.
+  - Budget, Rate und die Auskuenfte AK-1/AK-2/AK-6: BASE-100.
+  - Vergabe von Slot und Adressen, vpn_ip_quarantine, Quota-Periode,
+    Gruppe D nach der Anlage, die Laeufe R0/R2: BASE-070.
+  - Buchungen und Gutschriften: MOD-010. Schluessel und Profile:
+    BASE-040. Panel, Reveal-Helfer, Zustellung: BASE-110. Bestaetigung
+    und Claim-Oberflaeche: MOD-001. Keys: BASE-090 bzw. ihr Eigentuemer.
+    Aufbewahrung der Protokolle: MOD-007.
+  GRENZREGELN:
+  - Keine fremde Routine schreibt eine Tabelle dieses Moduls - ausser
+    den Schreibern der Gruppe D (BASE-070_050 Abschnitt 1) und den
+    Ereignissen, die BASE-070 und BASE-040 in log_connection_lifecycle
+    eintragen (BASE-010_060 LL-2).
+  - Dieses Modul schreibt keine fremde Tabelle; der Auftrag
+    (vpn_policy_outbox) und die Quarantaene-Eintraege entstehen ueber
+    die Anweisung bzw. Routine ihres Owners im Ablauf (Konto system).
+  RUNNER UND OWNER: BASE-010 ist Owner der Routinen; Runner sind
+  vpn-policy-eval und vpn-role-change (BASE-080), vpn-session-janitor und
+  die Adress-Reparatur (BASE-070), MOD-001 fuer Bestaetigung und Claim
+  sowie der privilegierte Auftragsweg fuer Handlungen von Personen.
 ================================================================================
 CHANGELOG
 ================================================================================

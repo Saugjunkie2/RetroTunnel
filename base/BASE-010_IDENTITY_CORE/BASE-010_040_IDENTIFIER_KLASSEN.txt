@@ -2,7 +2,7 @@
 BASE-010 - IDENTIFIER-KLASSEN
 ================================================================================
 DATEI: BASE-010_040_IDENTIFIER_KLASSEN.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
         Abschnitt 6)
@@ -24,8 +24,9 @@ GEMEINSAME REGELN (gelten fuer jede erzeugte Kennung dieser Datei):
         hoechstens dreimal; danach scheitert die Anlage ohne Aenderung
         (Meldung IDENT_COLLISION). Bei 60 Bit und 10^6 Connections ist
         schon EINE Kollision unwahrscheinlich (Abschnitt 2).
-  IK-3  VERGLEICH byteweise (BASE-000_010 KO-2): binaere Kollation,
-        keine Umwandlung in Abfragen (KO-3). -> INV-96
+  IK-3  VERGLEICH byteweise (BASE-000_010 KO-2): binaere Kollation OHNE
+        Auffuellen (ascii_nopad_bin), keine Umwandlung in Abfragen
+        (KO-3). -> INV-96
 
 ================================================================================
 1) CREDENTIAL (Zugangsdaten, tunnelspezifisch)
@@ -127,16 +128,16 @@ GEMEINSAME REGELN (gelten fuer jede erzeugte Kennung dieser Datei):
 
   Praefix  Kontext            Beispiel                     Laenge
   -------- ------------------ ---------------------------- ------
-  vpn_     L2TP/IPsec-Login   vpn_a3bk7qm2wxyz1234         20 (4+16)
+  vpn_     L2TP/IPsec-Login   vpn_a3bk7qm2wxyz2345         20 (4+16)
   con_     Connection-Ref     con_a3bk7qm2wxyz             16 (4+12)
   wg_      WG-Profilname      wg_a3bk7qm2wxyz              15 (3+12)
-  (keins)  Claim-Token        26 Zeichen [a-z2-7]          26
+  (keins)  Claim-Code         con_a3bk7qm2wxyz-<Token>     43 (16+1+26)
 
   Keine Verwechslung: verschiedene Praefixe UND Laengen. Support
   erkennt am Praefix, was es ist.
 
 ================================================================================
-7) CLAIM-TOKEN (neu in v1.1; BASE-000 ANF-SQL-01 e)
+7) CLAIM-TOKEN UND CLAIM-CODE (BASE-000 ANF-SQL-01 e)
 ================================================================================
 
   ZWECK: Ein Token weist bei Weg A (Anlage ohne Kunden) nach, dass der
@@ -146,21 +147,35 @@ GEMEINSAME REGELN (gelten fuer jede erzeugte Kennung dieser Datei):
         Wert entsteht im Speicher des Anlage-Werkzeugs.
   CT-2  GESPEICHERT wird NUR SHA-256 des Tokens als BINARY(32) in
         vpn_connections.claim_token_hash (UNIQUE). Bei 130 Bit Zufall
-        ist der Hash kein Geheimnis im Sinne von BASE-000_010 ZG-4;
-        eine Pruefung durch Gleichheit ueber die Eindeutigkeit ist
-        zulaessig.
-  CT-3  DER KLARTEXT erscheint genau einmal: in der Zustellung an den
-        Besteller (E-Mail, BASE-110) bzw. bei der Anlage in der Ausgabe
-        an die Verwaltung. Er steht nie in der Datenbank, in
-        Protokollen, Meldungen oder Kommandozeilen.
-  CT-4  EINLOESEN: Das Werkzeug des Claims bildet SHA-256 der Eingabe
-        und sucht die Zeile ueber claim_token_hash (byteweise
-        Gleichheit). Kein Vergleich von Klartext, kein LIKE.
-  CT-5  VERBRAUCH: Mit dem Claim wird claim_token_hash NULL (INV-72).
-        Ein verlorenes Token ersetzt die Verwaltung durch ein neues
-        (Handlung H-4, BASE-010_070 Abschnitt 3b), solange die
-        Connection ohne Kunden und nicht gesperrt ist.
-  -> INV-107
+        ist der Hash kein Geheimnis im Sinne von BASE-000_010 ZG-4: Das
+        Konto system liest die Spalte (ANF-SQL-01 e); radius und
+        webpanel lesen sie nicht.
+  CT-3  CLAIM-CODE: Der Besteller erhaelt connection_ref und Token als
+        EINEN Code "<connection_ref>-<Token>" (16 + 1 + 26 = 43 Zeichen,
+        z.B. con_a3bk7qm2wxyz-...). Die connection_ref ist nicht geheim;
+        den Nachweis traegt das Token. [Neu in v1.2: In v1.1 suchte der
+        Claim die Zeile ueber den Hash; nach dem Verbrauch fand ihn auch
+        derselbe Kunde nicht mehr (F-G013-05).]
+  CT-4  EINLOESEN (T-01): Das Werkzeug trennt den Code, sperrt die
+        Kundenzeile, sucht die Connection ueber connection_ref (UNIQUE,
+        byteweise) und sperrt sie (AM-2), und vergleicht SHA-256 des
+        Tokens mit claim_token_hash in konstanter Zeit. Eine unbekannte
+        connection_ref und ein falsches Token ergeben DASSELBE Ergebnis
+        (CLAIM_CODE_INVALID). Fehlversuche begrenzt MOD-001 (ANF-ID-04 c).
+  CT-5  VERBRAUCH UND WIEDERHOLUNG: Mit dem Claim wird claim_token_hash
+        NULL (INV-72). Kommt derselbe Code danach vom SELBEN Kunden,
+        endet der Claim ohne Aenderung mit "schon uebernommen" (INV-52);
+        von einem anderen Kunden: CLAIM_CODE_INVALID. Jeder Widerruf setzt
+        den Hash ebenfalls NULL (BASE-010_070 WR-1). Ein verlorenes Token
+        ersetzt die Verwaltung (H-4).
+  CT-6  KLARTEXT: Der Code erscheint genau einmal - in der Ausgabe der
+        Anlage an die Verwaltung bzw. in der Zustellung an den Besteller
+        (BASE-110). Er geht in ein Werkzeug nur ueber dessen
+        Standardeingabe, nie als Argument oder Umgebungsvariable, und
+        heraus nur ueber die Standardausgabe an den Aufrufer
+        (systemd-run --pipe; BASE-010_INDEX Abschnitt 5 e) - nie in das
+        Journal, ein Protokoll, eine Meldung oder eine Spalte.
+  -> INV-107, INV-52, INV-72
 ================================================================================
 CHANGELOG
 ================================================================================

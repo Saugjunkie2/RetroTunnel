@@ -2,7 +2,7 @@
 BASE-010 - REASON REGISTRY (vpn_reason_registry)
 ================================================================================
 DATEI: BASE-010_050_REASON_REGISTRY.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
         Abschnitt 6)
@@ -36,7 +36,9 @@ VORGAENGER: DOMAIN_MODEL 7A, SM_CONNECTION 5; XPN B342 Abschnitt 3
 
   Feld                         Typ           Constraint     Beschreibung
   ---------------------------- ------------- -------------- ----------------
-  reason_code                  VARCHAR(64)   PK, ascii_bin  Kanonischer Code
+  reason_code                  VARCHAR(64)   PK, ascii_     Kanonischer Code
+                                             nopad_bin,     (C5)
+                                             CHECK
   allowed_op_status            ENUM          NOT NULL       RESTRICTED |
                                                             DISABLED
   is_restoreable               TINYINT(1)    NOT NULL       T-08 erlaubt?
@@ -50,8 +52,8 @@ VORGAENGER: DOMAIN_MODEL 7A, SM_CONNECTION 5; XPN B342 Abschnitt 3
                                                             WINDOW |
                                                             MANUAL_ONLY
   auto_finalize_to_reason_code VARCHAR(64)   FK -> self,    Ziel-DISABLE-
-                                             NULL           Grund der
-                                                            Finalisierung
+                                             NULL, ascii_   Grund der
+                                             nopad_bin      Finalisierung
   default_restrict_window_days INT UNSIGNED  NULL           Finalisierungs-
                                                             fenster
   description                  TEXT          NOT NULL       Anzeige (KO-1)
@@ -67,6 +69,9 @@ VORGAENGER: DOMAIN_MODEL 7A, SM_CONNECTION 5; XPN B342 Abschnitt 3
         default_restrict_window_days BETWEEN 1 AND 3650
     C4  (allowed_op_status = 'RESTRICTED') = (revocation_mode = 'NONE')
         - genau die DISABLE_*-Codes haben eine Art des Widerrufs.
+    C5  reason_code REGEXP '^(RESTRICT|DISABLE)_[A-Z0-9_]+$' - das
+        Praefix dient der Lesbarkeit (INV-10); die Bedingung haelt nur
+        die Form fest.
   Die Bedingungen RR-02 bis RR-04 und RR-06 vergleichen Zeilen
   untereinander und stehen deshalb nicht im CHECK: Sie prueft der
   Pruefschritt der Migration, die die Zeilen schreibt (Abschnitt 5),
@@ -93,7 +98,10 @@ VORGAENGER: DOMAIN_MODEL 7A, SM_CONNECTION 5; XPN B342 Abschnitt 3
 
   Die Fenster sind VORSCHLAEGE dieses Moduls und Werte des Betreibers;
   geaendert werden sie nur ueber den Weg aus Abschnitt 5. Die Rang-
-  zahlen sind die gespeicherten Werte von precedence_rank.
+  zahlen sind die gespeicherten Werte von precedence_rank. Fuer ALLE
+  RESTRICT-Codes gilt: is_restoreable = 0, revocation_mode = NONE,
+  default_restore_window_days = NULL (C4, RR-06); das Fenster von
+  RESTRICT_UNCLAIMED_OVERDUE ist NULL (RR-03).
 
   KLARSTELLUNG RESTRICT_ADMIN_MANUAL (R-08):
   "ADMIN" im Code-Namen ist der AKTEUR (die Verwaltung schraenkt ein),
@@ -134,7 +142,10 @@ VORGAENGER: DOMAIN_MODEL 7A, SM_CONNECTION 5; XPN B342 Abschnitt 3
   DISABLE_SECURITY_COMPROMISE   Nein       IMMEDIATE             -
 
   Kein DISABLE_*-Code hat derzeit MANUAL_ONLY; der Modus bleibt im
-  Wertevorrat (LR-03).
+  Wertevorrat (LR-03). Fuehrt ihn ein spaeterer Code mit
+  is_restoreable = 1, ist die Wiederherstellung ohne Frist moeglich
+  (restore_until bleibt NULL), bis die Verwaltung widerruft
+  (BASE-010_070 T-08).
 
   KLARSTELLUNG DISABLE_ADMIN_ABUSE und DISABLE_SECURITY_COMPROMISE:
   DISABLE_ADMIN_ABUSE = nachgewiesener Missbrauch (Schuldzuweisung).
@@ -154,7 +165,7 @@ VORGAENGER: DOMAIN_MODEL 7A, SM_CONNECTION 5; XPN B342 Abschnitt 3
   KLARSTELLUNG DISABLE_CONNECTION_DELETED (neu in v1.1; BASE-100
   ANF-PO-02 e): Eine EINZELNE Connection wird entzogen - der Kunde
   loescht sie im Panel, die Verwaltung loescht sie, oder ein Wechsel
-  des Tunneltyps ersetzt sie (BASE-010_080 R3b). Ablauf wie der
+  des Tunneltyps ersetzt sie (BASE-010_080 RF-3b). Ablauf wie der
   Tombstone, nur fuer diese eine Connection (T-10, BASE-010_070
   Abschnitt 3). Was widerrufen ist, zaehlt nicht mehr gegen das Budget
   (BASE-100_040 ZR-4); der Verbrauch der Periode zaehlt weiter
@@ -190,11 +201,27 @@ VORGAENGER: DOMAIN_MODEL 7A, SM_CONNECTION 5; XPN B342 Abschnitt 3
         eine Connection ohne Kunden claim_deadline, sperrt der Bewerter
         sie mit DISABLE_UNCLAIMED_TIMEOUT (BASE-080_020 Schritt E3),
         auch wenn ein Grund ohne Auto-Finalisierung gespeichert ist.
+        VORRANG: Ist zum selben Zeitpunkt auch die Frist des
+        gespeicherten Grundes faellig (FR-1 c legt sie auf
+        claim_deadline), gilt DISABLE_UNCLAIMED_TIMEOUT - die harte
+        Frist geht der Finalisierung vor (BASE-080_020: E3 vor E7). Aus
+        ACTIVE fuehrt die harte Frist zu T-04 durch SYSTEM, aus
+        RESTRICTED zu T-06 mit dem Ausloeser B.
   FR-3  WAS FUER DIE FINALISIERUNG FOLGT: Es laeuft immer nur die Frist
         des gespeicherten Grundes. Ein hoeherrangiger Grund ohne
         Fenster (RESTRICT_ADMIN_MANUAL) haelt die Finalisierung an,
         solange er gespeichert ist; der niedrigste Rang
         (RESTRICT_CUSTOMER_PAUSED) haelt nie eine andere Frist an.
+  FR-4  NEUBEGINN IST GEWOLLT: Wechselt der gespeicherte Grund, beginnt
+        die Frist des neuen Grundes ab jetzt (FR-1 b). Dadurch kann sich
+        die Finalisierung verschieben, solange die Gruende wechseln. Ein
+        Wechsel entsteht aber nur, wenn ein hoeherrangiger Grund kommt
+        oder geht - durch eine Handlung des Kunden (Buchung, Pause) oder
+        der Verwaltung (Einschraenkung, Laufzeit) oder ein Ereignis, das
+        die Connection als genutzt ausweist. Die Finalisierung soll
+        verlassene Connections freigeben; eine Connection, an der so
+        gehandelt wird, ist nicht verlassen. Ohne Kunden gilt ohnehin
+        claim_deadline (FR-1 c).
 
   BEGRUENDUNG DER RANGFOLGE (BF-0087; Abweichung von XPN B342
   Abschnitt 3, ausgewiesen):
@@ -266,8 +293,9 @@ VORGAENGER: DOMAIN_MODEL 7A, SM_CONNECTION 5; XPN B342 Abschnitt 3
   RR-02  auto_finalize_to_reason_code gesetzt: Der Zielcode hat
          allowed_op_status=DISABLED und is_restoreable=0. -> INV-57
   RR-03  auto_finalize_to_reason_code gesetzt: default_restrict_window_
-         days gesetzt - ausser bei RESTRICT_UNCLAIMED_OVERDUE (FR-1 c).
-         Ohne Auto-Finalisierung: NULL. -> INV-58
+         days gesetzt - ausser bei RESTRICT_UNCLAIMED_OVERDUE, dessen
+         Fenster NULL sein MUSS (FR-1 c). Ohne Auto-Finalisierung: NULL.
+         -> INV-58
   RR-04  revocation_mode=AFTER_RESTORE_WINDOW genau dann, wenn
          default_restore_window_days gesetzt ist. -> INV-59
   RR-05  precedence_rank eindeutig und genau bei den RESTRICT_*-Codes

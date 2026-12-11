@@ -2,7 +2,7 @@
 BASE-010 - ACCEPTANCE TESTS
 ================================================================================
 DATEI: BASE-010_095_TESTS.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
         Abschnitt 6)
@@ -10,7 +10,7 @@ STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
 ZWECK:
   Messbare Tests fuer alle Invarianten und Uebergaenge dieses Moduls.
   Jeder Test nennt in eckigen Klammern die Invariante(n), die er prueft;
-  jede Invariante INV-01..INV-109 hat mindestens einen Test. Wo ein
+  jede Invariante INV-01..INV-110 hat mindestens einen Test. Wo ein
   Test einen Nachweis des Phasenplans traegt, steht "(Proof fuer
   RT-PHx-PROOF-nn)" (BF-0056).
 
@@ -21,6 +21,13 @@ VORGAENGER: SM_CONNECTION 8 (T-SM-01..T-SM-47), B310; Changelog v2.0
 BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
   (Konzeptphase).
 
+WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
+  einer unveraenderlichen oder monotonen Spalte heisst zwei Proben:
+  (R) ein UPDATE der Spalte mit dem Konto system und mit webpanel
+  scheitert am fehlenden Recht (BASE-010_080 Abschnitt 9); (S) keine
+  Schreibprozedur nimmt den Wert an - die SP, die die Spalte schreibt,
+  prueft ihn und lehnt ab, die uebrigen haben keinen Parameter dafuer.
+
 ================================================================================
 1) OWNERSHIP
 ================================================================================
@@ -28,10 +35,10 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
   T-OW-01  Claim setzt customer_id UND claimed_at in einer Transaktion;
            danach beide NOT NULL. Eine Zeile mit nur einem der beiden
            lehnt das Schema ab. [INV-01] (Proof fuer RT-PH5-PROOF-02)
-  T-OW-02  customer_id nach dem Claim auf NULL setzen -> abgelehnt.
-           [INV-02]
-  T-OW-03  claimed_at nach dem Claim auf NULL setzen -> abgelehnt.
-           [INV-03]
+  T-OW-02  customer_id nach dem Claim auf NULL setzen -> abgelehnt
+           (R+S). [INV-02]
+  T-OW-03  claimed_at nach dem Claim auf NULL setzen -> abgelehnt
+           (R+S). [INV-03]
   T-OW-04  PREPROVISIONED wird aus customer_id IS NULL abgeleitet; es
            gibt kein eigenes Feld. [INV-04]
 
@@ -46,9 +53,10 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
            schreiben -> abgelehnt (nicht der FK, die Prozedur prueft).
            [INV-08]
   T-SR-05  DISABLED mit einem RESTRICT_*-Grund -> abgelehnt. [INV-09]
-  T-SR-06  Ein Code mit Praefix RESTRICT_, der in der Registry als
-           DISABLED gefuehrt wuerde, wird nach der Registry behandelt
-           (Probe in einer Testdatenbank). [INV-10]
+  T-SR-06  Probe in einer Testdatenbank: Ein Code RESTRICT_X wird mit
+           allowed_op_status=DISABLED eingespielt. Die Schreibprozedur
+           von T-04 nimmt ihn an, die von T-03 lehnt ihn ab - das
+           Praefix wird nicht ausgewertet. [INV-10]
 
 ================================================================================
 3) ZEITPUNKTE
@@ -61,7 +69,8 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
   T-TS-04  ACTIVE und DISABLED: restrict_finalize_at NULL. [INV-14]
   T-TS-05  RESTRICTED mit RESTRICT_ADMIN_MANUAL oder RESTRICT_CUSTOMER_
            PAUSED: restrict_finalize_at NULL. [INV-15]
-  T-TS-06  ACTIVE: restore_until NULL. [INV-17]
+  T-TS-06  ACTIVE und RESTRICTED: restore_until NULL; eine
+           Schreibprozedur, die es setzen soll, lehnt ab. [INV-17]
   T-TS-07  T-04 mit DISABLE_ADMIN_ABUSE: restore_until bleibt NULL.
            [INV-16]
   T-TS-08  Kunde, RESTRICT_EXPIRY_PASSED tritt ein: restrict_finalize_at
@@ -87,12 +96,23 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
            INV-19]
   T-RV-07  MANUAL_ONLY: Kein Lauf setzt revoked_at; nur H-9.
            [LR-03, INV-18]
-  T-RV-08  Widerruf bei nicht lesbarem vpn_quarantine_days bzw. ohne
-           bestaetigte Zeit: DISABLED und revoked_at gesetzt,
-           quarantine_until NULL; R0 traegt spaeter nach. [INV-97,
-           INV-20]
+  T-RV-08  Widerruf (a) bei nicht lesbarem vpn_quarantine_days und (b)
+           ohne bestaetigte Zeit: je DISABLED und revoked_at gesetzt,
+           quarantine_until NULL - der Ablauf uebergibt NULL, die SP
+           schreibt es. [INV-97, INV-20]
   T-RV-09  Widerruf (gleich welcher Weg): danach keine Auth-Zeile; eine
            Anmeldung scheitert. [INV-43]
+  T-RV-10  H-8 mit dem Anlass "Auskunft nicht lesbar", restore_until
+           liegt schon spaeter als jetzt + Fenster: unveraendert (nie
+           frueher); sonst neu, mit RESTORE_WINDOW_RESTARTED. [INV-16,
+           INV-17]
+  T-RV-11  H-9 an einer Connection mit DISABLE_ADMIN_MANUAL
+           (AFTER_RESTORE_WINDOW) vor Fensterende: widerrufen, Auth-Zeile
+           weg, T-08 danach abgelehnt. [INV-18, INV-19]
+  T-RV-12  FN an einer widerrufenen Connection mit offener Frist:
+           quarantine_until gesetzt (> revoked_at), ATTRIBUTE_CHANGE; ein
+           zweiter Aufruf aendert nichts; danach wird LO-R2 faellig.
+           [INV-97, INV-21]
 
 ================================================================================
 5) MEHRERE GRUENDE
@@ -115,7 +135,14 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
            dem Ende der Grace -> gespeichert RESTRICT_UNCLAIMED_OVERDUE,
            restrict_finalize_at = claim_deadline. [INV-91, INV-22]
   T-MR-08  Kunde der Rolle VIP: RESTRICT_PLAN_MISSING schreiben ->
-           abgelehnt. [INV-92]
+           abgelehnt; USER: die SP lehnt RESTRICT_PLAN_EXPIRED ab, wenn die
+           Auskunft RESTRICT_PLAN_MISSING als aktiv meldet (nie beide).
+           [INV-92]
+  T-MR-09  Eintritt bei nicht lesbarer Auskunft (Kontingent unbekannt,
+           Ablauf bekannt aktiv): RESTRICTED mit RESTRICT_EXPIRY_PASSED,
+           dem hoechstrangigen BEKANNTEN Grund. [INV-22]
+  T-MR-10  T-08 bei bekannt aktivem Ablauf und unbekanntem Kontingent:
+           Ergebnis RESTRICTED mit RESTRICT_EXPIRY_PASSED. [INV-22]
 
 ================================================================================
 6) TATSACHEN
@@ -134,6 +161,8 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
            [INV-27]
   T-SF-06  T-04 auf eine pausierte Connection: Das Ereignis nennt die
            geloeschte Tatsache in metadata. [INV-28]
+  T-SF-07  H-1 und H-2 an einer DISABLED Connection -> ACTION_NOT_ALLOWED,
+           keine Tatsache gesetzt. [INV-25, INV-26]
 
 ================================================================================
 7) UEBERGAENGE
@@ -152,12 +181,18 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
   T-LC-04  T-04 durch ADMIN -> DISABLED, disabled_at gesetzt, Schnitt,
            Tatsachen geloescht. [INV-13, INV-28] (Proof fuer
            RT-PH5-PROOF-04)
-  T-LC-05  T-06 Trigger A: jetzt >= restrict_finalize_at -> DISABLED mit
-           dem Zielgrund; genau zum Zeitpunkt bereits faellig. [INV-14]
-  T-LC-06  T-08: is_restoreable=1 und jetzt < restore_until ->
-           wiederhergestellt. [INV-16, INV-17] (Proof fuer
+  T-LC-05  T-06 Ausloeser A: jetzt >= restrict_finalize_at -> DISABLED
+           mit dem Zielgrund; genau zum Zeitpunkt bereits faellig;
+           danach restrict_finalize_at NULL. [INV-14]
+  T-LC-06  T-08 ohne aktiven Grund: is_restoreable=1 und jetzt <
+           restore_until -> ACTIVE, disabled_at und restore_until NULL,
+           Ereignis RESTORE, Auftrag; bei WireGuard profile_due_since
+           gesetzt. [INV-16, INV-17, INV-100] (Proof fuer
            RT-PH8-PROOF-05)
-  T-LC-07  T-08 bei jetzt >= restore_until -> abgelehnt. [INV-17]
+  T-LC-07  Vorbedingung von T-08: bei jetzt >= restore_until (Grenze:
+           genau restore_until) abgelehnt, keine Aenderung; ebenso bei
+           einem Grund mit is_restoreable=0, dessen restore_until NULL
+           ist. [INV-16, INV-17]
   T-LC-08  T-09: neue Adressen aus dem Zielpool, alte in Quarantaene,
            Schnitt. [INV-32]
   T-LC-09  Connection der Rolle ADMIN: T-02, T-03, H-1, H-2 ->
@@ -187,32 +222,60 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
            claim_deadline sperrt der Bewerter mit DISABLE_UNCLAIMED_
            TIMEOUT. [INV-91]
   T-LC-18  H-3 setzt expiry_date in die Vergangenheit -> der Kern
-           schraenkt mit RESTRICT_EXPIRY_PASSED ein; ein Schreibversuch
-           von MOD-010 auf expiry_date -> abgelehnt. [INV-109]
+           schraenkt mit RESTRICT_EXPIRY_PASSED ein; bei jetzt =
+           expiry_date noch nicht (Grenze ">"); ein Schreibversuch von
+           MOD-010 auf expiry_date -> abgelehnt. [INV-109]
+  T-LC-19  Ohne Kunden, gespeichert RESTRICT_QUOTA_EXHAUSTED: genau bei
+           claim_deadline sind Ausloeser A und B faellig; Ergebnis
+           DISABLE_UNCLAIMED_TIMEOUT. [INV-91]
+  T-LC-20  T-08 bei nicht lesbarer Auskunft und ohne bekannt aktiven
+           Grund -> abgelehnt, keine Aenderung. [INV-22]
+  T-LC-21  T-08 an der Connection eines Kunden im Status SUSPENDED ->
+           abgelehnt. [INV-65]
+  T-LC-22  T-09 USER nach VIP: RESTRICT_PLAN_MISSING entfaellt, die
+           Connection wird ACTIVE (Kern), die Buchungen enden
+           (Buchungskern); T-09 nach ADMIN: Tatsachen geloescht mit
+           FACTS_CHANGE, keine Einschraenkung. [INV-36, INV-41, INV-56]
+  T-LC-23  T-11 von DISABLE_ADMIN_MANUAL nach DISABLE_ADMIN_ABUSE:
+           widerrufen in derselben Transaktion, restore_until NULL,
+           Ereignis mit beiden Gruenden; T-11 nach DISABLE_QUOTA_TIMEOUT
+           -> abgelehnt. [INV-55, INV-19]
 
 ================================================================================
 8) IDENTITAET
 ================================================================================
 
   T-ID-01  email doppelt -> abgelehnt (UNIQUE). [INV-33]
-  T-ID-02  email_verified_at auf NULL -> abgelehnt. [INV-34]
+  T-ID-02  email_verified_at auf NULL -> abgelehnt (R+S). [INV-34]
   T-ID-03  status=ACTIVE bei email_verified_at NULL -> abgelehnt.
            [INV-35]
   T-ID-04  Rollenwechsel: alle nicht widerrufenen Connections tragen
            danach die neue Rolle. [INV-36, INV-40]
-  T-ID-05  connection_ref aendern -> abgelehnt. [INV-37]
-  T-ID-06  claim_deadline aendern -> abgelehnt. [INV-38]
-  T-ID-07  tunnel_type aendern -> abgelehnt. [INV-39]
+  T-ID-05  connection_ref aendern -> abgelehnt (R+S). [INV-37]
+  T-ID-06  claim_deadline aendern -> abgelehnt (R+S). [INV-38]
+  T-ID-07  tunnel_type aendern -> abgelehnt (R+S). [INV-39]
   T-ID-08  Buchung fuer einen Kunden der Rolle ADMIN -> der
            Buchungskern lehnt ab; web_customers hat kein plan_id.
            [INV-41]
   T-ID-09  "User@Example.com" wird als "user@example.com" gespeichert;
            eine Suche mit anderer Schreibweise findet nur nach der
            Normalisierung durch die Anwendung; subaccount_login in
-           Grossbuchstaben findet nichts. [INV-96]
+           Grossbuchstaben findet nichts. Je Kennungsspalte
+           (connection_ref, subaccount_login, wg_connection_name,
+           wg_public_key, reason_code, email): ein Wert mit angehaengtem
+           Leerzeichen gilt als ANDERER Wert (Suche findet nichts; das
+           Format-CHECK lehnt ihn ab, wo es eines gibt). [INV-96]
   T-ID-10  C-2 (Sperren eines Kunden): ein STATUS_CHANGE in
            log_customer_lifecycle mit Akteur und Grund; Rollback der
            Routine -> kein Ereignis. [INV-103]
+  T-ID-11  Der Generator liefert dreimal eine vorhandene connection_ref:
+           IDENT_COLLISION, nichts angelegt; beim zweiten Zug frei:
+           angelegt. [INV-37]
+  T-ID-12  Einziger ACTIVE-ADMIN: C-2, C-4 und C-5 an ihm -> LAST_ADMIN;
+           ein ADMIN an sich selbst -> SELF_ACTION; mit zweitem ACTIVE-
+           ADMIN erlaubt. [INV-110]
+  T-ID-13  C-7 aendert display_name mit PROFILE_CHANGE; eine Aenderung
+           der E-Mail hat keinen Weg (keine Routine). [INV-103]
 
 ================================================================================
 9) AUTH-SPLIT
@@ -259,8 +322,10 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
   T-WP-01  Konto webpanel: UPDATE op_status -> verweigert. [INV-49]
   T-WP-02  Anlage ohne gueltigen vpn_claim_deadline_days -> nichts
            angelegt (FAIL_CLOSED). [INV-51]
-  T-WP-03  Doppel-Claim desselben Kunden -> kein Fehler, keine
-           Aenderung. [INV-52]
+  T-WP-03  Derselbe Kunde schickt denselben Claim-Code nach dem Commit
+           noch einmal (Antwort verloren): "schon uebernommen", keine
+           Aenderung, kein zweites Ereignis; ein anderer Kunde mit dem
+           Code: CLAIM_CODE_INVALID. [INV-52]
   T-WP-04  Datenbank waehrend der Anlage weg -> kein Halbzustand.
            [INV-54]
   T-WP-05  Bestaetigung der E-Mail zweimal -> einmal ACTIVE, ein
@@ -273,8 +338,22 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
            der zweite wartet an der Kundensperre und wird abgelehnt
            (BUDGET_ACTIVE). [INV-93]
   T-WP-09  Konto system: SELECT auf subaccount_password_enc und
-           wg_preshared_key_enc -> verweigert; webpanel: INSERT in eine
-           Tabelle dieses Moduls -> verweigert. [INV-95]
+           wg_preshared_key_enc -> verweigert, auf claim_token_hash ->
+           erlaubt; radius und webpanel: SELECT auf claim_token_hash ->
+           verweigert; webpanel: INSERT in eine Tabelle dieses Moduls ->
+           verweigert. [INV-95]
+  T-WP-10  T-08 mit Kunden und T-09 rufen BA (RESTORE bzw. ROLE_CHANGE)
+           und schreiben bei DENIED nichts; T-08 ohne Kunden ruft BA
+           nicht. [INV-93]
+  T-WP-11  Ein Claim wird nach dem Schreiben, vor dem Commit durch eine
+           Verklemmung abgebrochen und wiederholt: genau ein Claim, ein
+           Ereignis, kein Halbzustand. [INV-50, INV-52]
+  T-WP-12  Schema-Stand ungleich dem Soll des Werkzeugs: SCHEMA_MISMATCH,
+           nichts geschrieben. [INV-54]
+  T-WP-13  Weg U, waehrend vpn-role-change die Rolle desselben Kunden
+           wechselt: Ergebnis neue Rolle an der neuen Connection oder
+           Abbruch mit Wiederholung, nie die alte Rolle. [INV-40,
+           INV-93]
 
 ================================================================================
 12) REGISTRY
@@ -305,6 +384,11 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
            -> erlaubt. [INV-64]
   T-CL-04  Zwei Connections, eine ACTIVE, eine RESTRICTED: Der Kunde
            entzieht die ACTIVE -> erlaubt. [INV-64]
+  T-CL-05  Zwei nutzbare Connections A und B; T-10(A) durch den Kunden
+           laeuft gleichzeitig mit der Finalisierung von B durch den
+           Bewerter: In keiner Reihenfolge endet der Kunde ohne nutzbare
+           Connection (T-10 wartet auf B und lehnt dann ab, oder B
+           wartet). [INV-64]
 
 ================================================================================
 14) STATUS DES KUNDEN
@@ -318,12 +402,12 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
            REVOCATION. [INV-66, INV-81]
   T-CS-03  suspended_at gesetzt genau bei SUSPENDED. [INV-67]
   T-CS-04  deleted_at gesetzt genau bei DELETED. [INV-68]
-  T-CS-05  deleted_at auf NULL -> abgelehnt. [INV-69]
+  T-CS-05  deleted_at auf NULL -> abgelehnt (R+S). [INV-69]
   T-CS-06  Abbruch zwischen UPDATE und Loeschen der Auth-Zeile ->
            alles zurueck. [INV-50, INV-81]
   T-CS-07  Forensik: Tombstones eines geloeschten Kunden mit
-           customer_id, connection_ref, fixed_ip, revoked_at abfragbar.
-           [INV-66, INV-81]
+           customer_id, connection_ref, fixed_ip, fixed_ipv6, revoked_at
+           abfragbar. [INV-66, INV-81]
   T-CS-08  Allokator will die Adresse eines Tombstones vergeben ->
            POOL_EXHAUSTED_OR_QUARANTINED, solange die Zeile steht.
            [INV-82]
@@ -343,6 +427,13 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
   T-CS-14  Zurueckgestellter Tombstone: T-04 mit DISABLE_CUSTOMER_
            SUSPENDED fuer einen DELETED-Kunden erlaubt; der spaetere
            Tombstone ueberschreibt den Grund. [INV-84]
+  T-CS-15  LO-W3 an einer NICHT widerrufenen Connection: Auth-Zeile weg,
+           Auftrag mit prev_ipv4/prev_ipv6, Quarantaene-Eintrag ohne
+           Herkunft, Periode abgeschlossen, CONNECTION_DELETED vor dem
+           DELETE; die Adresse bleibt fuer den Allokator gesperrt.
+           [INV-78, INV-82]
+  T-CS-16  LO-R2: Die Periode der Connection ist vor dem DELETE
+           abgeschlossen (Zeile mit Kunde und Endstand). [INV-78]
 
 ================================================================================
 15) CLAIM, TOKEN, FRISTEN
@@ -364,14 +455,20 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
            abgelehnt. [INV-101]
   T-CT-08  Claim bei jetzt >= claim_deadline oder an einer DISABLED
            Connection -> abgelehnt. [INV-101]
-  T-CT-09  Nach der Anlage: In Datenbank, Protokollen und Meldungen
-           steht der Klartext des Tokens nirgends; claim_token_hash ist
-           SHA-256 eines 26-Zeichen-Tokens. [INV-107]
+  T-CT-09  Nach Anlage und Claim: In Datenbank, Protokollen, Journal der
+           Unit, Meldungen und Prozessliste steht der Klartext des Tokens
+           nirgends; claim_token_hash ist SHA-256 eines 26-Zeichen-
+           Tokens. [INV-107]
   T-CT-10  H-4 ersetzt das Token: Das alte findet nichts mehr, das neue
            ist einloesbar. [INV-107, INV-70]
   T-CT-11  Claim mit Gutschrift: Der Buchungskern lehnt ab -> der Claim
            scheitert als Ganzes, die Connection bleibt ohne Kunden.
            [INV-93]
+  T-CT-12  Claim-Code mit unbekannter connection_ref und mit falschem
+           Token: dasselbe Ergebnis CLAIM_CODE_INVALID, gleiche
+           Antwortform. [INV-107]
+  T-CT-13  Widerruf einer Connection ohne Kunden: claim_token_hash NULL;
+           der Claim-Code findet sie nicht mehr. [INV-70, INV-72]
 
 ================================================================================
 16) GEHEIMNISSE UND SICHTBARKEIT
@@ -396,6 +493,10 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
   T-SE-08  Reveal-Helfer: eigenes Profil fuer den Kunden ohne Audit;
            fremdes nur fuer ADMIN mit Audit; fuer MODERATOR verweigert.
            (bisher T-PA-02) [INV-75, INV-80]
+  T-SE-09  Anlage: Die Chiffrate entstehen nach dem Anlegen der Zeile
+           mit ihrer id in der AAD; ein Chiffrat, das unter der id einer
+           anderen Zeile gebildet wurde, wird beim Entschluesseln
+           verworfen. [INV-98, INV-44]
 
 ================================================================================
 17) WECHSEL DER ZUGANGSDATEN
@@ -410,6 +511,8 @@ BELEGSTUFE: Alle Tests sind beschrieben, keiner ist ausgefuehrt
            verschieden; keines vom Kunden gewaehlt. [INV-99]
   T-CR-05  Rotation setzt profile_due_since; zugestellt wird erst, wenn
            kein Auftrag mehr offen ist; danach NULL. [INV-100]
+  T-CR-06  H-7 an einer widerrufenen Connection -> ACTION_NOT_ALLOWED; an
+           einer gesperrten, nicht widerrufenen -> erlaubt. [INV-43]
 
 ================================================================================
 18) PANEL

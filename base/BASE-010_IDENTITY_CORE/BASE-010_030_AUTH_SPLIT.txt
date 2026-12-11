@@ -2,7 +2,7 @@
 BASE-010 - AUTH SPLIT (L2TP/IPsec + WireGuard Kindtabellen)
 ================================================================================
 DATEI: BASE-010_030_AUTH_SPLIT.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
         Abschnitt 6)
@@ -38,8 +38,8 @@ BEGRUENDUNG:
                                            tions.id ON DELETE
                                            CASCADE
   subaccount_login        VARCHAR(20)      NOT NULL, UNIQUE,  Anmeldename
-                                           ascii_bin, CHECK   vpn_[a-z2-7]{16};
-                                           Format             unveraenderlich
+                                           ascii_nopad_bin,   vpn_[a-z2-7]{16};
+                                           CHECK Format       unveraenderlich
                                                               (AS-03, AS-05)
   subaccount_nt_hash      VARCHAR(255)     NOT NULL           RADIUS-Auth-
                                                               Artefakt fuer
@@ -63,8 +63,8 @@ BEGRUENDUNG:
   Hinweis stand in v1.0 mitten in der Feldtabelle.]
 
   ZUORDNUNG 1:0..1: Eine Connection hat ihre Auth-Zeile von der Anlage
-  bis zum Widerruf (AS-01); Tombstone und T-10 loeschen sie (BASE-010_070
-  Abschnitt 5).
+  bis zum Widerruf (AS-01); JEDER Widerruf loescht sie (BASE-010_070
+  WR-1).
 
   QUELLE DER WAHRHEIT: Diese Tabelle ist die Quelle fuer die L2TP/IPsec-
   Anmeldung. radcheck/radreply sind keine Quelle. Wie der AAA-Dienst die
@@ -86,8 +86,11 @@ BEGRUENDUNG:
                                          FK ON DELETE        vpn_connections
                                          CASCADE
   wg_public_key         VARCHAR(44)      NOT NULL, UNIQUE,   Client-
-                                         ascii_bin           PublicKey
-                                                             (Base64);
+                                         ascii_nopad_bin,    PublicKey
+                                         CHECK Format        (Base64 von
+                                                             32 Byte: 43
+                                                             Zeichen und
+                                                             "=");
                                                              technische
                                                              Peer-Identitaet
   wg_preshared_key_enc  VARBINARY(160)   NOT NULL            PresharedKey,
@@ -96,7 +99,8 @@ BEGRUENDUNG:
                                                              Peer (BASE-040
                                                              DEC-WT-11)
   wg_connection_name    VARCHAR(15)      NOT NULL, UNIQUE,   wg_ + Payload
-                                         ascii_bin           von
+                                         ascii_nopad_bin,    von
+                                         CHECK Format
                                                              connection_ref
                                                              (AS-06)
   profile_due_since     TIMESTAMP        NULL                Vermerk "Profil
@@ -119,12 +123,14 @@ BEGRUENDUNG:
          vpn_connection_l2tp_ipsec_auth, KEINE in wg_connection_auth;
          tunnel_type='WIREGUARD' -> GENAU EINE Zeile in
          wg_connection_auth, KEINE in vpn_connection_l2tp_ipsec_auth.
-         Eine widerrufene Connection hat KEINE Auth-Zeile mehr, sobald
-         der Widerruf mit Tombstone oder T-10 geschah (INV-81 c).
+         Eine widerrufene Connection hat KEINE Auth-Zeile mehr: Jeder
+         Widerruf loescht sie (BASE-010_070 WR-1; INV-81 c).
          -> INV-42, INV-43
   AS-02  Die Auth-Zeile entsteht ATOMAR mit der Connection (eine
-         Transaktion); ein WireGuard-Profil wird VOR dem Commit
-         verschluesselt abgelegt (BASE-040_040 Abschnitt 2). -> INV-44
+         Transaktion), NACH der Connection-Zeile: Die Chiffrate und das
+         WireGuard-Profil binden ihre AAD an vpn_connection_id; das
+         Profil wird VOR dem Commit verschluesselt abgelegt (BASE-010_070
+         AN-6 bis AN-8; BASE-040_040 Abschnitt 2). -> INV-44
   AS-03  subaccount_login ist unveraenderlich. -> INV-45
   AS-04  wg_public_key wird nur durch die Rotation ersetzt (BASE-040_040
          Abschnitt 5.2: neues Schluesselpaar UND neuer PresharedKey in
@@ -149,8 +155,9 @@ BEGRUENDUNG:
   AS-09  credential_version steigt bei jedem Kennwortwechsel um 1, in
          DERSELBEN Transaktion, die das Kennwort schreibt (BASE-070
          ANF-SC-01 f; BASE-070_030 P5 b). -> INV-99
-  AS-10  profile_due_since setzen Rotation (Schritt K4), Rollenwechsel
-         und Adress-Reparatur in IHRER Transaktion; der Zustellweg
+  AS-10  profile_due_since setzen Rotation (BASE-040_040 K4), Rollenwechsel,
+         Wiederherstellung (T-08; BASE-080_060 WH3) und Adress-Reparatur
+         in IHRER Transaktion; der Zustellweg
          (BASE-110) loescht ihn nach der Zustellung. Zugestellt wird
          erst, wenn fuer die Connection kein Auftrag in
          vpn_policy_outbox mehr offen ist (BASE-040_040 Abschnitt 6).
@@ -202,9 +209,13 @@ BEGRUENDUNG:
 ================================================================================
 
   Ausloeser: der Kunde im Panel (Bestaetigung mit dem Panel-Kennwort)
-  oder die Verwaltung (Klasse C). Ablauf:
+  oder die Verwaltung (Klasse C). Nur an einer NICHT widerrufenen
+  Connection (sonst gibt es keine Auth-Zeile). Ablauf:
     KW-1  Sperre der Connection mit dem Zweck KEY_ROTATION (BASE-070_030
-          Abschnitt 6); sonst TEMPFAIL ohne Aenderung.
+          Abschnitt 6); sonst TEMPFAIL ohne Aenderung. Das Werkzeug wartet
+          hoechstens bis zur TTL des belegenden Zwecks und nie laenger
+          als 300 s; sein Zeitlimit (360 s) deckt das und KW-2 bis KW-5
+          (BASE-010_INDEX Abschnitt 5 k).
     KW-2  Neues Kennwort erzeugen (AS-08), NT-Hash bilden und mit der
           CEK verschluesseln - im Speicher des Werkzeugs.
     KW-3  EINE Transaktion: subaccount_nt_hash, subaccount_password_enc,

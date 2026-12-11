@@ -2,7 +2,7 @@
 BASE-010 - WEB_CUSTOMERS (Panel-Account Schema)
 ================================================================================
 DATEI: BASE-010_010_WEB_CUSTOMERS.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
         Abschnitt 6)
@@ -106,9 +106,11 @@ VORGAENGER:
   CI-10  deleted_at IS NOT NULL genau dann, wenn status=DELETED.
          -> INV-68
   CI-11  deleted_at ist monoton; DELETED ist terminal. -> INV-69
-  CI-12  Jede Aenderung von Status, Rolle oder Kennwort schreibt in
-         DERSELBEN Transaktion ein Ereignis in log_customer_lifecycle
-         (Abschnitt 6). -> INV-103
+  CI-12  Jede Aenderung von Status, Rolle, Kennwort oder Anzeigename
+         schreibt in DERSELBEN Transaktion ein Ereignis in
+         log_customer_lifecycle (Abschnitt 6). -> INV-103
+  CI-13  Der letzte ADMIN bleibt: siehe Abschnitt 4, SCHUTZ DER
+         VERWALTUNG. -> INV-110
 
 ================================================================================
 4) STATUS-LIFECYCLE UND ROUTINEN
@@ -127,23 +129,38 @@ VORGAENGER:
   Rolle aendern            C-5     ADMIN       nur ueber T-09 (BASE-080_060
                                                RC3 d)
   Kennwort aendern         C-6     USER|ADMIN  Ablauf im Panel (BASE-110)
+  Anzeigename aendern      C-7     USER|ADMIN  eigener Name bzw. durch
+                                               die Verwaltung
 
   Kein Rueckweg aus DELETED. Kundenzeilen werden nicht physisch
   geloescht (OFFEN-ID-04: Verringerung personenbezogener Daten eines
   geloeschten Kunden).
+  E-MAIL: nach C-0 unveraenderlich. Ein Wechsel braeuchte eine erneute
+  Bestaetigung der neuen Adresse (MOD-001); bis das entschieden ist,
+  gibt es ihn nicht (OFFEN-ID-05).
 
-  JEDE ROUTINE (C-0 bis C-6) ist eine Routine dieses Moduls
-  (Definierer system_ident; BASE-010_080 Abschnitt 9):
-    K1  Isolation READ COMMITTED (BASE-000_010 VR-2); Sitzungszeitzone
-        Weltzeit.
-    K2  Die Zeile des Kunden wird zuerst gesperrt (SELECT ... FOR
-        UPDATE) - dieselbe Sperre wie Budget, Rollenwechsel und
-        Buchungskern (BASE-100_040 BP-1; MOD-010 ANF-PL-02 f).
-    K3  Die Vorbedingung wird unter der Sperre geprueft; ist sie nicht
-        erfuellt, endet die Routine ohne Aenderung mit einem Grund.
-        Ist der Zielzustand schon erreicht, endet sie ohne Aenderung
-        und ohne Fehler (wiederholbar, INV-53).
-    K4  Felder setzen, Ereignis in log_customer_lifecycle, Commit.
+  SCHUTZ DER VERWALTUNG (neu in v1.2; INV-110): C-2, C-4 und C-5 lehnen
+  ab (LAST_ADMIN), wenn der Zielkunde die Rolle ADMIN traegt und danach
+  kein anderer Kunde der Rolle ADMIN im Status ACTIVE bliebe. Eine
+  Person der Rolle ADMIN wendet C-2, C-4 und C-5 nicht auf sich selbst
+  an (SELF_ACTION). Gezaehlt wird unter der Sperre der Zielzeile; zwei
+  gleichzeitige Herabstufungen verschiedener ADMIN sperren zusaetzlich
+  die Zeilen aller ADMIN aufsteigend nach id, bevor sie zaehlen.
+
+  JEDE ROUTINE C-0 bis C-7 ist ein Ablauf mit einer Schreibprozedur
+  dieses Moduls (Definierer system_ident; BASE-010_070 Abschnitt 0,
+  BASE-010_080 Abschnitt 9):
+    KS-1  Isolation READ COMMITTED (BASE-000_010 VR-2); Sitzungszeitzone
+          Weltzeit.
+    KS-2  Die Zeile des Kunden wird zuerst gesperrt (SELECT ... FOR
+          UPDATE) - dieselbe Sperre wie Budget, Rollenwechsel und
+          Buchungskern (BASE-100_040 BP-1; MOD-010 ANF-PL-02 f).
+    KS-3  Die Vorbedingung wird unter der Sperre geprueft; ist sie nicht
+          erfuellt, endet der Ablauf ohne Aenderung mit einem Grund. Ist
+          der Zielzustand schon erreicht, endet er ohne Aenderung und
+          ohne Fehler (wiederholbar, INV-53).
+    KS-4  Die Schreibprozedur setzt die Felder und schreibt das Ereignis
+          in log_customer_lifecycle; den Commit setzt der Ablauf.
   FOLGEN NACH DEM COMMIT (C-2, C-3, C-4): Der Aufrufer stoesst die
   Kaskade des Bewerters an (vpn-policy-eval --customer-id --cascade
   ueber den privilegierten Auftragsweg mit --actor; BASE-080_060 KA1
@@ -206,7 +223,8 @@ VORGAENGER:
                                                          EMAIL_VERIFIED |
                                                          STATUS_CHANGE |
                                                          ROLE_CHANGE |
-                                                         PASSWORD_CHANGED
+                                                         PASSWORD_CHANGED |
+                                                         PROFILE_CHANGE
   old_status         ENUM             NULL               wie web_customers
   new_status         ENUM             NULL
   old_role           ENUM             NULL               wie access_role
@@ -226,10 +244,13 @@ VORGAENGER:
 
   REGELN:
     KP-1  INSERT-only: kein UPDATE, kein DELETE durch Rollen oder
-          Dienste; die Aufbewahrung legt MOD-007 fest.
+          Dienste. Aufbewahrung und Loeschen nach ihrem Ende legt
+          MOD-007 fest, mit eigenem Konto (BASE-000_010 Abschnitt 2.4;
+          ANF-ID-11); reason_text und actor_detail sind Freitext und
+          koennen Personenbezug tragen.
     KP-2  Kein Geheimnis und kein Kennwort-Hash im Protokoll; reason_text
           und actor_detail sind Freitext ohne Zugangsdaten.
-    KP-3  Jede Routine C-0 bis C-6 schreibt genau ein Ereignis in ihrer
+    KP-3  Jede Routine C-0 bis C-7 schreibt genau ein Ereignis in ihrer
           Transaktion (CI-12).
   Rechte: BASE-010_080 Abschnitt 9. Aufnahme in die Registry: ANF-ID-01.
 

@@ -2,7 +2,7 @@
 BASE-010 - VPN_CONNECTIONS (Connection-Schema nach Auth-Split)
 ================================================================================
 DATEI: BASE-010_020_VPN_CONNECTIONS.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
         Abschnitt 6)
@@ -21,8 +21,10 @@ VORGAENGER:
 1) SCHEMA: vpn_connections
 ================================================================================
 
-  Kollationen: Kennungen byteweise (ascii_bin bzw. utf8mb4_nopad_bin;
-  BASE-000_010 KO-2), Freitext KO-1. Alle Zeitpunkte Weltzeit.
+  Kollationen: Kennungen byteweise OHNE Auffuellen (ascii_nopad_bin bzw.
+  utf8mb4_nopad_bin; BASE-000_010 KO-2 - ascii_bin und utf8mb4_bin
+  fuellen auf und sind nicht zulaessig), Freitext KO-1. Alle Zeitpunkte
+  Weltzeit.
 
   --- IDENTITAET ---
 
@@ -34,7 +36,8 @@ VORGAENGER:
                                       web_customers.id   (Weg A); monoton
                                       ON DELETE RESTRICT (INV-02)
   connection_ref     VARCHAR(20)      NOT NULL, UNIQUE,  con_[a-z2-7]{12};
-                                      ascii_bin, CHECK   unveraenderlich
+                                      ascii_nopad_bin,   unveraenderlich
+                                      CHECK
                                       Format             (040 Abschnitt 2)
   display_name       VARCHAR(100)     NULL, KO-1         frei waehlbar ("Mein
                                                          PC"); NULL ->
@@ -67,10 +70,12 @@ VORGAENGER:
   fixed_ipv6         VARCHAR(45)      NULL, UNIQUE       aus ip_slot; NULL
                                                          genau bei NONE
 
-  Die Adressen schreibt allein der Allokator von BASE-070 (BASE-070_060
-  AV-3) in der Transaktion von Anlage, Rollenwechsel (T-09) und
-  Adress-Reparatur (BASE-070_060 AR1 bis AR3). Sonst sind sie
-  unveraenderlich (VC-04). Die Zeile haelt ihre Adresse bis zur
+  Slot und Adressen VERGIBT allein der Allokator von BASE-070
+  (BASE-070_060 AV-3) unter der Pool-Sperre; GESCHRIEBEN werden genau
+  diese Werte von der Schreibprozedur dieses Moduls in derselben
+  Transaktion - bei der Anlage, im Rollenwechsel (T-09) und in der
+  Adress-Reparatur (H-10; BASE-010_070 Abschnitt 0; ANF-ID-02 d). Sonst
+  sind sie unveraenderlich (VC-04). Die Zeile haelt ihre Adresse bis zur
   physischen Loeschung - auch gesperrt und widerrufen (Quarantaene am
   Datensatz, BASE-070_060 W1). [BF-0124 Fund 12: "INDEX" und "NULL bis
   Provisionierung" der v1.0 entfallen; die Anlage ist atomar.]
@@ -80,7 +85,8 @@ VORGAENGER:
   op_status          ENUM('ACTIVE',   NOT NULL           Zustand
                      'RESTRICTED',
                      'DISABLED')
-  op_reason_code     VARCHAR(64)      NULL, ascii_bin,   NULL bei ACTIVE;
+  op_reason_code     VARCHAR(64)      NULL, ascii_nopad_ NULL bei ACTIVE;
+                                      bin,
                                       FK -> vpn_reason_  RESTRICT_* bzw.
                                       registry           DISABLE_* passend
                                                          zum Status (INV-08,
@@ -91,7 +97,8 @@ VORGAENGER:
   claim_token_hash   BINARY(32)       NULL, UNIQUE       SHA-256 des Claim-
                                                          Tokens (040
                                                          Abschnitt 7); NULL
-                                                         nach dem Claim
+                                                         nach dem Claim und
+                                                         nach dem Widerruf
   claimed_at         TIMESTAMP        NULL               Zeitpunkt des Claims
   unclaimed_grace_   TIMESTAMP        NULL               Ende der Nutzung ohne
   until                                                  Kunden; ab dann
@@ -150,9 +157,11 @@ VORGAENGER:
   runtime_active_since  TIMESTAMP NULL   HINWEIS: Beginn der laufenden
                         Episode (VC-14; BASE-040_050, BASE-070_020)
 
-  Bei der Anlage: quota_used = 0, Periode aus der gemeinsamen Routine
-  (BASE-070_050 Abschnitt 5; fehlen ihre Keys, wird nicht angelegt),
-  Cursor 0, Epoche 0, Hinweise NULL (VC-17).
+  Bei der Anlage schreibt die Schreibprozedur die Anfangswerte:
+  quota_used = 0, die Periode, die der Ablauf aus der gemeinsamen
+  Routine geholt hat (BASE-070_050 Abschnitt 5; fehlen ihre Keys, wird
+  nicht angelegt), Cursor 0, Epoche 0, Hinweise NULL (VC-17). Danach
+  schreiben die Spalten allein die Schreiber von BASE-070.
 
   ENTFALLEN: vpn_sessions und jeder Bezug darauf (D004-E02, P-06;
   BF-0001). Episoden fuehrt log_runtime_activity (BASE-070).
@@ -203,8 +212,8 @@ VORGAENGER:
   VC-01  -> INV-37  connection_ref eindeutig und unveraenderlich
   VC-02  -> INV-02  customer_id monoton (kein Unclaim)
   VC-03  -> INV-38  claim_deadline unveraenderlich (harte Frist)
-  VC-04  -> INV-30  Adressen unveraenderlich ausser durch den Allokator
-                    (Rollenwechsel, Adress-Reparatur)
+  VC-04  -> INV-30  Adressen unveraenderlich ausser mit Werten des
+                    Allokators in T-09 und H-10
   VC-05  -> INV-61  tunnel_type + access_role bestimmen die abgeleitete
                     Policy deterministisch
   VC-06  -> INV-32  Rollenwechsel vergibt neue Adressen
