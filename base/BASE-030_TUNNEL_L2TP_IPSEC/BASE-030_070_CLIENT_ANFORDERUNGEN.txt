@@ -1,134 +1,150 @@
 ================================================================================
-BASE-030 — CLIENT-ANFORDERUNGEN (XP/VISTA)
+BASE-030 - CLIENT-ANFORDERUNGEN (WINDOWS XP UND VISTA)
 ================================================================================
 DATEI: BASE-030_070_CLIENT_ANFORDERUNGEN.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
+        BASE-030_INDEX Abschnitt 6)
+
+ZWECK:
+  Beschreibt, welche Clients den L2TP/IPsec-Pfad nutzen, wie sie
+  eingerichtet werden und welche Grenzen fuer sie gelten.
+
+  NEU IN v1.1: Der Servername loest nur auf IPv4 auf (ANF-FW-02 d);
+  Hinweis zu fest eingestelltem "privatem DNS" (ANF-FW-02 f); die
+  Wahlwiederholung bei Verbindungsverlust ist geklaert (BF-0124 Fund 28);
+  Restrisiko und Grenze "eine oeffentliche Adresse je Client" sind in der
+  Anleitung genannt; der Verbindungsstatus kommt aus der Laufzeit, nicht
+  aus vpn_sessions (entfallen).
 
 ================================================================================
 1) UNTERSTUETZTE CLIENTS
 ================================================================================
 
-  PRIMAER: Windows XP SP2+ (32-bit und 64-bit)
-  SEKUNDAER: Windows Vista (alle Editionen)
+  PRIMAER: Windows XP ab SP2 (32 und 64 Bit). SEKUNDAER: Windows Vista.
+  Beide nutzen den eingebauten L2TP/IPsec-Client; keine Zusatzsoftware.
 
-  Beide nutzen den eingebauten Windows L2TP/IPsec VPN-Client.
-  KEINE Drittanbieter-Software erforderlich.
-
-  NICHT UNTERSTUETZT ueber L2TP/IPsec:
-  - Windows 7+ (sollen WIREGUARD nutzen, nicht L2TP/IPsec)
-  - Linux/macOS (koennen L2TP/IPsec, sollen aber WIREGUARD nutzen)
-  - Mobile Geraete (sollen WIREGUARD nutzen)
-  L2TP/IPsec existiert NUR fuer Clients die kein WireGuard
-  unterstuetzen koennen.
+  NICHT UEBER L2TP/IPsec: Windows 7 und neuer, Linux, macOS, mobile
+  Geraete - sie nutzen WireGuard (BASE-040). L2TP/IPsec gibt es nur fuer
+  Clients, die WireGuard nicht koennen (schwaecherer Pfad;
+  BASE-030_030).
 
 ================================================================================
-2) CLIENT-KONFIGURATION (WINDOWS XP)
+2) EINRICHTUNG (WINDOWS XP)
 ================================================================================
 
-  VPN-Einrichtung:
-  - Systemsteuerung → Netzwerkverbindungen → Neue Verbindung
-  - Typ: VPN-Verbindung mit dem Arbeitsplatz
-  - Server: rt-gw-001.v6.rocks (FQDN, NICHT die IP-Adresse)
-    WICHTIG: Der Client traegt IMMER den FQDN ein, nie die IP.
-    Die DNS-Aufloesung erfolgt ueber den eigenen DNS des Clients
-    (z.B. Router-DNS, Provider-DNS). Der Server-DNS (AdGuard/
-    Unbound auf SERVICE_DNS) greift erst NACH dem VPN-Aufbau.
-  - Verbindungseigenschaften → Sicherheit:
-    - VPN-Typ: L2TP/IPsec
-    - IPsec-Einstellungen: Vorinstallierter Schluessel = <PSK>
-  - Verbindungseigenschaften → Netzwerk:
-    - IPv6 deaktivieren (falls vorhanden)
+  - Systemsteuerung -> Netzwerkverbindungen -> Neue Verbindung ->
+    "Verbindung mit dem Netzwerk am Arbeitsplatz" -> VPN.
+  - Server: der Servername (FQDN), nie die IP-Adresse. Die Aufloesung
+    geschieht ueber den DNS des Clients (Router, Anbieter); der DNS des
+    Servers gilt erst im Tunnel.
+    SERVERNAME NUR IPv4 (ANF-FW-02 d): Fuer den Namen, den L2TP-Clients
+    eintragen, gibt es nur einen A-Eintrag, KEINEN AAAA-Eintrag - der
+    L2TP-Pfad ist nur IPv4. Einrichtung des Eintrags: Betrieb (DNS der
+    Domain).
+  - Eigenschaften -> Sicherheit -> IPsec-Einstellungen: "Vorinstallierten
+    Schluessel verwenden" mit dem PSK (BASE-030_020 Abschnitt 5).
+  - Eigenschaften -> Netzwerk: VPN-Typ "L2TP IPSec VPN"; IPv6 aus,
+    falls vorhanden.
+  - Eigenschaften -> Optionen: "Bei Verbindungsverlust erneut waehlen"
+    einschalten (Abschnitt 5, Wahlwiederholung).
 
-  CREDENTIALS:
-  - Benutzername: subaccount_login (z.B. vpn_a2b3c4d5e6f7g8h9)
-  - Passwort: Klartext-Passwort (aus dem der NT-Hash berechnet wird)
-  - PSK: Gemeinsamer Pre-Shared Key (fuer alle L2TP/IPsec Clients)
+  ZUGANGSDATEN:
+  - Benutzername: der Anmeldename der Connection (subaccount_login, Form
+    vpn_[a-z2-7]{16}), genau so - der AAA-Dienst lehnt jede andere
+    Schreibweise ab (BASE-020_030 A1).
+  - Kennwort: das vom Server erzeugte Kennwort der Connection (BASE-010
+    AS-08).
+  - PSK: der gemeinsame Schluessel aller L2TP-Clients.
 
 ================================================================================
-3) NAT-T REGISTRY FIX (PFLICHT)
+3) NAT-T REGISTRY-FIX (PFLICHT HINTER NAT)
 ================================================================================
 
-  PROBLEM: Windows XP hat einen Bug bei IPsec NAT-Traversal.
-  Ohne Fix scheitern VPN-Verbindungen hinter NAT-Routern
-  (Fehler 789/809).
+  PROBLEM: XP sendet ohne Fix kein ESP in UDP, wenn es selbst hinter NAT
+  sitzt; der Aufbau scheitert (Fehler 789 oder 809). LT-30.
 
-  FIX: Registry-Key setzen und neu starten:
+  FIX:
+    Pfad: HKLM\SYSTEM\CurrentControlSet\Services\IPSec
+    Name: AssumeUDPEncapsulationContextOnSendRule
+    Typ:  DWORD (32 Bit)
+    Wert: 2
+  Bedeutung: 0 = NAT-T aus (Grundwert), 1 = nur wenn der Server hinter
+  NAT steht, 2 = immer (Client und Server hinter NAT). Wert 2 ist die
+  einzige sichere Wahl. NEUSTART des Rechners noetig.
 
-  Pfad: HKLM\SYSTEM\CurrentControlSet\Services\IPSec
-  Name: AssumeUDPEncapsulationContextOnSendRule
-  Typ:  DWORD (32-bit)
-  Wert: 2
-
-  Wert-Bedeutung:
-    0 = NAT-T deaktiviert (Default)
-    1 = NAT-T nur wenn Server hinter NAT
-    2 = NAT-T immer (Client UND Server hinter NAT)
-
-  Wert 2 ist die einzig sichere Option: Der Client kann hinter
-  jedem NAT-Router sein, und der Server koennte ebenfalls hinter
-  NAT stehen (Provider-seitiges NAT, Carrier-Grade NAT).
-
-  REBOOT ERFORDERLICH nach Setzen des Registry-Keys.
-
-  IDEMPOTENZ: Das Setup-Tool (spaeter MOD-006 oder separates
-  Client-Setup-Tool) muss pruefen ob der Key bereits existiert
-  und den Wert nur setzen wenn er fehlt oder falsch ist.
-
-  REGISTRY-DATEI (.reg) fuer einfache Verteilung:
+  REGISTRY-DATEI (.reg) zum Herunterladen:
     Windows Registry Editor Version 5.00
+
     [HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\IPSec]
     "AssumeUDPEncapsulationContextOnSendRule"=dword:00000002
 
-================================================================================
-4) VERBINDUNGSABLAUF (CLIENT-SICHT)
-================================================================================
-
-  1. User klickt "Verbinden" im Windows VPN-Dialog
-  2. Windows initiiert IKEv1 Main Mode (UDP 500)
-  3. PSK-Authentifizierung (gleicher PSK auf beiden Seiten)
-  4. IKE Phase 2: CHILD_SA fuer L2TP (Transport-Mode, ESP)
-  5. NAT-T: Falls NAT erkannt, Wechsel auf UDP 4500
-  6. L2TP Control Channel (SCCRQ/SCCRP/ICRQ/ICRP)
-  7. PPP Verhandlung (LCP, Auth)
-  8. MS-CHAPv2: Username + Passwort → accel-ppp → RADIUS → DB
-  9. RADIUS Accept mit Framed-IP-Address
-  10. IPCP: Client bekommt feste IPv4 aus dem Rollen-Pool
-  11. Full-Tunnel: Default-Route zeigt auf VPN
-
-  ZEITDAUER: Typisch 3-8 Sekunden (XP, DSL).
-  Bei langsamem IKE-Handshake (Entropie-Problem auf Server):
-  haveged installieren oder virtio-rng pruefen.
+  Ein spaeteres Einrichtungswerkzeug (MOD-006 oder eigenes) setzt den
+  Wert nur, wenn er fehlt oder abweicht (idempotent).
 
 ================================================================================
-5) BEKANNTE EINSCHRAENKUNGEN
+4) VERBINDUNGSABLAUF (SICHT DES CLIENTS)
 ================================================================================
 
-  - IPv4-only: L2TP/IPsec Clients bekommen KEINE IPv6-Adresse (NA-05)
-  - Kein Split-Tunnel: Full-Tunnel ist Pflicht (gesamter Traffic
-    durch VPN). Windows XP unterstuetzt keinen Split-Tunnel fuer
-    L2TP/IPsec ohne Registry-Hacks.
-  - Kein automatischer Reconnect: XP reconnected nicht automatisch
-    bei Verbindungsverlust. Der User muss manuell neu verbinden.
-  - DNS-Konfiguration: XP uebernimmt die DNS-Server aus dem
-    PPP-IPCP (accel-ppp [dns] Sektion). Kein manuelles Setzen noetig.
-  - MTU nicht konfigurierbar: XP verhandelt die MTU per LCP mit
-    accel-ppp. Der Client kann die MTU nicht manuell ueberschreiben.
+   1. "Verbinden" im VPN-Dialog.
+   2. IKEv1 Main Mode (UDP 500), Nachweis mit dem PSK.
+   3. Phase 2: CHILD_SA fuer L2TP (Transport-Mode, ESP); bei NAT Wechsel
+      auf UDP 4500.
+   4. L2TP-Steuerkanal, dann PPP (LCP).
+   5. MS-CHAP v2: Anmeldename und Kennwort -> accel-ppp -> AAA-Dienst ->
+      Datenbank (BASE-020).
+   6. Zusage mit der festen Adresse der Connection (fixed_ip); IPCP.
+   7. Gesperrt, bis vpn-policy-apply die Sitzung freigibt (BASE-030_040
+      Abschnitt 2.1); danach Vollzugang ueber den Tunnel.
+  DAUER: typisch 3 bis 8 s (XP, DSL); die Freigabe folgt in der Regel
+  binnen einer Sekunde nach IPCP. Bei langsamem IKE wegen fehlender
+  Zufallsquelle des Servers: Entropiequelle der Plattform pruefen
+  (BASE-005).
+
+================================================================================
+5) BEKANNTE GRENZEN
+================================================================================
+
+  - NUR IPv4: L2TP/IPsec-Clients erhalten keine IPv6-Adresse (NA-05).
+  - VOLLTUNNEL: der gesamte Verkehr durch den Tunnel; kein Split-Tunnel.
+  - EIN DNS: XP uebernimmt den DNS-Server aus IPCP (genau einer,
+    SERVICE_DNS; LT-41); nichts von Hand einzustellen.
+    PRIVATES DNS (ANF-FW-02 f): Ein fest eingestelltes "privates DNS"
+    bzw. DNS ueber HTTPS im Browser umgeht den DNS des Servers und damit
+    den DNS-Zwang (BASE-050_050); es ist abzuschalten. Die Anleitung
+    nennt das.
+  - MTU: XP verhandelt sie per LCP; keine Einstellung am Client.
+  - WAHLWIEDERHOLUNG (BF-0124 Fund 28; berichtigt): v1.0 sagte an einer
+    Stelle, Clients verbaenden sich nach einem Neustart des Daemons von
+    selbst neu, an einer anderen, XP verbinde nie von selbst neu. Es gilt:
+    XP waehlt nur neu, wenn "Bei Verbindungsverlust erneut waehlen"
+    gesetzt ist; die Anleitung empfiehlt die Option. Ohne sie verbindet
+    der Nutzer von Hand neu. Den Verlust erkennt der Client ueber seine
+    eigene Lebenspruefung (LCP); nach einem Neustart von accel-ppp sind
+    alle Sitzungen beendet (LT-33).
+  - EINE OEFFENTLICHE ADRESSE JE CLIENT: Mehrere L2TP-Clients hinter
+    derselben oeffentlichen IPv4-Adresse (im Haushalt, aber auch hinter
+    dem Carrier-NAT eines Anbieters, etwa bei DS-Lite oder im Mobilfunk)
+    koennen sich stoeren; zugesichert ist nur ein Client je Adresse
+    (LT-37; BASE-030_060 Abschnitt 5).
+  - SICHERHEIT: L2TP/IPsec ist der schwache Pfad; das Restrisiko aus
+    gemeinsamem PSK und MS-CHAP v2 nennt die Anleitung offen
+    (BASE-030_030 Abschnitt 2a).
 
 ================================================================================
 6) PANEL-CONSUMABILITY (R-17)
 ================================================================================
 
-  - Client-Setup-Anleitung: Panel bietet herunterladbare Anleitung
-    fuer XP-Einrichtung (PDF oder Textdatei)
-  - Registry-Fix: Panel bietet .reg-Datei zum Download
-    (NAT-T Fix, idempotent)
-  - PSK-Einsicht: Panel zeigt Klartext-PSK fuer ADMIN
-    (damit Marco den PSK an Kunden weitergeben kann).
-    Jede Einsichtnahme wird im Audit-Log protokolliert.
-    Der User braucht den PSK fuer selbstaendigen VPN-Aufbau —
-    Connection-Infos muessen leicht einsehbar sein (Marco-Grundsatz).
-  - Verbindungsstatus: Panel zeigt ob ein L2TP_IPSEC Client
-    aktuell verbunden ist (aus vpn_sessions)
+  - Anleitung fuer XP und Vista zum Herunterladen (Text oder PDF), mit
+    Servername, Registry-Fix, Option der Wahlwiederholung, Hinweis zum
+    privaten DNS und den Grenzen aus Abschnitt 5.
+  - Registry-Datei (.reg) zum Herunterladen.
+  - PSK: Anzeige nach BASE-030_020 Abschnitt 5 (Leseweg, Protokoll; wer
+    ihn sieht, entscheidet BASE-110, offener Punkt OP-LT-02).
+  - Verbindungsstatus einer L2TP-Connection: aus der Laufzeit (Adapter,
+    ueber BASE-070); "verbunden seit" aus dem gemeldeten Beginn. Nicht
+    aus vpn_sessions (entfallen, D004) und nicht aus radacct allein.
 
 ================================================================================
 CHANGELOG

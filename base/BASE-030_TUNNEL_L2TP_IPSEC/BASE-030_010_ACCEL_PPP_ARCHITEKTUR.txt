@@ -1,217 +1,586 @@
 ================================================================================
-BASE-030 — ACCEL-PPP ARCHITEKTUR
+BASE-030 - ACCEL-PPP ARCHITEKTUR UND KONFIGURATION
 ================================================================================
 DATEI: BASE-030_010_ACCEL_PPP_ARCHITEKTUR.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
+        BASE-030_INDEX Abschnitt 6)
+
+ZWECK:
+  Legt den L2TP/PPP-Daemon fest: warum accel-ppp, wie er gebaut und
+  gestartet wird, welche Module er laedt und welche Konfiguration gilt.
+  Jeder Wert der Konfiguration ist entweder feste Konfiguration oder ein
+  Key von BASE-090 (Abschnitt 6, ANF-ST-08).
+
+  NEU IN v1.1: single-session=deny und check-ip (zwei Schlussriegel,
+  BF-0012, ANF-SC-03 a); [radius] mit timeout 12, max-try 2, sid-in-auth,
+  NAS-IP-Address 127.0.0.1 (ANF-AAA-04); acct-interim-interval aus
+  radius_acct_interim_seconds (Wirkung RENDER, Abschnitt 7); Protokolle
+  ohne rohe Anmeldenamen (ANF-AAA-04 g); dns2 entfaellt (LT-41);
+  unit-cache aus (ANF-FW-02 a); Obergrenzen der Sitzungen (ANF-PF-02 d);
+  Verwaltungsschnittstelle nur lokal mit Kennwort (AD-5); die radattr-
+  Datei entfaellt; die systemd-Einbindung folgt der Startfolge der
+  Plattform (Requires= und After= auf nftables.service, ANF-PF-02 a).
 
 ================================================================================
 1) WARUM ACCEL-PPP
 ================================================================================
 
-  accel-ppp ersetzt den klassischen Stack aus xl2tpd + pppd + pppd-
-  RADIUS-Plugin durch einen einzigen Daemon. Vorteile:
+  accel-ppp ersetzt den klassischen Stack aus xl2tpd, pppd und dem
+  RADIUS-Plugin von pppd durch einen einzigen Daemon (Entscheidung bis
+  v1.0, beibehalten):
+  - ein Prozess statt drei;
+  - eingebaute RADIUS-Anbindung fuer Anmeldung und Abrechnung;
+  - eingebaute Verwaltung der Sitzungen mit Schlussriegel
+    (single-session) und lokaler Verwaltungsschnittstelle;
+  - Hook-Schnittstelle im Stil von pppd (ip-pre-up, ip-up, ip-down);
+  - aktiv gepflegt (Versionen 1.13 und 1.14 laut v1.0; die genaue
+    Fassung wird bei der Umsetzung festgelegt, Abschnitt 1a).
 
-  - Ein Prozess statt drei (kein separater L2TP-Daemon + PPP-Daemon)
-  - Eingebaute RADIUS-Anbindung (kein pppd-Plugin noetig)
-  - Eingebautes Session-Management (single-session=replace)
-  - Eingebauter Shaper (tc-Integration fuer QoS, ab MOD-003)
-  - pppd-kompatible Hook-Schnittstelle (ip-up/ip-down mit Env-Vars)
-  - Aktiv gepflegte Codebasis (1.13.0 Release 2024-03-30,
-    1.14.0 Release 2026-01; Version wird bei Implementation
-    auf aktuellsten stabilen Tag gepinnt)
+  Das alte Konzept nennt xl2tpd und pppd (Vorgaenger: BASE-030_INDEX);
+  RetroTunnel fuehrt accel-ppp als einzigen L2TP/PPP-Daemon (LT-01). Es
+  gibt kein Debian-Paket ppp auf dem Server (BASE-005_020).
 
-  EINSCHRAENKUNG: accel-ppp ist NICHT in Debian main. Installation
-  erfolgt durch Source-Build gegen libpcre2-dev (Debian 13 hat
-  libpcre3 entfernt).
-  BUILD-VERTRAG:
-  - Exakter Git-Tag oder Commit-Hash wird bei Implementation fixiert
-  - Build-Flags und Abhaengigkeiten dokumentiert in implementation/guides/
-  - Reproduzierbarer Build (deterministisch wiederholbar)
-  - Update-Pfad: Neuer Tag → Build → Test → Deploy (kein Auto-Update)
-  - Rollback: Vorheriges Binary bleibt als Fallback erhalten
-
-================================================================================
-2) MODUL-ARCHITEKTUR
-================================================================================
-
-  accel-ppp ist modular. Module werden in [modules] geladen:
-
-  PFLICHT-MODULE (RetroTunnel):
-    log_file          Datei-basiertes Logging
-    l2tp              L2TP-Protokoll-Handler
-    auth_mschap_v2    MS-CHAPv2 Authentifizierung (XP-kompatibel)
-    radius            RADIUS-Client (Auth + Accounting)
-    pppd_compat       ip-up/ip-down Hook-Schnittstelle
-
-  OPTIONAL (spaeter):
-    shaper            tc-basiertes QoS pro Session (MOD-003)
-
-  NICHT GELADEN (nicht benoetigt):
-    pptp, pppoe, sstp, ipoe    (andere Tunneltypen)
-    auth_pap, auth_chap_md5    (nicht fuer L2TP/IPsec benoetigt)
-    connlimit                  (Limit via RADIUS SimUse)
+  1a) BAUVERTRAG (accel-ppp steht nicht in Debian main)
+    - Bau aus den Quellen gegen libpcre2 (Debian 13 fuehrt libpcre3
+      nicht mehr).
+    - Ein genauer Git-Tag oder Commit wird bei der Umsetzung festgelegt;
+      Bauoptionen und Abhaengigkeiten stehen in der Bauanleitung der
+      Umsetzung. Der Bau ist wiederholbar.
+    - Aktualisierung: neuer Tag, Bau, Test (BASE-030_095), Einspielen;
+      keine automatische Aktualisierung. Das vorige Programm bleibt als
+      Rueckfall erhalten.
+    - Jede Annahme dieses Moduls ueber accel-ppp (BASE-030_INDEX
+      Abschnitt 9, E-LT-nn) wird an der festgelegten Fassung geprueft,
+      bevor sie gilt; wo eine Option anders heisst, gilt der Name der
+      Fassung mit derselben Wirkung.
 
 ================================================================================
-3) KONFIGURATIONSSTRUKTUR
+2) MODULE
 ================================================================================
 
-  Hauptdatei: /etc/accel-ppp.conf
+  GELADEN ([modules], in dieser Reihenfolge):
+    log_file          Protokoll in Dateien (Abschnitt 4)
+    l2tp              L2TP-Protokoll
+    auth_mschap_v2    MS-CHAP v2 (Windows XP und Vista); den Nachweis
+                      prueft der AAA-Dienst (BASE-020_030 A7), accel-ppp
+                      leitet nur weiter
+    radius            RADIUS-Client fuer Anmeldung und Abrechnung
+    sigchld           Verwaltung der Kindprozesse; Voraussetzung fuer
+                      pppd_compat
+    pppd_compat       Hooks ip-pre-up, ip-up, ip-down (BASE-030_040)
+
+  SPAETER (nicht in v1): shaper (Formung je Sitzung, MOD-003).
+
+  NICHT GELADEN: pptp, pppoe, sstp, ipoe (andere Tunnelarten); auth_pap,
+  auth_chap_md5, auth_mschap_v1 (nur MS-CHAP v2 ist zugelassen,
+  BASE-020_030 d); ippool (kein eigener Adressvorrat, Abschnitt 5);
+  connlimit (die Begrenzung leisten SimUse und der Schlussriegel);
+  chap-secrets (keine lokalen Zugangsdaten, SQL-first).
+
+================================================================================
+3) KONFIGURATION /etc/accel-ppp.conf (KOPIERFAEHIG)
+================================================================================
+
+  Der folgende Block ist kopierfaehig: Kommentare stehen hinter "#" auf
+  eigenen Zeilen; Erklaerungen folgen in Abschnitt 4. Platzhalter in
+  spitzen Klammern sind Secrets (BASE-005_060 B-5, C-1) und stehen nur
+  in der Datei (root:root 0600, BASE-005_040).
+
+    [modules]
+    log_file
+    l2tp
+    auth_mschap_v2
+    radius
+    sigchld
+    pppd_compat
+
+    [core]
+    log-error=/var/log/accel-ppp/core.log
+    thread-count=4
+
+    [common]
+    single-session=deny
+    check-ip=1
+    sid-source=urandom
+    max-sessions=1200
+    max-starting=64
+
+    [log]
+    log-file=/var/log/accel-ppp/accel-ppp.log
+    level=2
+
+    [l2tp]
+    bind=0.0.0.0
+    verbose=0
+    ppp-max-mtu=1400
+
+    [ppp]
+    verbose=0
+    min-mtu=1280
+    mtu=1400
+    mru=1400
+    ipv4=require
+    ipv6=deny
+    mppe=deny
+    ccp=0
+    lcp-echo-interval=30
+    lcp-echo-failure=3
+    unit-cache=0
+
+    [radius]
+    nas-ip-address=127.0.0.1
+    gw-ip-address=10.77.0.10
+    server=127.0.0.1,<C-1>,auth-port=1812,acct-port=1813,fail-timeout=0,max-fail=0
+    timeout=12
+    max-try=2
+    sid-in-auth=1
+    acct-on=0
+    acct-interim-interval=60
+    acct-delay-start=0
+    acct-timeout=0
+    verbose=0
+
+    [dns]
+    dns1=10.77.0.1
+
+    [client-ip-range]
+    0.0.0.0/0
+
+    [pppd-compat]
+    ip-pre-up=/etc/accel-ppp/ip-pre-up
+    ip-up=/etc/accel-ppp/ip-up
+    ip-down=/etc/accel-ppp/ip-down
+    fork-limit=64
+    verbose=0
+
+    [cli]
+    tcp=127.0.0.1:2001
+    password=<B-5>
+
+  Die Einrueckung um vier Stellen dient nur der Darstellung; in der
+  Datei beginnt jede Zeile in Spalte 1. Die Zeile server= ist laenger
+  als die uebrigen Zeilen dieser Datei; sie wird nicht umbrochen, weil
+  accel-ppp eine Option je Zeile liest.
+  Ausser der Zeile acct-interim-interval (Abschnitt 7) und den zwei
+  Secrets aendert im Betrieb kein Werkzeug diese Datei.
+
+  NICHT GESETZT (bewusst): lcp-echo-timeout (Abschnitt 4 [ppp]),
+  radattr-prefix (Abschnitt 4 [pppd-compat]), log-fail-file,
+  log-debug, per-session-Protokolle (Abschnitt 4 [log]), telnet= in
+  [cli], [ip-pool], chap-secrets, [shaper].
+
+================================================================================
+4) ERKLAERUNG DER WERTE
+================================================================================
 
   [core]
-    thread-count = 4            Anzahl Worker-Threads. Beeinflusst
-                                Parallelitaet + fork-limit Default (threads*2).
-                                KANDIDAT FUER SETTINGS-KEY (BASE-090).
-    log-error = /var/log/accel-ppp/core.log
+    thread-count=4      Arbeits-Threads. Feste Konfiguration (Abschnitt
+                        6): Der Wert folgt der Zahl der Kerne der
+                        Auslegung, nicht dem Betrieb, und wirkt erst mit
+                        einem Neustart, der alle Sitzungen beendet.
+    log-error           Fehlerprotokoll des Kerns.
 
   [common]
-    single-session = replace    LETZTER RETTUNGSMECHANISMUS gegen SimUse-Races.
-                                Dies ist NICHT der normale Policy-Pfad.
-                                Normal: RADIUS SimUse=1 lehnt zweite Session ab.
-                                Replace greift NUR wenn eine Race-Condition den
-                                RADIUS-Check umgeht. In diesem Fall beendet
-                                accel-ppp die alte Session zugunsten der neuen.
-                                RISIKO: Ein Angreifer mit gueltigem Login koennte
-                                theoretisch eine bestehende Session verdraengen.
-                                Mitigation: RADIUS SimUse ist der primaere Schutz,
-                                replace ist Belt-and-Suspenders (letzter Fallback).
+    single-session=deny SCHLUSSRIEGEL 1 (BASE-070 DEC-SC-06, BF-0012;
+                        LT-35): Eine zweite Sitzung desselben
+                        Anmeldenamens wird abgewiesen, die bestehende
+                        bleibt. Der normale Weg ist SimUse im AAA-Dienst
+                        (BASE-020_030 Abschnitt 3); der Riegel greift
+                        nur, wenn SimUse eine lebende Sitzung nicht sieht.
+                        Er weist nur AB, er ordnet nichts zu und laesst
+                        nichts zu (BASE-020_060 G4; ANF-SC-16 c).
+                        v1.0 setzte "replace": Damit konnte ein Inhaber
+                        gueltiger Zugangsdaten eine bestehende Sitzung
+                        verdraengen, gerade wenn deren radacct-Zeile
+                        fehlt (BF-0012). ENTFALLEN.
+                        GROSS- UND KLEINSCHREIBUNG: accel-ppp vergleicht
+                        die Namen byteweise (Annahme E-LT-03). Bietet die
+                        festgelegte Fassung eine Option, die beim
+                        Vergleich Gross- und Kleinschreibung gleichsetzt,
+                        wird sie zusaetzlich gesetzt (ANF-SC-16 c). Ohne
+                        sie ist der Riegel gleich streng: Der AAA-Dienst
+                        laesst nur Namen im festen Format aus
+                        Kleinbuchstaben zu (BASE-020_030 A1).
+    check-ip=1          SCHLUSSRIEGEL 2 (ANF-SC-03 a; LT-35): Eine neue
+                        Sitzung, deren Tunneladresse schon einer
+                        bestehenden Sitzung zugewiesen ist, wird
+                        abgewiesen (Annahme E-LT-02; der Abschnitt der
+                        Option folgt der festgelegten Fassung). Zweite
+                        Lage desselben Riegels: der Hook ip-pre-up
+                        (BASE-030_040 Abschnitt 2).
+    sid-source=urandom  Die Sitzungskennung (Acct-Session-Id) entsteht
+                        aus dem Zufallsgenerator, 64 Bit: ueber Neustarts
+                        eindeutig (ANF-AAA-04 d; Annahme E-LT-05). Der
+                        Abgleich verlaesst sich darauf nicht allein: Eine
+                        Kennung zaehlt nur zusammen mit Name oder Adresse
+                        (BASE-070_020 Schritt L4).
+    max-sessions=1200   OBERGRENZE DER L2TP-SITZUNGEN (ANF-PF-02 d): die
+                        Auslegung der Plattform (BASE-005_020 Abschnitt
+                        8). Darueber weist accel-ppp neue Sitzungen ab
+                        (fail-closed); die Plattform meldet ab 80 %
+                        (PLATFORM_CAPACITY_LIMIT). Feste Konfiguration.
+    max-starting=64     Hoechstens 64 Sitzungen gleichzeitig im Aufbau.
+                        Der Wert entspricht den 64 Bearbeitern des
+                        AAA-Dienstes (BASE-020_030 Abschnitt 8 h) und dem
+                        Budget der Hook-Verbindungen (BASE-005_020
+                        Abschnitt 8): Ein Ansturm nach einem Neustart
+                        wird gestaffelt statt den AAA-Dienst zu fluten.
+                        Feste Konfiguration (Annahme E-LT-11).
 
-  [log]
-    log-file = /var/log/accel-ppp/accel-ppp.log
-    log-fail-file = /var/log/accel-ppp/auth-fail.log
-    level = 3                   Info-Level (Produktion: 1 oder 2)
+  [log] (ANF-AAA-04 g)
+    level=2             Fehler und Warnungen. Hoehere Stufen nennen je
+                        Sitzung Einzelheiten der Anmeldung; der gesendete
+                        Anmeldename soll nicht roh im Protokoll stehen.
+                        Feste Konfiguration.
+    log-fail-file       NICHT GESETZT (AUSWEICHWEG aus ANF-AAA-04 g): Das
+                        Fehlerprotokoll hielte Versuche mit beliebigem
+                        Namen fest. Fehlversuche stehen allein in
+                        radpostauth und im Journal des AAA-Dienstes, dort
+                        mit Name nur nach bestandenem Format (BASE-020_030
+                        A1 und Abschnitt 8 i).
+    Keine Protokolle je Sitzung oder Benutzer (per-session, per-user-dir)
+    und kein log-debug. Die Dateien unter /var/log/accel-ppp/ rotiert die
+    Plattform (BASE-005_040). Ob kein roher Name erscheint, zeigt
+    T-LT-56 (Annahme E-LT-14).
 
   [l2tp]
-    bind = 0.0.0.0              MUSS 0.0.0.0 sein (NICHT SERVICE_GW_PPP).
-                                Begruendung: L2TP-Pakete kommen mit der WAN-IP
-                                als Zieladresse an (IPsec Transport-Mode Traffic-
-                                Selector ist dynamic[udp/1701] auf der WAN-IP).
-                                Sicherheit: nftables erlaubt UDP 1701 NUR via
-                                IPsec (meta ipsec exists). Nackte L2TP-Pakete
-                                werden gedroppt (BASE-050).
-    lcp-echo-interval = 30      Dead-Peer-Detection Intervall (Sekunden)
-    lcp-echo-failure = 3        Anzahl fehlgeschlagener Echos bis Disconnect
-                                Disconnect nach 3x30 = 90s ohne Echo-Antwort.
-                                KEIN lcp-echo-timeout gesetzt: Wenn timeout
-                                gesetzt ist, aktiviert accel-ppp adaptive Echo
-                                und ignoriert lcp-echo-failure. Deterministisches
-                                Verhalten (interval + failure) ist bevorzugt.
-    ppp-max-mtu = 1400          Harte Obergrenze fuer verhandelte PPP-MTU.
-                                Deckelt [ppp] mtu. Muss mit [ppp] mtu=1400
-                                uebereinstimmen (Detail → _060).
-
-  [radius]
-    gw-ip-address = 10.77.0.10  MUSS in [radius] stehen (nicht [ppp]).
-                                Server-Seite des PPP-Links (SERVICE_GW_PPP).
-                                Ohne diesen Parameter kann accel-ppp die
-                                Framed-IP-Address aus dem RADIUS-Reply nicht
-                                als Peer-IP zuweisen.
-    server = 127.0.0.1,<SECRET>,auth-port=1812,acct-port=1813
-    acct-interim-interval = 300 Interim-Accounting alle 5 Minuten
-                                (haelt radacct aktuell fuer SimUse-Pruefung)
-    acct-delay-start = 0        MUSS 0 sein (LT-25). Verzoegerung >0 wuerde
-                                das Timing-Fenster der radacct-Korrelation
-                                in der Session-Bridge unkontrolliert vergroessern.
-    acct-timeout = 0            Accounting-Timeout: 0 = aktive Sessions werden
-                                bei Accounting-Antwort-Ausfall NICHT terminiert.
-                                Entscheidung: Fail-Closed gilt fuer NEUE Sessions
-                                (RADIUS REJECT bei DB-Down). BESTEHENDE Sessions
-                                bleiben bei Accounting-Stoerung aktiv — ein
-                                ungeplanter Massenabwurf waere operativ schaedlicher.
-                                Default (3s) wuerde Sessions bei kurzzeitiger
-                                DB-Stoerung hart beenden.
+    bind=0.0.0.0        MUSS 0.0.0.0 sein (LT-03), nicht SERVICE_GW_PPP:
+                        L2TP-Pakete tragen nach dem Entschluesseln die
+                        WAN-Adresse als Ziel (Transport-Mode, Selector
+                        dynamic[udp/1701]). Nackte L2TP-Pakete verwirft
+                        die Firewall (meta ipsec exists, BASE-050; LT-29).
+    ppp-max-mtu=1400    Obergrenze der verhandelten PPP-MTU (LT-27;
+                        BASE-030_060).
+    verbose=0           keine Protokollzeilen je Paket.
 
   [ppp]
-    mtu = 1400                  Konservativ sicher (Detail → _060)
-    mru = 1400
-    min-mtu = 1280              Untergrenze
-    ipv4 = require              IPv4 ist Pflicht
-    ipv6 = deny                 L2TP_IPSEC ist IPv4-only (A-06, NA-05)
-    mppe = deny                 IPsec verschluesselt bereits. MPPE ist
-                                redundant und verursacht Kompatibilitaets-
-                                probleme mit einigen XP-Versionen.
-    ccp = 0                     Compression Control Protocol deaktiviert
+    mtu, mru, min-mtu   1400, 1400, 1280 (LT-27; BASE-030_060).
+    ipv4=require,       L2TP/IPsec ist nur IPv4 (LT-17; A-06, NA-05).
+    ipv6=deny
+    mppe=deny, ccp=0    IPsec verschluesselt bereits; MPPE und Kompression
+                        entfallen (LT-14, LT-15; BASE-030_030 Abschnitt 4).
+    lcp-echo-interval=30,
+    lcp-echo-failure=3  Lebenspruefung der Gegenstelle: Trennung nach
+                        3 x 30 s = 90 s ohne Antwort (LT-36). KEIN
+                        lcp-echo-timeout: Mit ihm wechselt accel-ppp auf
+                        ein anpassendes Verfahren und wertet
+                        lcp-echo-failure nicht mehr aus; das feste
+                        Verfahren ist vorhersagbar. Feste Konfiguration.
+    unit-cache=0        JE SITZUNG EINE NEUE SCHNITTSTELLE (ANF-FW-02 a,
+                        ANF-PA-04 f; LT-16): accel-ppp haelt keine
+                        Schnittstellen nach dem Ende vor und verwendet
+                        keine wieder. Jede Sitzung erhaelt eine neue
+                        Schnittstelle mit neuem Index; der Name pppN kann
+                        sofort neu vergeben werden (Annahme E-LT-08).
+                        Das Freigabe-Set bindet die Freigabe an den Index
+                        (BASE-050_030 Abschnitt 4). v1.0 beschrieb das
+                        Vorhalten als Vorteil; ENTFALLEN.
 
-  [dns]
-    dns1 = 10.77.0.1            SERVICE_DNS (ab PH3)
-    dns2 = 10.77.0.2            SERVICE_RESOLVER (Fallback)
+  [radius] (ANF-AAA-04)
+    nas-ip-address=127.0.0.1
+                        Ein NAS (ANF-AAA-04 f; BASE-020_030 P3). Der
+                        AAA-Dienst kennt genau diesen Client.
+    gw-ip-address=10.77.0.10
+                        Server-Seite jedes PPP-Links (SERVICE_GW_PPP);
+                        MUSS in [radius] stehen (LT-05). Ohne sie weist
+                        accel-ppp die Framed-IP-Address der Zusage nicht
+                        als Gegenstelle zu.
+    server=             Der AAA-Dienst auf 127.0.0.1 mit dem Shared Secret
+                        C-1. fail-timeout=0 und max-fail=0: Der einzige
+                        Server wird nach Fehlversuchen nicht abgeschaltet
+                        (sonst scheiterte jede Anmeldung fuer die Dauer
+                        der Abschaltung, auch nach dem Ende einer kurzen
+                        Stoerung; Annahme E-LT-06).
+    timeout=12,         Zeitlimit und Versuche fuer Anmeldung UND
+    max-try=2           Abrechnung (ANF-AAA-04 a; BASE-020 E-AAA-10):
+                        laenger als die letzte Grenze des AAA-Dienstes
+                        (10 s); eine unbeantwortete Anfrage wird einmal
+                        nach 12 s neu gesendet. WIEDERHOLDAUER EINER
+                        ABRECHNUNGSMELDUNG (ANF-SC-03 h): 12 s x 2 =
+                        24 s. Gegen diesen Wert prueft BASE-070 seine
+                        Karenz (BASE-070_070 Regel K-h; ANF-LT-02).
+                        BASE-070 Regel K-d (vpn_cleanup_timeout_seconds
+                        kleiner als das Zeitlimit) ist mit 12 s erfuellt.
+    sid-in-auth=1       Die Sitzungskennung steht schon im Access-Request
+                        (ANF-AAA-04 d, ANF-SC-03 i): Die Sonde erkennt so
+                        die Sitzung des eigenen Versuchs (BASE-070_030
+                        P1; Annahme E-LT-05).
+    acct-on=0           Kein Accounting-On/-Off. Einen Neustart erkennt
+                        der Abgleich an der Instanzkennung (BASE-070_020
+                        L3, BASE-070_040 AD-7), nicht an einer Meldung;
+                        der AAA-Dienst aendert radacct bei diesen
+                        Meldungen ohnehin nicht (BASE-020_030
+                        Abschnitt 4).
+    acct-interim-interval=60
+                        Zwischenmeldung je Sitzung. Der Wert kommt aus
+                        radius_acct_interim_seconds (Vorschlag 60,
+                        Grenzen 60..600; ANF-ST-08, ANF-AAA-04 e) und
+                        wird gerendert (Abschnitt 7). v1.0: fest 300.
+                        Der AAA-Dienst sendet kein Acct-Interim-Interval
+                        (BASE-020_030 Abschnitt 8 f; AAA-12).
+    acct-delay-start=0  MUSS 0 sein (LT-25). NEUE BEGRUENDUNG (ANF-SC-03
+                        g): Die Sperre der Anmeldung wird bei
+                        Accounting-Start freigegeben und laeuft sonst
+                        nach ihrer TTL ab (BASE-070_030); die Nutzung soll
+                        innerhalb dieser TTL im Protokoll stehen. Die
+                        Begruendung der v1.0 (Fenster der radacct-
+                        Korrelation im Hook) ist mit der Korrelation
+                        entfallen.
+    acct-timeout=0      Bestehende Sitzungen laufen bei unbeantworteter
+                        Abrechnung weiter (LT-39; BASE-020_020 Abschnitt
+                        4, Ausnahme 2): Fail-closed gilt fuer NEUE
+                        Sitzungen; ein ungeplanter Massenabwurf bei einer
+                        kurzen Stoerung der Datenbank oder des
+                        AAA-Dienstes waere schaedlicher. Die Abrechnung
+                        geht dann in den Puffer des AAA-Dienstes
+                        (BASE-020_050 Abschnitt 4).
+    CLASS (ANF-AAA-04 c, ANF-SC-03 f): accel-ppp sendet das Attribut
+                        Class der Zusage unveraendert in jeder
+                        Abrechnungsmeldung der Sitzung zurueck (RFC 2865
+                        Abschnitt 5.25; Annahme E-LT-04). Es traegt den
+                        Halter der Sperre (BASE-070_030 Abschnitt 4). Es
+                        gibt dafuer keine Option; die Pruefung zeigt es
+                        (T-LT-53).
+    verbose=0           keine Ausgabe der Attribute ins Protokoll (sie
+                        enthielten User-Name und Class; ANF-AAA-04 g).
+
+  [dns] (LT-41)
+    dns1=10.77.0.1      GENAU EIN DNS-Server: SERVICE_DNS (AdGuard Home,
+                        IPv4). "dns1" ist der Name der Option in
+                        accel-ppp, kein zweiter Begriff des Konzepts. Es
+                        gibt keinen Ausweich-DNS: dns2 = 10.77.0.2 der
+                        v1.0 ENTFAELLT (Changelog v1.6, BF-0124 Fund 24) -
+                        SERVICE_RESOLVER (Unbound auf 10.77.0.2:5353) ist
+                        der vorgelagerte Resolver von AdGuard und nie
+                        Client-DNS; ein Ausweich-DNS wuerde zudem den
+                        DNS-Zwang aushebeln (BASE-050_050). L2TP-Auspraegung
+                        der Plattform-Invariante PF-19.
 
   [client-ip-range]
-    0.0.0.0/0                   Whitelist erlaubter QUELL-IPs fuer eingehende
-                                L2TP-Verbindungen. NICHT die IP-Zuweisung
-                                (die kommt ueber RADIUS Framed-IP-Address).
-                                Ohne Eintrag lehnt accel-ppp ALLE Verbindungen
-                                ab. Zugangskontrolle uebernimmt nftables +
-                                RADIUS-Auth.
+    0.0.0.0/0           Erlaubte QUELL-Adressen eingehender L2TP-
+                        Verbindungen, nicht die Vergabe von Adressen;
+                        ohne Eintrag lehnt accel-ppp jede Verbindung ab
+                        (LT-04; Stand des Testservers laut v1.0). Den
+                        Zugang regeln IPsec, die Firewall und die
+                        Anmeldung.
 
   [pppd-compat]
-    ip-up = /etc/accel-ppp/ip-up
-    ip-down = /etc/accel-ppp/ip-down
-    ip-pre-up = /etc/accel-ppp/ip-pre-up
-                                Optionaler Frueh-Guard (Detail → _040 §2)
-    fork-limit = 8              Max gleichzeitige Hook-Hintergrundprozesse.
-                                Default: threads*2. Bei Reconnect-Storm (z.B.
-                                Provider-Stoerung, strongSwan-Restart) stauen
-                                sich Hooks. PPP-Sessions stehen, aber Release
-                                wird verzoegert → User sieht "verbunden aber
-                                kein Traffic". Wert muss zur Last passen.
-                                KANDIDAT FUER SETTINGS-KEY (BASE-090).
-    radattr-prefix = /var/run/radattr
-                                Schreibt pro Session eine Datei mit allen
-                                RADIUS-Reply-Attributen (parsebar mit awk).
+    ip-pre-up, ip-up, ip-down
+                        die drei Hooks (BASE-030_040; Pfade BASE-005_040
+                        Abschnitt 3).
+    fork-limit=64       Hoechstens 64 Hook-Prozesse gleichzeitig; weitere
+                        warten in der Reihe von accel-ppp. Der Wert
+                        entspricht dem Budget "Hooks von vpn-policy-apply
+                        64" der Datenbank (BASE-005_020 Abschnitt 8): Jeder
+                        Hook ruft vpn-policy-apply mit einer Verbindung.
+                        v1.0: 8 und "Kandidat fuer Settings-Key". Feste
+                        Konfiguration (Abschnitt 6).
+    radattr-prefix      NICHT GESETZT. v1.0 schrieb je Sitzung eine Datei
+                        mit allen Attributen der Zusage. Sie enthielte den
+                        Halter der Sperre (Class), und kein Hook braucht
+                        sie (BASE-030_040). ENTFALLEN.
 
-  [cli]
-    tcp = 127.0.0.1:2001        Telnet-CLI (nur lokal, Debugging/Monitoring)
-                                accel-cmd show sessions
-
-================================================================================
-4) SYSTEMD-INTEGRATION
-================================================================================
-
-  Service: accel-ppp.service (custom Unit)
-
-  [Unit]
-  Description=accel-ppp VPN Server (L2TP/IPsec)
-  After=network-online.target lo-service-ips.service
-        mariadb.service freeradius.service strongswan.service
-  Requires=lo-service-ips.service
-
-  BOOT-ABHAENGIGKEIT (BASE-005_080 §3):
-  Kanonische Boot-Sequenz aus BASE-005_080:
-  Phase 3: Auth + Tunnel (strongswan, accel-ppp)
-  Phase 4: Firewall + Netzwerk-Services (nftables)
-  accel-ppp startet NACH strongswan.service (After=).
-  nftables laedt NACH den Tunnel-Diensten — das ist BEWUSST so
-  (BASE-005_080 §3 Phase 4 HINWEIS): Tunnel-Interfaces muessen
-  existieren bevor nft-Regeln sie referenzieren koennen.
-  SICHERHEIT: Das Default-Deny auf ppp* (BASE-050, Wildcard-Regel)
-  funktioniert auch ohne existierende PPP-Interfaces, weil nftables
-  Wildcard-Patterns auf zukuenftige Interfaces matcht. Zusaetzlich
-  ist die nftables Default-Policy DROP — kein offener Forward-Pfad
-  ohne geladenes Ruleset.
-
-  RESTART-VERHALTEN:
-  Restart=on-failure, RestartSec=5
-  Bei accel-ppp Crash: alle aktiven L2TP-Sessions sterben.
-  PPP-Interfaces werden vom Kernel entfernt. Clients reconnecten
-  nach LCP-Timeout (typisch 30-120 Sekunden).
+  [cli] (AD-5; ANF-PF-02 c; BASE-030_050 Abschnitt 1)
+    tcp=127.0.0.1:2001  Die Verwaltungsschnittstelle bleibt auf
+                        127.0.0.1:2001 TCP (kein Socket: accel-ppp bietet
+                        ihn nicht; Annahme E-LT-15). Kein telnet=.
+    password=<B-5>      Kennwort der Schnittstelle (BASE-005_060 B-5;
+                        ANF-PF-02 b). Es steht nur in dieser Datei. Der
+                        Adapter liest es dort und sendet es ueber die
+                        Verbindung; es erscheint in keiner Prozessliste,
+                        keiner Umgebung und keinem Protokoll (AD-5). Ein
+                        Werkzeug, das das Kennwort als Argument
+                        erwartet (accel-cmd -P), benutzt RetroTunnel
+                        nicht.
+                        Zusaetzlich nimmt die Firewall lokale
+                        Verbindungen zu Port 2001 nur von root an
+                        (ANF-LT-04): Kein unprivilegierter Dienst - auch
+                        nicht der AAA-Dienst - kann die Schnittstelle
+                        bedienen.
 
 ================================================================================
-5) IP-POOL STRATEGIE
+5) ADRESSEN: KEIN EIGENER VORRAT
 ================================================================================
 
-  accel-ppp hat KEINEN eigenen IP-Pool. Alle IPs kommen ueber RADIUS:
+  accel-ppp fuehrt KEINEN Adressvorrat (ANF-PA-05, ANF-SC-03 a; BASE-070
+  AV-3). Die Tunneladresse einer Sitzung ist allein die
+  Framed-IP-Address der Zusage, und die ist fixed_ip der Connection
+  (BASE-020 AAA-12):
 
-  1. Client sendet L2TP-Session-Request
-  2. accel-ppp sendet Access-Request an FreeRADIUS
-  3. FreeRADIUS liest Framed-IP-Address aus vpn_connections (Direct-Read)
-  4. Access-Accept mit Framed-IP-Address=<fixed_ip>
-  5. accel-ppp weist die IP per IPCP dem Client zu
+    1. Der Client sendet die Anmeldung (MS-CHAP v2) ueber L2TP/PPP.
+    2. accel-ppp sendet den Access-Request mit Sitzungskennung
+       (sid-in-auth) an den AAA-Dienst.
+    3. Der AAA-Dienst entscheidet (BASE-020_030 A1 bis A7, SimUse) und
+       antwortet mit Framed-IP-Address = fixed_ip und Class = Halter.
+    4. accel-ppp prueft die Schlussriegel (Abschnitt 4 [common]) und
+       weist die Adresse per IPCP zu; Server-Seite ist gw-ip-address.
 
-  gw-ip-address (10.77.0.10, SERVICE_GW_PPP) ist die Server-Seite
-  des PPP-Links. Alle pppX-Interfaces haben diese IP als lokales Ende.
+  KEIN [ip-pool], kein ippool-Modul. Liefert die Zusage keine Adresse,
+  scheitert die Sitzung (fail-closed). Eine zweite Adresse je Sitzung
+  gibt es nicht (LT-42).
 
-  KEIN [ip-pool] Abschnitt in der Config. Falls RADIUS keine IP
-  liefert (z.B. bei DB-Fehler), scheitert die Session (Fail-Closed).
+================================================================================
+6) EINORDNUNG DER WERTE: FESTE KONFIGURATION ODER KEY (ANF-ST-08)
+================================================================================
+
+  BASE-090_060 Abschnitt 9 fuehrt die "Kandidaten" der v1.0 und die
+  uebrigen Werte als offen. Einordnung (BASE-090 AM-1: kein Key, solange
+  der Eigentuemer ihn nicht anmeldet):
+
+    Wert                         Einordnung       Grund
+    ---------------------------- ---------------- --------------------
+    acct-interim-interval        KEY              radius_acct_interim_
+                                 (angemeldet,     seconds, Wirkung
+                                 BASE-090_060     RENDER (Abschnitt 7)
+                                 Abschnitt 5.2)
+    thread-count                 FEST (4)         folgt den Kernen;
+                                                  wirkt nur mit
+                                                  Neustart
+    fork-limit                   FEST (64)        folgt dem Budget der
+                                                  Datenbank
+    max-sessions, max-starting   FEST (1200, 64)  Auslegung der
+                                                  Plattform
+    level, verbose (alle)        FEST (2, 0)      ANF-AAA-04 g; keine
+                                                  Abwaegung im Betrieb
+    lcp-echo-interval/-failure   FEST (30, 3)     Verhalten der Clients
+                                                  und der Karenz von
+                                                  BASE-070 haengen daran
+    mtu, mru, min-mtu,           FEST (1400,      Overhead-Rechnung
+    ppp-max-mtu                  1400, 1280,      (BASE-030_060)
+                                 1400)
+    timeout, max-try             FEST (12, 2)     Vertrag mit BASE-020
+                                                  (ANF-AAA-04 a)
+    acct-delay-start,            FEST (0, 0)      LT-25, LT-39
+    acct-timeout
+    Werte von strongSwan         FEST             BASE-030_020
+    (dpd, keep_alive, rekey,
+    Grenzen halboffener SAs)
+
+  Eine Aenderung eines festen Werts ist eine Aenderung der Auslieferung
+  (Konzept, Test, Einspielen), kein Schreiben eines Keys. Die zwei
+  Kandidaten werden damit NICHT angemeldet (ANF-LT-07).
+
+================================================================================
+7) RENDERN VON acct-interim-interval (Wirkung RENDER)
+================================================================================
+
+  BASE-090 fuehrt radius_acct_interim_seconds mit der Wirkung RENDER
+  (BASE-090_060 *14; DEC-ST-11: wirkt, sobald das Erzeugnis neu gerendert
+  und aktiviert ist). Den Weg legt dieses Modul fest (ANF-ST-08,
+  OPEN-ST-01):
+
+  WERKZEUG vpn-l2tp-render (/usr/local/bin, root; BASE-030_INDEX
+  Abschnitt 5):
+    RN1  Sperre /run/retrotunnel/l2tp/render.lock nehmen (flock, warten
+        hoechstens 10 s; sonst Ende ohne Wirkung, Meldung).
+    RN2  Den wirksamen Wert ueber den Aufloeser lesen (vpn-settings-get,
+        BASE-090_030). Liefert er keinen Wert (Datenbank nicht
+        erreichbar): Ende ohne Wirkung; die Datei bleibt, wie sie ist.
+    RN3  /etc/accel-ppp.conf lesen und GENAU EINE Zeile
+        "acct-interim-interval=<Zahl>" im Abschnitt [radius] finden.
+        Keine oder mehrere: Ende ohne Wirkung, Meldung
+        L2TP_RENDER_FAILED.
+    RN4  Gleicht der Wert: Ende (nichts zu tun).
+    RN5  Neue Fassung schreiben, in der sich NUR diese Zeile aendert: in
+        eine temporaere Datei im selben Verzeichnis (root:root 0600),
+        fsync, Umbenennen ueber /etc/accel-ppp.conf. Alle anderen Bytes,
+        auch die Secrets, bleiben unveraendert.
+    RN6  Aktivieren: "systemctl reload accel-ppp.service" (Signal zum
+        Neulesen; Abschnitt 8). Meldung L2TP_RENDER_APPLIED mit altem
+        und neuem Wert.
+  MODUS --check: RN1 bis RN4 ohne Schreiben; Abweichung = Meldung
+    L2TP_RENDER_DRIFT.
+  AUSLOESER: der Zeitgeber vpn-l2tp-render.timer (Start PLATTFORM, beim
+    Start und danach alle 300 s) und die Aktion "L2TP-Konfiguration
+    anwenden" der Verwaltung (Panel ueber den privilegierten Auftragsweg,
+    BASE-110; BASE-005_050 Abschnitt 2: festes Schema, Akteur, Ausfuehrer
+    als root mit aeusserer Zeitgrenze; kein sudo fuer www-data). Eine
+    Aenderung des Keys wirkt damit spaetestens nach 300 s.
+  WIRKUNG IN accel-ppp: Der neue Abstand gilt fuer Sitzungen, die nach
+    dem Neulesen beginnen; laufende Sitzungen behalten ihren Abstand bis
+    zu ihrem Ende (Annahme E-LT-07). Soll ein kuerzerer Abstand sofort
+    fuer alle gelten, ist ein Neustart von accel-ppp in einem
+    Wartungsfenster noetig; er beendet alle Sitzungen.
+  AUSWEICHWEG zu E-LT-07: Beendet das Neulesen Sitzungen oder wirkt es
+    nicht, aktiviert vpn-l2tp-render nicht selbst (nur RN1 bis RN5, dann
+    L2TP_RENDER_PENDING), und der Wert wirkt mit dem naechsten Neustart;
+    die Wirkung im Katalog ist dann RESTART (ANF-LT-07).
+  GLEICHZEITIGE AENDERUNG: Wer /etc/accel-ppp.conf sonst aendert
+    (Rotation von B-5 und C-1, BASE-005_060), nimmt dieselbe Sperre
+    (ANF-LT-05).
+
+================================================================================
+8) SYSTEMD-EINBINDUNG
+================================================================================
+
+  accel-ppp.service (eigene Unit, aus dem Bau; Plattform-Contract im
+  INDEX Abschnitt 5):
+
+    [Unit]
+    Description=accel-ppp L2TP/PPP (RetroTunnel)
+    Requires=nftables.service
+    After=nftables.service network-online.target lo-service-ips.service
+    After=strongswan.service
+    Wants=network-online.target
+
+    [Service]
+    Type=simple
+    ExecStart=/usr/sbin/accel-pppd -c /etc/accel-ppp.conf
+    ExecReload=/bin/kill -USR1 $MAINPID
+    Restart=on-failure
+    RestartSec=5
+    TimeoutStopSec=30
+    LimitNOFILE=65536
+    TasksMax=4096
+
+    [Install]
+    WantedBy=multi-user.target
+
+  STARTFOLGE (BASE-005_080 Abschnitt 3, Phase 3; Abschnitt 3a):
+    - Requires= UND After= auf nftables.service (ANF-PF-02 a,
+      ANF-FW-02 c; LT-32): Ohne geladenes Regelwerk startet kein Tunnel;
+      ein ausdrueckliches Stoppen von nftables nimmt accel-ppp mit.
+      v1.0 liess die Tunnel vor nftables starten; ersetzt durch
+      Changelog v2.1.14 (F-001).
+    - After=strongswan.service OHNE Requires=: Die Daemons sind
+      entkoppelt (LT-02); faellt strongSwan aus, laeuft accel-ppp weiter,
+      erhaelt aber keine L2TP-Pakete mehr.
+    - KEINE Abhaengigkeit von mariadb.service oder freeradius.service:
+      accel-ppp startet ohne Datenbank (Start SYSTEMD, Phase 3). Ohne
+      AAA-Dienst scheitert jede Anmeldung (keine Antwort); der Start der
+      Plattform startet den AAA-Dienst erst nach PRUEFEN (BASE-005_080
+      Phase 5). Die Startfolge des v1.0-INDEX (FreeRADIUS vor accel-ppp)
+      ist damit angeglichen (ANF-PF-02 d).
+  NEULESEN (ExecReload): Signal USR1; accel-ppp liest die Konfiguration
+    neu, ohne Sitzungen zu beenden (Annahme E-LT-07; Abschnitt 7).
+  NEUSTART UND ABSTURZ: Restart=on-failure, RestartSec=5. Bei einem
+    Absturz oder Neustart enden ALLE L2TP-Sitzungen; der Kernel entfernt
+    ihre Schnittstellen (LT-33). Die Hooks laufen in der Cgroup von
+    accel-ppp und enden mit ihm. Den Neustart erkennt BASE-070 an der
+    Instanzkennung (InvocationID der Unit; BASE-070_040 AD-7, Regel G-5,
+    Schritt L3; LT-34). Clients waehlen neu, wenn die Option "Bei
+    Verbindungsverlust erneut waehlen" gesetzt ist (BASE-030_070
+    Abschnitt 5); die Trennung erkennen sie ueber ihre eigene
+    Lebenspruefung.
+
+================================================================================
+9) PANEL-CONSUMABILITY (R-17)
+================================================================================
+
+  - Aktive L2TP-Sitzungen (Schnittstelle, Anmeldename, Tunneladresse,
+    Zustand, Dauer) ueber list() des Adapters (BASE-030_050), nicht
+    ueber eine eigene Abfrage der Verwaltungsschnittstelle durch das
+    Panel; das Panel erhaelt die Daten ueber BASE-070 bzw. den
+    privilegierten Auftragsweg (BASE-110; BASE-005_050 Abschnitt 2).
+  - Feste Werte der Konfiguration (MTU, Echo, Grenzen) als Anzeige,
+    nicht einstellbar; acct-interim-interval mit Hinweis auf den Key und
+    den Stand des Renderns (L2TP_RENDER_DRIFT, -PENDING).
+  - Auslastung: Zahl der Sitzungen gegen max-sessions (Meldung ab 80 %,
+    BASE-005_020 Abschnitt 8).
+  - Kein Fehlerprotokoll mit Anmeldenamen (log-fail-file entfaellt);
+    Fehlversuche zeigt das Panel aus radpostauth (BASE-020).
 
 ================================================================================
 CHANGELOG

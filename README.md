@@ -1,7 +1,7 @@
 # RetroTunnel
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
-![Concept version: v2.9.88](https://img.shields.io/badge/Concept-v2.9.88-blue.svg)
+![Concept version: v2.9.89](https://img.shields.io/badge/Concept-v2.9.89-blue.svg)
 ![Status: M2 In Progress](https://img.shields.io/badge/Phase-M2%20In%20Progress-yellow.svg)
 ![Platform: Debian 13](https://img.shields.io/badge/Platform-Debian%2013-informational.svg)
 
@@ -14,7 +14,7 @@ RetroTunnel ist ein in Entwicklung befindliches Architektur- und Implementierung
 
 Geplant ist ein Full-Tunnel-VPN mit deterministischer Server-Side Policy, SQL-first AAA, rollenbasiertem Enforcement, DNS-Zwang, internem Webpanel und einem auf Produktivbetrieb ausgerichteten Betriebsmodell.
 
-> **Projektstand: Konzeptentwicklung (v2.9.88).** Die dokumentierten Module und Entscheidungen beschreiben den vorgesehenen Systemaufbau. Das Repository stellt derzeit **keine fertig implementierte oder als produktionsreif abgenommene VPN-Gesamtlösung** bereit. Fortschrittsangaben beziehen sich auf die Konzeptarbeit, soweit nicht ausdrücklich anders bezeichnet. Die [Prioritätenliste](PRIORITAETENLISTE.txt) dokumentiert die Arbeitsreihenfolge; der [Phasenplan](04_PHASE_PLAN.txt) beschreibt die erforderlichen Reife- und Abnahmekriterien. Einzelne Quelldateien können eigene Versionsstände führen; v2.9.88 bezeichnet den zentral dokumentierten Projektstand im [Changelog](03_CHANGELOG.txt).
+> **Projektstand: Konzeptentwicklung (v2.9.89).** Die dokumentierten Module und Entscheidungen beschreiben den vorgesehenen Systemaufbau. Das Repository stellt derzeit **keine fertig implementierte oder als produktionsreif abgenommene VPN-Gesamtlösung** bereit. Fortschrittsangaben beziehen sich auf die Konzeptarbeit, soweit nicht ausdrücklich anders bezeichnet. Die [Prioritätenliste](PRIORITAETENLISTE.txt) dokumentiert die Arbeitsreihenfolge; der [Phasenplan](04_PHASE_PLAN.txt) beschreibt die erforderlichen Reife- und Abnahmekriterien. Einzelne Quelldateien können eigene Versionsstände führen; v2.9.89 bezeichnet den zentral dokumentierten Projektstand im [Changelog](03_CHANGELOG.txt).
 
 ## Warum existiert dieses Projekt?
 
@@ -122,7 +122,7 @@ RetroTunnel/
 │   ├── BASE-005_PLATFORM_CORE/     OS-Baseline, Endpoints, Lifecycle 🚧 (Entwurf)
 │   ├── BASE-010_IDENTITY_CORE/     Customers, Connections, Rollen 🚧 (Entwurf)
 │   ├── BASE-020_AAA_CORE/          FreeRADIUS + SQL-first 🚧 (Entwurf)
-│   ├── BASE-030_TUNNEL_L2TP_IPSEC/ L2TP/IPsec (accel-ppp + strongSwan) 🚧
+│   ├── BASE-030_TUNNEL_L2TP_IPSEC/ L2TP/IPsec (accel-ppp + strongSwan) 🚧 (Entwurf)
 │   ├── BASE-040_TUNNEL_WIREGUARD/  AmneziaWireGuard 🚧
 │   ├── BASE-050_FIREWALL_CORE/     nftables, NAT, Peer-Isolation 🚧
 │   ├── BASE-060_DNS_CORE/          Unbound + AdGuard + DNAT53
@@ -240,7 +240,7 @@ Die Statusangaben unten betreffen die **Konzeptausarbeitung** (M0–M4). Insbeso
 | M3 | Erweiterungs-Module (10 Module; begonnen: MOD-010 Pläne) | 🚧 In Arbeit |
 | M4 | Decisions, Proofs, Implementation | ⏸ Deferred |
 
-Den Stand der einzelnen Pakete – auch welche der Kern-Module geschrieben, geprüft oder offen sind – führt allein die [Prioritätenliste](PRIORITAETENLISTE.txt); diese Tabelle fasst sie zusammen (die Zeilen sind maschinell an die Liste gekoppelt). M2-000 bis M2-030 waren am im Changelog beschriebenen Stand vom 2026-05-30 abgeschlossen und sind seit 2026-11-15 wieder geöffnet: Die Dateien im Repository liegen hinter diesem Stand und tragen offene Befunde (Überblick: REVIEW_TRACKER.txt, Abschnitte 1 und 1d). Abgeschlossen werden sie nach dem Nachzug und einer unabhängigen Prüfung.
+Den Stand der einzelnen Pakete – auch welche der Kern-Module geschrieben, geprüft oder offen sind – führt allein die [Prioritätenliste](PRIORITAETENLISTE.txt); diese Tabelle fasst sie zusammen (die Zeilen sind maschinell an die Liste gekoppelt). M2-000 bis M2-030 waren am im Changelog beschriebenen Stand vom 2026-05-30 abgeschlossen und sind seit 2026-11-15 wieder geöffnet, weil die Dateien im Repository hinter diesem Stand lagen und offene Befunde tragen (Überblick: REVIEW_TRACKER.txt, Abschnitte 1 und 1d). Seit Dezember 2026 sind ihre Dateien nachgezogen; M2-000 bis M2-020 sind tragfähig übergeben, M2-030 ist in Prüfung. Abgeschlossen werden sie erst ohne offenen Befund.
 
 ## Vorgänger
 

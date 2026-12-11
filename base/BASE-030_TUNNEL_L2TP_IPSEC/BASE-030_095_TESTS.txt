@@ -1,252 +1,429 @@
 ================================================================================
-BASE-030 — TESTS UND VALIDIERUNG (L2TP/IPsec Tunnel)
+BASE-030 - TESTS UND VALIDIERUNG (L2TP/IPSEC)
 ================================================================================
 DATEI: BASE-030_095_TESTS.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
+        BASE-030_INDEX Abschnitt 6)
+
+ZWECK:
+  Abnahmetests des L2TP/IPsec-Pfads. Jeder Test nennt in eckigen Klammern
+  die Invarianten, die er prueft. Die Tests beschreiben, was eine
+  Umsetzung zeigen muss; keiner ist ausgefuehrt. Wo ein Test auf ein
+  Nachbarmodul angewiesen ist (AAA-Dienst, Firewall, vpn-policy-apply,
+  Bereinigung), ist das genannt. Ein Testlabor mit XP- oder Vista-Client
+  und Zugriff auf den Server ist Voraussetzung.
+  T-LT-01 bis T-LT-45 behalten ihr Thema aus v1.0 (Verweise aus dem
+  Phasenplan und den Registern); wo das Thema durch D004 ueberholt war,
+  prueft der Test jetzt das Gegenteil der v1.0 und ist mit "(neu gefasst
+  in v1.1)" markiert. Formfehler der v1.0 sind behoben (BF-0124 Fund 29:
+  T-LT-18, T-LT-36, T-LT-45; dazu T-LT-35, -37 und -38 ohne Verweis).
+  T-LT-46 ist der im Changelog v1.6 beschriebene DNS-Test; T-LT-47 bis
+  T-LT-72 sind neu in v1.1. Wo ein Test einen Nachweis des Phasenplans
+  traegt, steht "(Proof fuer RT-PHx-PROOF-nn)".
 
 ================================================================================
-DAEMON-ARCHITEKTUR TESTS
+DAEMON-ARCHITEKTUR
 ================================================================================
 
-  T-LT-01  accel-ppp laeuft als Service und lauscht auf 0.0.0.0:1701.
-            ss -ulnp | grep 1701 zeigt accel-pppd. [LT-01, LT-03]
+  T-LT-01  accel-ppp laeuft und lauscht auf 0.0.0.0:1701 (ss -ulnp zeigt
+            accel-pppd). (Proof fuer RT-PH1-PROOF-01) [LT-01, LT-03]
 
-  T-LT-02  strongSwan laeuft als strongswan.service (charon-systemd).
-            systemctl is-active strongswan → active.
-            swanctl --list-conns zeigt l2tp-psk Verbindung. [LT-06]
+  T-LT-02  strongSwan laeuft als strongswan.service (charon-systemd);
+            "swanctl --list-conns" zeigt l2tp-psk; kein ipsec.conf in
+            Benutzung, stroke nicht geladen. (Proof fuer RT-PH1-PROOF-01)
+            [LT-06]
 
-  T-LT-03  accel-ppp startet NACH strongswan.service.
-            systemctl show accel-ppp | grep After= enthaelt
-            strongswan.service. Boot-Sequenz gemaess BASE-005_080. [LT-32]
+  T-LT-03  (neu gefasst in v1.1) Startfolge: accel-ppp.service und
+            strongswan.service tragen Requires= und After= auf
+            nftables.service; accel-ppp.service traegt After= (nicht
+            Requires=) auf strongswan.service und keine Abhaengigkeit von
+            mariadb.service oder freeradius.service (systemctl show).
+            nftables gestoppt: Beide Tunnel-Dienste werden mitgestoppt.
+            (Proof fuer RT-PH1-PROOF-01) [LT-32, LT-02]
 
-  T-LT-04  accel-ppp und strongSwan sind entkoppelt.
-            systemctl stop strongswan → accel-ppp laeuft weiter.
-            Aber: L2TP-Pakete kommen nicht mehr an (kein IPsec).
-            systemctl start strongswan → L2TP funktioniert wieder. [LT-02]
-
-================================================================================
-IPSEC UND PSK TESTS
-================================================================================
-
-  T-LT-05  IKEv1 Verbindung: XP Client verbindet sich per L2TP/IPsec.
-            swanctl --list-sas zeigt IKE_SA mit version=1,
-            proposals=3DES_CBC/HMAC_SHA1_96/MODP_1024 (oder AES).
-            CHILD_SA l2tp mit mode=TRANSPORT. [LT-07, LT-08]
-
-  T-LT-06  PSK ohne ID-Bindung: swanctl.conf secrets-Sektion hat
-            KEINE id-Zeile. Connection local-Sektion hat KEIN id.
-            XP-Client verbindet sich erfolgreich. [LT-09]
-
-  T-LT-07  PSK nicht in SQL: grep secret /etc/swanctl/swanctl.conf
-            zeigt PSK in Datei. Keine vpn_*-Tabelle enthaelt einen
-            PSK-Wert. [LT-10]
-
-  T-LT-08  NAT-T: Client hinter NAT-Router verbindet sich.
-            swanctl --list-sas zeigt "nat-remote" oder "nat-any".
-            Traffic laeuft ueber UDP/4500 (nicht ESP). [LT-30]
-
-  T-LT-09  NAT-Keepalive: charon.keep_alive ist konfiguriert (Default 20s).
-            tcpdump auf UDP/4500: 0xff-Pakete alle ~20s sichtbar.
-            NAT-Mappings bleiben erhalten. [LT-31]
+  T-LT-04  Entkopplung: strongSwan gestoppt -> accel-ppp laeuft weiter,
+            erhaelt aber keine L2TP-Pakete; strongSwan gestartet -> neue
+            Verbindungen gelingen. (Proof fuer RT-PH1-PROOF-01) [LT-02]
 
 ================================================================================
-CRYPTO UND OPENSSL TESTS
+IPSEC UND PSK
 ================================================================================
 
-  T-LT-10  OpenSSL Legacy Provider aktiv:
-            openssl list -providers zeigt "legacy" und "default".
-            Beide als "active". [LT-12]
+  T-LT-05  XP-Client verbindet sich; "swanctl --list-sas" zeigt eine
+            IKE_SA mit IKEv1 und 3DES_CBC/HMAC_SHA1_96/MODP_1024 (bei Vista
+            mit Updates AES_CBC_128) und eine CHILD_SA l2tp im
+            Transport-Mode. (Proof fuer RT-PH1-PROOF-01) [LT-07, LT-08]
 
-  T-LT-11  strongSwan Legacy Algorithmen verfuegbar:
-            swanctl --list-algs | grep -E '3DES|SHA1|MODP_1024'
-            zeigt alle drei als verfuegbar. [LT-12, LT-13]
+  T-LT-06  Weder secrets noch local tragen eine id; der XP-Client
+            verbindet sich. [LT-09]
 
-  T-LT-12  MPPE deaktiviert: grep mppe /etc/accel-ppp.conf zeigt
-            "mppe=deny" oder "mppe = deny". [LT-14]
+  T-LT-07  (erweitert in v1.1) Der PSK steht nur in
+            /etc/swanctl/swanctl.conf (root:root 0600); keine Tabelle der
+            Datenbank enthaelt ihn; ein Lauf mit Wechsel des PSK
+            (BASE-030_020 Abschnitt 5, W1 bis W3) laesst ihn in keiner
+            Prozessliste, keinem Journal und keiner Protokolldatei
+            erscheinen (Suche nach dem Wert). [LT-10]
 
-  T-LT-13  CCP deaktiviert: grep ccp /etc/accel-ppp.conf zeigt
-            "ccp=0" oder "ccp = 0". [LT-15]
+  T-LT-08  NAT-T: Client hinter NAT verbindet sich; die SA zeigt NAT
+            erkannt; Verkehr ueber UDP/4500, kein ESP. [LT-30]
 
-================================================================================
-DEFAULT-DENY UND PRE-TRAFFIC-SPERRE TESTS
-================================================================================
-
-  T-LT-14  Default-Deny aktiv: nft list ruleset | grep ppp zeigt
-            eine DROP-Regel fuer iifname "ppp*" OHNE Freigabe-Set-
-            Ausnahme als Grundregel. [LT-18]
-
-  T-LT-15  Pre-Traffic-Beweis: Client verbindet sich (PPP steht).
-            WAEHREND ip-up Hook noch laeuft (kuenstlich verzoegert
-            mit sleep 10):
-            - Client kann KEIN Internet (ping, HTTP, DNS scheitern)
-            - Client-IP ist NICHT im Freigabe-Set
-            NACH Hook-Abschluss + Release:
-            - Client kann Internet
-            - Client-IP IST im Freigabe-Set
-            Beweis: Kein Zeitfenster ohne Schutz. [LT-18, LT-19]
-
-  T-LT-16  Fail-Closed bei DB-Down: systemctl stop mariadb.
-            Client verbindet sich (PPP-Link steht).
-            - ip-up Hook scheitert bei DB-Lookup
-            - Client-IP NICHT im Freigabe-Set
-            - Kein Internet trotz PPP-Session
-            systemctl start mariadb → manueller Reconnect →
-            funktioniert. [LT-19]
-
-  T-LT-17  Fruehes Disconnect: Client verbindet und trennt sofort
-            (innerhalb 1-2 Sekunden). ip-up war noch nicht fertig.
-            Ergebnis:
-            - Keine halbfertige vpn_sessions Row
-            - Kein haengendes Freigabe-Set Entry
-            - Kein stale Session-Mapping in /run/vpn-sessions/
-            - ip-down raeumt alles sauber auf. [LT-19, LT-20]
+  T-LT-09  NAT-Keepalive: keep_alive = 20s gesetzt; Mitschnitt auf
+            UDP/4500 zeigt die Keepalive-Pakete etwa alle 20 s. [LT-31]
 
 ================================================================================
-SESSION-BRIDGE UND RADACCT-KORRELATION TESTS
+KRYPTOGRAPHIE UND OPENSSL
 ================================================================================
 
-  T-LT-18  Bridge-INSERT: Nach VPN-Connect pruefe vpn_sessions:
-            SELECT * FROM vpn_sessions WHERE tunnel_type='L2TP_IPSEC'
-            ORDER BY created_at DESC LIMIT 1;
-            Eintrag enthaelt ALLE 8 Pflichtfelder.
-            truth_source = 'RADIUS_ACCT'.
-            session_token = radacct.acctsessionid (Cross-Check).
-            source_event_at = radacct.acctstarttime (Cross-Check).
-            runtime_ref = Interface-Name (pppX). [LT-21, LT-22]
+  T-LT-10  (neu gefasst in v1.1) Kein systemweiter Legacy-Provider:
+            "openssl list -providers" zeigt nur "default" aktiv;
+            /etc/ssl/openssl.cnf gleicht der Datei des Pakets (Pruefung
+            der Paketdateien). [LT-12]
 
-  T-LT-19  Radacct-Korrelation: Nach Connect pruefe radacct:
-            SELECT acctsessionid, acctstarttime FROM radacct
-            WHERE username = '<PEERNAME>' AND acctstoptime IS NULL
-            ORDER BY acctstarttime DESC LIMIT 1;
-            acctsessionid = vpn_sessions.session_token. [LT-22, LT-24]
+  T-LT-11  (neu gefasst in v1.1) strongSwan ohne Legacy-Provider:
+            load_legacy = no gesetzt; "swanctl --list-algs" zeigt 3DES_CBC,
+            HMAC_SHA1_96 und MODP_1024; ein XP-Client verbindet sich
+            (T-LT-05). Kein EAP- oder XAuth-Plugin installiert, stroke und
+            xauth-generic nicht geladen. [LT-12, LT-13]
 
-  T-LT-20  Korrelation Timing: acct-delay-start MUSS 0 sein.
-            grep acct-delay /etc/accel-ppp.conf zeigt 0 oder
-            ist nicht gesetzt (Default 0). [LT-25]
+  T-LT-12  MPPE aus: /etc/accel-ppp.conf enthaelt mppe=deny; der Client
+            verhandelt kein MPPE. [LT-14]
 
-  T-LT-21  Lock-Release per DELETE: Nach Connect pruefe
-            vpn_session_locks:
-            SELECT COUNT(*) FROM vpn_session_locks
-            WHERE vpn_connection_id = <id>;
-            Erwartet: 0 (Lock wurde geloescht, nicht aktualisiert). [LT-26]
-
-  T-LT-22  Bridge-DB-User Least-Privilege: vpn_system@localhost hat
-            NUR die dokumentierten Rechte (SHOW GRANTS FOR).
-            Kein Zugriff auf web_customers oder andere Tabellen. [LT-23]
-
-  T-LT-23  ip-down Cleanup: Client trennt VPN.
-            vpn_sessions: closed_at ist gesetzt.
-            vpn_session_locks: Lock geloescht (0 Rows).
-            Freigabe-Set: Client-IP entfernt.
-            /run/vpn-sessions/<IFNAME>.env: Datei geloescht.
-            pppX Interface: entfernt (ip link show). [LT-20]
+  T-LT-13  CCP aus: ccp=0; der Client verhandelt keine Kompression.
+            [LT-15]
 
 ================================================================================
-MTU / MSS / NAT-T TESTS
+DEFAULT-DENY UND VERKEHR VOR DER FREIGABE
 ================================================================================
 
-  T-LT-24  MTU-Verhandlung: accel-cmd show sessions zeigt MTU=1400
-            fuer die aktive Session. [LT-27]
+  T-LT-14  Default-Deny: Das Regelwerk verwirft Verkehr ueber ppp*, der
+            nicht im Freigabe-Set steht (Pruefung am geladenen Regelwerk;
+            BASE-050). [LT-18]
 
-  T-LT-25  ppp-max-mtu: grep ppp-max-mtu /etc/accel-ppp.conf zeigt
-            1400. [LT-27]
+  T-LT-15  Verkehr vor der Freigabe: Aufruf von vpn-policy-apply aus ip-up
+            kuenstlich um 10 s verzoegert. Waehrenddessen scheitern ping,
+            HTTP und DNS des Clients, und die Sitzung steht nicht im
+            Freigabe-Set; danach steht sie dort, und der Verkehr fliesst.
+            [LT-18, LT-19]
 
-  T-LT-26  MSS-Clamping Position: nft -a list chain inet filter forward
-            zeigt MSS-Clamping-Regeln VOR ct state established,related.
-            Handle-Nummern der MSS-Regeln sind kleiner. [LT-28]
+  T-LT-16  (neu gefasst in v1.1) Datenbank faellt zwischen Zusage und
+            Freigabe aus (Datenbank gestoppt, waehrend ip-up kuenstlich
+            vor U4 wartet): vpn-policy-apply --l2tp-up meldet Code 2; die
+            Sitzung erhaelt keine Freigabe und wird sofort beendet
+            (BASE-080 DEC-PA-07). Der Hook selbst liest keine Datenbank
+            und beendet nichts. [LT-19, LT-48]
 
-  T-LT-27  MSS-Clamping Effekt: Vom XP-Client HTTPS-Seite laden.
-            Seite laedt vollstaendig und ohne Haenger.
-            tcpdump auf Server: SYN-Pakete durch pppX haben
-            MSS <= 1360. [LT-28]
-
-  T-LT-28  L2TP nur via IPsec: Von extern (ohne IPsec) ein UDP-Paket
-            an Server:1701 senden (ncat -u SERVER_IP 1701).
-            Paket wird gedroppt (nft counter auf DROP-Regel). [LT-29]
-
-  T-LT-29  NAT-T Registry Fix: Frischer XP-Client OHNE Registry Fix
-            hinter NAT → VPN scheitert (Fehler 789/809).
-            Registry Fix setzen + Reboot → VPN funktioniert. [LT-30]
-
-================================================================================
-BOOT UND LIFECYCLE TESTS
-================================================================================
-
-  T-LT-30  Reboot-Test: Server neustarten. Alle Services kommen
-            automatisch hoch. XP-Client kann sich verbinden.
-            Default-Deny ist aktiv. Release erfolgt nach
-            erfolgreichem ip-up Hook. [LT-32]
-
-  T-LT-31  accel-ppp Crash Recovery: kill -9 $(pidof accel-pppd).
-            Service restarted (systemctl status accel-ppp → active).
-            Alle pppX Interfaces sind weg.
-            Client reconnected nach LCP-Echo-Failure (~90s). [LT-33]
-
-  T-LT-32  Stale-Session Cleanup: Server hart neustarten (kein
-            sauberes Shutdown). Nach Boot pruefen:
-            SELECT COUNT(*) FROM radacct WHERE acctstoptime IS NULL;
-            Erwartet: 0 (Boot-Janitor hat bereinigt). [LT-34]
-
-  T-LT-33  LCP-Echo-Config: grep -E 'lcp-echo' /etc/accel-ppp.conf
-            zeigt interval + failure. Kein lcp-echo-timeout gesetzt.
-            Deterministisches Verhalten bestaetigt. [LT-36]
-
-  T-LT-34  single-session=replace: grep single-session /etc/accel-ppp.conf
-            zeigt "replace". [LT-35]
+  T-LT-17  (neu gefasst in v1.1) Fruehes Ende: Client trennt binnen 1 bis
+            2 s nach dem Aufbau. Danach: kein Element der Sitzung im
+            Freigabe-Set (spaetestens nach der Aufsicht von
+            vpn-policy-apply), Ende-Vermerk und Merker geschrieben, kein
+            Spiegel der Sitzung mehr (sofort nach R3 oder R4, sonst nach
+            der Bereinigung J3). [LT-19, LT-20, LT-49]
 
 ================================================================================
-FUNKTIONALE END-TO-END TESTS
+SESSION-WAHRHEIT UND ABRECHNUNG
 ================================================================================
 
-  T-LT-35  DB-Down Fail-Closed: systemctl stop mariadb.
-            XP-Client VPN-Verbindungsversuch → RADIUS REJECT.
-            systemctl start mariadb → VPN funktioniert wieder.
+  T-LT-18  (neu gefasst in v1.1; Formfehler behoben) Keine
+            Laufzeit-Tabelle: Nach Aufbau und Ende einer Sitzung gibt es
+            keine Tabelle vpn_sessions (entfallen), und das Protokoll des
+            Datenbankservers zeigt waehrend der Hooks keine Anmeldung
+            eines Hook-Prozesses. [LT-21, LT-23]
 
-  T-LT-36  SimUse=1: XP-Client verbindet sich (Session 1 aktiv).
-            Gleicher User von zweitem Geraet → RADIUS REJECT. [LT-11]
+  T-LT-19  (neu gefasst in v1.1) Zuordnung ueber die Sitzungskennung: Der
+            Access-Request traegt die Acct-Session-Id (Mitschnitt auf lo);
+            radacct.acctsessionid der Sitzung gleicht der sid in list();
+            der Abgleich bucht diese Zeile. Der Hook wartet nicht auf
+            radacct, und keiner der Keys vpn_l2tp_radacct_* steht im
+            Katalog. [LT-22, LT-24, LT-43]
 
-  T-LT-37  Internet funktioniert: XP-Client verbunden.
-            Browser: whatismyip.com zeigt Server-WAN-IP.
-            Full-Tunnel bestaetigt.
+  T-LT-20  acct-delay-start=0 steht ausdruecklich in [radius];
+            Accounting-Start folgt dem Aufbau ohne Verzoegerung
+            (Mitschnitt). [LT-25]
 
-  T-LT-38  Peer-Isolation: Zwei L2TP_IPSEC Clients gleichzeitig
-            verbunden (verschiedene User, verschiedene IPs aus
-            USER-Pool). ping von Client A zu Client B → Timeout.
+  T-LT-21  (neu gefasst in v1.1) Sperre ohne Hook: Nach dem Aufbau ist die
+            Sperre der Anmeldung durch Accounting-Start freigegeben
+            (BASE-070_030); mit einem ip-up, der nichts tut, ist das
+            Ergebnis dasselbe. Kein Hook enthaelt einen Zugriff auf
+            vpn_session_locks. [LT-26]
 
-  T-LT-39  NAT-Gleichhaushalt (best-effort): Zwei XP-Clients
-            hinter gleichem NAT-Router. Beide verbinden sich
-            nacheinander. Verbindung beider Clients pruefen.
-            HINWEIS: Dieser Test ist best-effort — Verbindungs-
-            abbrueche sind moeglich und kein Fehler (LT-37). [LT-37]
+  T-LT-22  (neu gefasst in v1.1) Kein Datenbankzugang der Hooks: Die
+            Kontoliste kennt kein vpn_system; die Hooks enthalten keinen
+            Datenbank-Client und lesen keine Zugangsdatei; vpn-l2tp-sync
+            meldet sich als system an. [LT-23]
 
-  T-LT-40  IPv6 deaktiviert: grep ipv6 /etc/accel-ppp.conf zeigt
-            "ipv6 = deny". Kein IPv6-Prefix auf pppX Interface. [LT-17]
+  T-LT-23  (neu gefasst in v1.1) Ende einer Sitzung: Der Client trennt.
+            Der Ende-Vermerk entstand vor dem Aufruf von --l2tp-down
+            (Reihenfolge im Journal des Hooks); --l2tp-down erhielt --addr
+            und --login; die Freigabe der Sitzung ist nach SE3/SE4
+            entfernt; der Spiegel ist entfernt; die Schnittstelle ist fort;
+            der Merker liegt vor. [LT-20]
 
-  T-LT-41  client-ip-range: grep client-ip-range /etc/accel-ppp.conf
-            zeigt 0.0.0.0/0. Ohne Eintrag wuerden alle Verbindungen
-            abgelehnt. [LT-04]
+================================================================================
+MTU / MSS / NAT-T
+================================================================================
 
-  T-LT-42  gw-ip-address Position: grep gw-ip-address /etc/accel-ppp.conf
-            zeigt 10.77.0.10. Der Parameter steht in der [radius]-Sektion
-            (nicht [ppp]). Pruefung: accel-cmd show sessions zeigt
-            korrekte Server-IP (10.77.0.10) auf pppX Interface. [LT-05]
+  T-LT-24  MTU-Verhandlung: Die Schnittstelle der Sitzung hat MTU 1400
+            (ip link). [LT-27]
 
-  T-LT-43  IKE-Lifetime: swanctl.conf l2tp-psk Connection hat
-            rekey_time = 0 auf CONNECTION-Ebene (nicht nur CHILD).
-            Langzeittest: XP-Client bleibt >4h verbunden ohne
-            ungeplante Unterbrechung. [LT-38]
+  T-LT-25  ppp-max-mtu=1400 und min-mtu=1280 stehen in der Konfiguration.
+            [LT-27]
 
-  T-LT-44  acct-timeout: grep acct-timeout /etc/accel-ppp.conf zeigt 0.
-            Test: FreeRADIUS/MariaDB faellt waehrend aktiver Session
-            aus (systemctl stop mariadb). Bestehende PPP-Session
-            bleibt aktiv (kein Disconnect). Nur neue Verbindungen
-            scheitern (RADIUS REJECT). [LT-39]
+  T-LT-26  Lage des MSS-Clamping: Die Regeln fuer ppp* stehen im
+            Weiterleitungspfad vor "ct state established,related" (Handles
+            im geladenen Regelwerk; BASE-050). [LT-28]
 
-  T-LT-45  Reconnect-Storm: 10+ Clients reconnecten gleichzeitig
-            (simuliert mit Skript). Alle Sessions werden nach
-            Hook-Verarbeitung freigeschaltet. Keine Session bleibt
-            dauerhaft blockiert. Hook-Queue-Tiefe ist begrenzt
-            durch fork-limit. [LT-19, Befund 4]
+  T-LT-27  Wirkung des MSS-Clamping: Eine HTTPS-Seite laedt vom XP-Client
+            vollstaendig; Mitschnitt: SYN ueber pppX mit MSS hoechstens
+            1360, in beiden Richtungen. [LT-28]
+
+  T-LT-28  L2TP nur ueber IPsec: Ein UDP-Paket ohne IPsec an Port 1701
+            wird verworfen (Zaehler der Regel; BASE-050). [LT-29]
+
+  T-LT-29  Registry-Fix: frischer XP-Client hinter NAT ohne Fix -> Fehler
+            789 bzw. 809; mit Fix und Neustart -> Verbindung gelingt.
+            [LT-30]
+
+================================================================================
+START, LEBENSZYKLUS UND BETRIEB
+================================================================================
+
+  T-LT-30  (erweitert in v1.1) Neustart des Servers: nftables in Phase 0,
+            strongSwan und accel-ppp in Phase 3 ohne Datenbank, der
+            AAA-Dienst erst nach PRUEFEN; ein XP-Client verbindet sich,
+            ist bis zur Freigabe gesperrt und danach frei. [LT-32]
+
+  T-LT-31  Absturz von accel-ppp (kill -9): Die Unit startet nach etwa
+            5 s neu, alle pppX sind fort, die InvocationID hat sich
+            geaendert; ein Client mit gesetzter Wahlwiederholung verbindet
+            sich neu, einer ohne sie nicht. (Proof fuer RT-PH1-PROOF-05)
+            [LT-33]
+
+  T-LT-32  (neu gefasst in v1.1) Harter Neustart des Servers mit offenen
+            radacct-Zeilen: Beim Start schliesst KEIN Werkzeug sie
+            pauschal; sie schliessen nach den Geister-Regeln mit dem
+            Grund SYSTEM_RESTART (BASE-070_020 L3, L4 c). [LT-34]
+
+  T-LT-33  Lebenspruefung: lcp-echo-interval=30 und lcp-echo-failure=3
+            gesetzt, lcp-echo-timeout nicht; ein Client ohne Antwort wird
+            nach etwa 90 s getrennt. [LT-36]
+
+  T-LT-34  (neu gefasst in v1.1) single-session=deny: Mit im Labor
+            abgeschalteter Sonde (SimUse sieht die Sitzung nicht) meldet
+            sich derselbe Anmeldename ein zweites Mal an -> accel-ppp
+            weist die neue Sitzung ab; die bestehende bleibt unberuehrt
+            (Zaehler laufen weiter). [LT-35]
+
+  T-LT-35  (Verweis ergaenzt in v1.1) Datenbank gestoppt: Ein neuer
+            Versuch scheitert, ohne dass eine freigegebene Sitzung
+            entsteht (Ablehnung des AAA-Dienstes); nach dem Start der
+            Datenbank gelingt der naechste Versuch. [LT-19]
+
+  T-LT-36  (Formfehler behoben) Zweites Geraet mit denselben
+            Zugangsdaten bei lebender Sitzung: Ablehnung (SimUse des
+            AAA-Dienstes; sonst der Schlussriegel); die bestehende Sitzung
+            bleibt. [LT-35]
+
+  T-LT-37  (Verweis ergaenzt in v1.1) Volltunnel: Der XP-Client sieht als
+            oeffentliche Adresse die WAN-Adresse des Servers; die
+            Standardroute zeigt in den Tunnel. (Proof fuer
+            RT-PH1-PROOF-03) [LT-19]
+
+  T-LT-38  (Verweis ergaenzt in v1.1) Trennung der Clients: Zwei
+            L2TP-Clients verschiedener Connections; ping von A nach B
+            scheitert (Durchsetzung BASE-050). [LT-18]
+
+  T-LT-39  (erweitert in v1.1) Zwei Clients hinter derselben
+            oeffentlichen Adresse (best-effort): Beide verbinden
+            nacheinander; das Verhalten wird festgehalten (stabil,
+            gestoert, abgebrochen). Ein Abbruch ist kein Fehler des Tests;
+            das Ergebnis entscheidet OP-LT-01. [LT-37]
+
+  T-LT-40  IPv6 aus: ipv6=deny gesetzt; keine IPv6-Adresse auf pppX.
+            [LT-17]
+
+  T-LT-41  [client-ip-range] enthaelt 0.0.0.0/0; ohne den Eintrag lehnt
+            accel-ppp im Labor jede Verbindung ab. [LT-04]
+
+  T-LT-42  gw-ip-address=10.77.0.10 steht in [radius]; die lokale Adresse
+            jeder pppX ist 10.77.0.10. [LT-05]
+
+  T-LT-43  rekey_time = 0 auf Verbindungs- und CHILD-Ebene; ein XP-Client
+            bleibt laenger als 4 h ohne Unterbrechung verbunden. [LT-38]
+
+  T-LT-44  acct-timeout=0: Bei laufender Sitzung wird der AAA-Dienst
+            angehalten; die Sitzung bleibt bestehen (keine Trennung), neue
+            Versuche scheitern. [LT-39]
+
+  T-LT-45  (Formfehler behoben; erweitert in v1.1) Ansturm: 200
+            gleichzeitige Aufbauten (Lastwerkzeug). Hoechstens 64 sind
+            gleichzeitig im Aufbau (max-starting), hoechstens 64 Hooks
+            laufen (fork-limit); alle Sitzungen werden freigegeben oder
+            nach der Frist von BASE-080 beendet, keine bleibt dauerhaft
+            gesperrt. (Proof fuer RT-PH1-PROOF-05) [LT-19, LT-54]
+
+================================================================================
+DNS-AUSGABE
+================================================================================
+
+  T-LT-46  In [dns] steht genau eine Zeile, dns1=10.77.0.1; kein dns2 und
+            nirgends 10.77.0.2 im Abschnitt. Der Client erhaelt per IPCP
+            genau einen DNS-Server. [LT-41]
+
+================================================================================
+NEU IN v1.1
+================================================================================
+
+  T-LT-47  Neue Schnittstelle je Sitzung: unit-cache=0 gesetzt; zwei
+            Sitzungen derselben Connection nacheinander erhalten
+            verschiedene Indizes, auch wenn der Name gleich ist. [LT-16]
+
+  T-LT-48  Kein Adressvorrat: kein [ip-pool], kein Modul ippool; die
+            Sitzung traegt genau fixed_ip. Eine Zusage ohne
+            Framed-IP-Address (Testdoppel des AAA-Dienstes) laesst die
+            Sitzung scheitern. [LT-42]
+
+  T-LT-49  Zweiter Riegel ueber die Adresse: Testdoppel des AAA-Dienstes
+            sagt einer zweiten Connection dieselbe Adresse zu, waehrend
+            die erste lebt -> die neue Sitzung wird abgewiesen (check-ip);
+            mit check-ip=0 im Labor weist ip-pre-up sie ab
+            (L2TP_DUPLICATE_ADDRESS). [LT-35, LT-40]
+
+  T-LT-50  ip-pre-up mit formwidrigen Argumenten (Name, Schnittstelle,
+            Adresse) -> Ergebnis 1, der Aufbau endet; ip-pre-up schreibt
+            keine Datei und oeffnet keine Datenbank. [LT-40]
+
+  T-LT-51  RADIUS-Vertrag: Konfiguration zeigt nas-ip-address=127.0.0.1,
+            timeout=12, max-try=2, sid-in-auth=1, acct-on=0,
+            sid-source=urandom; der Mitschnitt zeigt NAS-IP-Address und
+            Acct-Session-Id im Access-Request und kein Accounting-On beim
+            Start. [LT-43]
+
+  T-LT-52  Wiederholung: Der AAA-Dienst wird angehalten (Signal STOP).
+            accel-ppp sendet eine Abrechnungsmeldung nach 12 s mit
+            derselben Kennung und demselben Authenticator erneut und gibt
+            nach 24 s auf; die Sitzung bleibt bestehen. Bei einer
+            Anmeldung gilt dasselbe. [LT-43]
+
+  T-LT-53  Class: Der Wert von Class aus der Zusage steht unveraendert in
+            Accounting-Start, -Interim und -Stop der Sitzung (Mitschnitt
+            bzw. radacct). [LT-43]
+
+  T-LT-54  Rendern: radius_acct_interim_seconds von 60 auf 120 geaendert.
+            Binnen 300 s aendert vpn-l2tp-render die eine Zeile (alle
+            anderen Bytes gleich, Vergleich der Dateien) und laesst neu
+            lesen; eine laufende Sitzung meldet weiter alle 60 s, eine neue
+            alle 120 s; keine Sitzung endet. [LT-44]
+
+  T-LT-55  Rendern scheitert sicher: zwei Zeilen acct-interim-interval
+            (manipuliert) -> L2TP_RENDER_FAILED, Datei unveraendert;
+            Datenbank gestoppt -> keine Aenderung; gehaltene Sperre ->
+            Ende ohne Wirkung nach 10 s. [LT-44]
+
+  T-LT-56  Protokolle ohne Namen: Anmeldeversuche mit einem formwidrigen
+            Namen (Kennzeichen-Zeichenkette) und mit einem formgerechten,
+            unbekannten Namen. Die Suche nach beiden Zeichenketten in
+            /var/log/accel-ppp/ und im Journal von accel-ppp findet nichts;
+            es gibt keine auth-fail.log und keine radattr-Datei. [LT-45]
+
+  T-LT-57  Verwaltungsschnittstelle: ss zeigt 2001 nur auf 127.0.0.1;
+            eine Verbindung als freerad scheitert an der Firewall; als
+            root mit falschem Kennwort wird sie abgewiesen; waehrend eines
+            Laufs des Adapters steht das Kennwort weder in
+            /proc/<pid>/cmdline noch in /proc/<pid>/environ noch im
+            Journal. [LT-46]
+
+  T-LT-58  Adapter list(): Sitzungen in Aufbau, aktiv und Abbau werden mit
+            Kennung, Name, Schnittstelle, Adresse, Zustand und Beginn
+            gelesen; die Instanzkennung ist die InvocationID. Eine
+            manipulierte Antwort (fehlende Spalte, gekuerzter Name,
+            zusaetzliches Feld) und ein Neustart waehrend der Lesung
+            ergeben FEHLER. [LT-47]
+
+  T-LT-59  Adapter probe(): Faelle LIVE, NOT_LIVE, TRANSITION und UNKNOWN,
+            je ueber Name und ueber Adresse; die Sitzung des anfragenden
+            Versuchs (sid) zaehlt im Aufbau nicht mit. Daemon gestoppt
+            (inactive, kein Prozess) -> NOT_LIVE; Unit im Uebergang ->
+            UNKNOWN. [LT-47]
+
+  T-LT-60  Adapter kill(): ueber die Kennung; ohne Kennung ueber die
+            Adresse; nie ueber den Namen; KILLED erst nach bestaetigender
+            Lesung, FAILED nach Ablauf von vpn_hardcut_kill_timeout_
+            seconds; danach Accounting-Stop. [LT-47]
+
+  T-LT-61  Duenne Hooks: Mitschnitt der Systemaufrufe je Hook - keine
+            Verbindung zum Socket der Datenbank, kein Aufruf von nft oder
+            conntrack, kein terminate an der Verwaltungsschnittstelle;
+            vpn-policy-apply und der Adapter laufen unter einer aeusseren
+            Zeitgrenze (Prozessbaum), ein kuenstlich haengender Aufruf
+            wird nach der Grenze hart beendet. [LT-48]
+
+  T-LT-62  Waechter in ip-up: Ein kuenstlich verspaeteter ip-up laeuft,
+            nachdem seine Sitzung endete und der Name an eine Sitzung
+            einer anderen Connection ging -> kein Spiegel, kein Aufruf von
+            vpn-policy-apply; die andere Sitzung bleibt unberuehrt.
+            [LT-49]
+
+  T-LT-63  ip-up im Normalfall: Der Spiegel /run/vpn-sessions/<IFNAME>.env
+            enthaelt FORMAT, IFNAME,
+            IFINDEX, LOGIN, ADDR, STARTED, TUNNEL_TYPE und nach U6 SID und
+            VPN_CONNECTION_ID; Datei 0600 in einem Ordner 0700; kein
+            CALLING_SID und keine oeffentliche Adresse. [LT-49, LT-50]
+
+  T-LT-64  Entfernen des Spiegels in ip-down: Regel R2 (Spiegel einer
+            anderen Connection bleibt), R3 (Index fort -> entfernt), R4
+            (naechste Sitzung derselben Connection aktiv -> bleibt; Sitzung
+            im Abbau -> entfernt; Adapter nicht erreichbar -> bleibt).
+            [LT-20, LT-50]
+
+  T-LT-65  Helfer vpn-l2tp-mirror ensure: traegt die vpn_connection_id nur
+            bei passendem Index und passender Adresse ein, legt einen
+            fehlenden Spiegel an, aendert bei abweichendem Kernelstand
+            nichts; zwei gleichzeitige Schreiber werden durch die Sperre
+            nacheinander bedient, keine Datei ist je unvollstaendig.
+            [LT-50]
+
+  T-LT-66  Ende-Vermerk: Datei ended/l2tp-<Anmeldename> mit der
+            Betriebszeit des Systems; geschrieben vor jedem anderen
+            Schritt von ip-down; bei formwidrigem Namen entsteht keine
+            Datei. [LT-51]
+
+  T-LT-67  Anstoss: Ein Hook schreibt nur den Merker (kein systemctl,
+            kein Werkzeug im Prozessbaum); vpn-l2tp-sync bearbeitet ihn
+            im naechsten Raster (hoechstens 10 s) fuer diese Connection,
+            ohne Marke und ohne Beenden. [LT-52]
+
+  T-LT-68  Runner vpn-l2tp-sync: Raster 10 s, voller Lauf nur im Takt
+            des Keys; ein zweiter Lauf bei gehaltenem Einzel-Lock endet
+            sofort; ohne Datenbank endet ein Lauf ohne Wirkung; Konto
+            system; Statusdatei ohne Anmeldenamen und ohne oeffentliche
+            Adressen. [LT-53]
+
+  T-LT-69  Obergrenzen von accel-ppp: Im Labor mit herabgesetzter
+            Obergrenze (Profil des Labors) wird die Sitzung ueber der
+            Grenze abgewiesen; mehr gleichzeitige Aufbauten als
+            max-starting werden abgewiesen und gelingen bei Wiederholung.
+            [LT-54]
+
+  T-LT-70  Grenzen von strongSwan: Viele erste Nachrichten des IKEv1 Main
+            Mode aus vielen Quellen -> hoechstens init_limit_half_open
+            halboffene SAs, je Quelle hoechstens block_threshold;
+            bestehende SAs bleiben unberuehrt. [LT-54]
+
+  T-LT-71  Haertung: Die Eigenschaften jeder Unit (CapabilityBoundingSet,
+            ReadWritePaths, RestrictAddressFamilies, Zeitlimits) gleichen
+            dem Plattform-Contract; die Hooks schreiben unter der Haertung
+            von accel-ppp ihre Pfade, und vpn-policy-apply arbeitet aus
+            ihnen heraus. [LT-55]
+
+  T-LT-72  Leseweg des PSK: Auftrag "PSK anzeigen" ueber den
+            privilegierten Auftragsweg liefert den PSK, das Journal
+            enthaelt L2TP_PSK_SHOWN ohne den Wert, das Panel protokolliert
+            den Akteur; ein Aufruf von vpn-l2tp-psk durch einen anderen
+            Benutzer als root scheitert. Anzeige und Anleitung nennen das
+            Restrisiko des gemeinsamen PSK (BASE-030_030 Abschnitt 2a).
+            [LT-10, LT-11]
 
 ================================================================================
 CHANGELOG

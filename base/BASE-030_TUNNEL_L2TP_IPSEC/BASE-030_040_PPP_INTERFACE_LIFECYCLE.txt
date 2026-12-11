@@ -1,229 +1,384 @@
 ================================================================================
-BASE-030 — PPP INTERFACE LIFECYCLE
+BASE-030 - PPP-SCHNITTSTELLEN, HOOKS UND LAUFZEIT-SPIEGEL
 ================================================================================
 DATEI: BASE-030_040_PPP_INTERFACE_LIFECYCLE.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
+        BASE-030_INDEX Abschnitt 6)
+
+ZWECK:
+  Legt fest, wie Schnittstellen entstehen und enden, was die drei Hooks
+  von accel-ppp tun - und was sie NICHT tun -, wie der Laufzeit-Spiegel
+  unter /run/vpn-sessions/ aussieht, wer ihn schreibt und entfernt, und
+  wie Ende-Vermerk und Anstoss des Abgleichs entstehen.
+
+  NEU IN v1.1: Die Hooks sind duenn (BASE-070 ANF-SC-03 d, BASE-080
+  ANF-PA-04): kein SQL, kein Set, kein conntrack, kein Beenden einer
+  Sitzung. vpn_sessions, die Kopplung an radacct und das Loeschen von
+  Sperren sind ENTFALLEN (D004; ANF-PA-04 g). ip-up ruft
+  vpn-policy-apply --l2tp-up; ip-down schreibt zuerst den Ende-Vermerk
+  und ruft --l2tp-down. "Die Sitzung laeuft ohne Freigabe weiter" ist
+  durch BASE-080 DEC-PA-07 ersetzt (ANF-PA-04 d). Der Spiegel traegt
+  Index und Sitzungskennung, keine oeffentliche Gegenstelle (DEC-SC-20).
+  Je Sitzung eine neue Schnittstelle (unit-cache aus). ip-pre-up ist die
+  zweite Lage des Schlussriegels ueber die Tunneladresse.
 
 ================================================================================
-1) INTERFACE-ERSTELLUNG
+1) SCHNITTSTELLEN
 ================================================================================
 
-  accel-ppp erstellt pro L2TP-Session ein PPP-Interface.
-  Default-Namensschema: ppp0, ppp1, ppp2, ... (Kernel-Nummerierung)
+  accel-ppp erzeugt je L2TP-Sitzung eine PPP-Schnittstelle nach dem
+  Schema ppp%d (Grundeinstellung). RetroTunnel behaelt das Schema: Die
+  Firewall erkennt den Pfad an "ppp*" (BASE-050), und es gibt keinen
+  zweiten PPP-Tunneltyp.
 
-  Konfigurierbar ueber [l2tp] ifname oder [ppp] ifname:
-    ifname = ppp%d     (Default, sequentiell)
-    ifname = l2tp%d    (Alternative mit L2TP-Prefix)
+  JE SITZUNG EINE NEUE SCHNITTSTELLE (LT-16; ANF-FW-02 a, ANF-PA-04 f):
+  unit-cache=0 (BASE-030_010 Abschnitt 4). Jede Sitzung erhaelt eine neu
+  angelegte Schnittstelle mit neuem Index; nach dem Ende entfernt sie
+  der Kernel. Der NAME pppN kann sofort an die naechste Sitzung gehen -
+  an eine andere Connection oder an die naechste Sitzung derselben
+  (Annahme E-LT-08). Deshalb verlaesst sich kein Teil dieses Moduls auf
+  den Namen allein: Der Index der Schnittstelle, die Sitzungskennung und
+  die Tunneladresse unterscheiden Sitzungen (Abschnitte 3 bis 5).
+  Die Schnittstellen verwaltet accel-ppp; kein Werkzeug dieses Moduls
+  legt eine an oder entfernt eine.
 
-  RetroTunnel nutzt das Default-Schema (ppp%d), weil:
-  - nftables-Regeln matchen auf "ppp*" (iifname/oifname)
-  - Konsistenz mit pppd-Kompatibilitaets-Hooks (IFNAME=$1)
-  - Alle PPP-Interfaces gehoeren zu L2TP_IPSEC (kein Verwechslungs-
-    risiko — es gibt keinen zweiten PPP-basierten Tunneltyp)
-
-  INTERFACE-PARAMETER:
-  - MTU/MRU: 1400 (aus [ppp] Sektion, Detail → _060)
-  - Lokale IP: 10.77.0.10 (SERVICE_GW_PPP, aus [radius] gw-ip-address)
-  - Remote IP: Framed-IP-Address aus RADIUS-Reply (fixed_ip)
-  - IPv6: deaktiviert (ipv6 = deny, L2TP_IPSEC ist IPv4-only)
-
-  UNIT-CACHE:
-  accel-ppp kann PPP-Interfaces nach Session-Ende im Kernel-Cache
-  halten (unit-cache=1 in [ppp]). Das reduziert Kernel-Overhead
-  bei haeufigen Reconnects. Cached Interfaces werden fuer die
-  naechste Session wiederverwendet.
+  PARAMETER: MTU/MRU 1400 (BASE-030_060); lokale Adresse 10.77.0.10
+  (SERVICE_GW_PPP, gw-ip-address); Gegenstelle = Framed-IP-Address der
+  Zusage = fixed_ip (BASE-030_010 Abschnitt 5); kein IPv6 (LT-17).
 
 ================================================================================
-2) PRE-TRAFFIC-SPERRE (DEFAULT-DENY AUF PPP*)
+2) VOR DEM VERKEHR: DEFAULT-DENY UND ip-pre-up
 ================================================================================
 
-  SICHERHEITSMODELL (Entscheidung aus ChatGPT-Drittreview F-030-001):
-  Jede neue PPP-Session ist per Default vollstaendig gesperrt.
-  Traffic ueber ppp* Interfaces ist NUR moeglich wenn die Client-IP
-  explizit in ein Freigabe-Set eingetragen wird.
+  2.1 DEFAULT-DENY (BASE-050; LT-18, LT-19)
+    Jede neue Sitzung ist vollstaendig gesperrt: Die Firewall verwirft
+    allen Verkehr ueber ppp*, solange die Sitzung nicht im Freigabe-Set
+    allowed_l2tp_v4 steht (BASE-050_030 Abschnitt 4; Changelog v2.1.15,
+    Option C). Die Freigabe traegt allein vpn-policy-apply ein, als
+    letzten Schritt der Herstellung (BASE-080 DEC-PA-07). Kein Hook ist
+    Ort der Durchsetzung: ip-up laeuft als Kindprozess, waehrend der
+    Verkehr schon fliessen koennte - die Sperre besteht davor und haengt
+    nicht an seiner Laufzeit. Haengt oder scheitert ein Hook, bleibt die
+    Sitzung gesperrt (fail-closed, DP-04).
 
-  ENFORCEMENT-ORT: nftables (BASE-050, Firewall-Owner).
-  BASE-050 implementiert eine permanente Regel:
-    iifname "ppp*" → DROP (Default fuer allen VPN-Client-Traffic)
-  Ausnahme: Client-IP ist im Freigabe-Set (z.B. allowed_l2tp_v4).
-
-  WARUM NICHT IM HOOK:
-  accel-ppp forkt ip-up als Child-Prozess. Der Session-Start wartet
-  NICHT auf den Abschluss des Hooks. Traffic kann fliessen BEVOR
-  der Hook fertig ist. Daher kann der Hook NICHT als Pre-Traffic-
-  Sperre dienen. Die Sperre muss VOR dem Hook bereits aktiv sein.
-
-  Das Default-Deny-Modell dreht die Sicherheitslogik um:
-  - ALT (falsch): "Hook muss schnell genug sperren" → Race-Condition
-  - NEU (korrekt): "Traffic ist per Default gesperrt, erst Release
-    gibt frei" → kein Zeitfenster ohne Schutz
-
-  FAIL-CLOSED (DP-04):
-  Wenn der ip-up Hook crasht, haengt oder zu langsam ist:
-  → Client-IP ist NICHT im Freigabe-Set
-  → Traffic bleibt gesperrt
-  → Fail-Closed automatisch, ohne Hook-Abhaengigkeit
-
-  IP-PRE-UP HOOK (OPTIONALER FRUEH-GUARD):
-  accel-ppp kennt neben ip-up auch ip-pre-up: Wird ausgefuehrt
-  BEVOR das PPP-Interface hochkommt. Geeignet fuer:
-  - fruehe per-Interface Firewall-Registrierung
-  - defensive Vorbedingungen pruefen
-  - Session beim Pre-Setup bewusst terminieren (Exit-Code ≠ 0)
-  ip-pre-up wird bewusst NICHT fuer Session-Truth oder radacct-
-  Korrelation genutzt (dafuer ist es zu frueh — Accounting laeuft
-  noch nicht). Aber es ist ein nuetzlicher Hebel fuer technische
-  Guards die VOR dem Interface-Up greifen muessen.
-  Konfiguration: [pppd-compat] ip-pre-up = /etc/accel-ppp/ip-pre-up
+  2.2 ip-pre-up: ZWEITE LAGE DES SCHLUSSRIEGELS UEBER DIE ADRESSE (LT-40)
+    accel-ppp ruft ip-pre-up nach der Zuweisung der Adresse und bevor
+    die Schnittstelle aufgeht, wartet auf das Ende und beendet den Aufbau
+    bei einem Ergebnis ungleich 0 (Annahme E-LT-02).
+    P1  Argumente pruefen: IFNAME im Format ppp[0-9]{1,5}, IPREMOTE als
+        IPv4-Adresse (vier Zahlen 0..255, ohne fuehrende Nullen),
+        PEERNAME im Format vpn_[a-z2-7]{16}. Formwidrig: Ergebnis 1.
+    P2  Am Kernel lesen, ob eine ANDERE ppp-Schnittstelle bereits die
+        Gegenstelle IPREMOTE traegt. Ja: Ergebnis 1 (der Aufbau endet),
+        Journalzeile L2TP_DUPLICATE_ADDRESS (ALERT) mit Tunneladresse und
+        Schnittstellen, ohne die oeffentliche Adresse des Clients
+        (DEC-SC-20).
+    P3  Sonst Ergebnis 0.
+    ip-pre-up liest kein SQL, schreibt keine Datei, ordnet nichts zu und
+    laesst nichts zu; er weist nur ab (BASE-020_060 G4). Erste Lage
+    desselben Riegels ist check-ip in accel-ppp (BASE-030_010
+    Abschnitt 4). Beide fangen eine Adresse ab, die durch einen Fehler
+    der Zusage doppelt vergeben waere; der normale Schutz sind die
+    eindeutige fixed_ip (BASE-010) und SimUse (BASE-020).
+    RESTLUECKE: Bauen zwei Sitzungen mit derselben Adresse gleichzeitig
+    auf, sieht keine die Schnittstelle der anderen. Das verlangt zwei
+    Zusagen mit derselben Adresse zur selben Zeit; dann erkennt der
+    Abgleich die Mehrfachsitzung (BASE-070_020 Schritt L7, Klasse
+    MEHRFACH).
 
 ================================================================================
-3) IP-UP HOOK (SESSION-START TRIGGER)
+3) ip-up: SITZUNGSBEGINN
 ================================================================================
 
-  TRIGGER: Nach abgeschlossener IPCP-Verhandlung (IP zugewiesen)
-  PFAD: /etc/accel-ppp/ip-up (konfiguriert in [pppd-compat])
-  AUSFUEHRUNG: Als root, ASYNCHRON (accel-ppp forkt den Hook als
-               Child-Prozess, wartet NICHT auf Abschluss)
+  AUSLOESER: nach der IPCP-Verhandlung (Adresse zugewiesen,
+  Schnittstelle konfiguriert). accel-ppp startet den Hook als
+  Kindprozess und wartet NICHT auf ihn.
 
-  ROLLE: ip-up ist ein TRIGGER und RUNNER, NICHT der Enforcement-Ort.
-  Die Pre-Traffic-Sperre ist bereits aktiv (§2). Der Hook arbeitet
-  UNTER dieser Sperre und gibt am Ende frei — wenn alles erfolgreich.
+  UMGEBUNG (pppd_compat; Annahme E-LT-01): IFNAME, PEERNAME (gesendeter
+  und zugelassener Anmeldename), IPLOCAL, IPREMOTE, CALLING_SID,
+  CALLED_SID. Die Sitzungskennung (Acct-Session-Id) steht NICHT in der
+  Umgebung; der Hook erfragt sie beim Adapter (U5). CALLING_SID (die
+  oeffentliche Adresse des Clients) liest der Hook nicht und schreibt sie
+  nirgends hin (DEC-SC-20).
 
-  UMGEBUNGSVARIABLEN (stock accel-ppp 1.13.0 pppd_compat Modul):
+  SCHRITTE (Reihenfolge verbindlich; LT-49):
+    U1  Argumente pruefen wie P1. Formwidrig: Journalzeile
+        L2TP_HOOK_BAD_ARGS, Ende ohne weitere Wirkung.
+    U2  WAECHTER: Am Kernel lesen, ob die Schnittstelle IFNAME besteht und
+        die Gegenstelle IPREMOTE traegt; ihr Index ist IFINDEX. Nein: Die
+        Sitzung ist schon beendet, oder der Name gehoert inzwischen einer
+        anderen Sitzung. Ende ohne Wirkung - kein Spiegel, kein Aufruf.
+        Ein verspaeteter ip-up trifft so nie die Sitzung einer anderen
+        Connection.
+    U3  SPIEGEL SCHREIBEN (Abschnitt 5): IFNAME, IFINDEX, LOGIN =
+        PEERNAME, ADDR = IPREMOTE, STARTED. Traegt ein vorhandener
+        Spiegel desselben Namens einen anderen Index, gehoert er einer
+        frueheren Schnittstelle und wird ersetzt; traegt er denselben,
+        bleiben seine Eintraege VPN_CONNECTION_ID und SID erhalten.
+    U4  vpn-policy-apply --l2tp-up IFNAME --login PEERNAME --addr IPREMOTE
+        aufrufen (BASE-080_030 Abschnitt 6.3, Schritte SB1 bis SB5) - mit
+        der aeusseren Zeitgrenze aus Abschnitt 8 (ANF-PA-04 c). Der Hook
+        wartet auf das Ergebnis; ein Ergebnis ungleich 0 aendert an
+        seinem weiteren Ablauf nichts - die Folgen regelt vpn-policy-apply
+        (DEC-PA-07). Gibt das Werkzeug eine Zeile aus Ziffern aus, ist das
+        die vpn_connection_id der Sitzung (SB5).
+    U5  SITZUNGSKENNUNG: list() des Adapters (BASE-030_050 Abschnitt 1;
+        Zeitgrenze 5 s); gesucht ist die Sitzung mit Schnittstelle IFNAME,
+        Anmeldename PEERNAME und Adresse IPREMOTE im Zustand Aufbau oder
+        aktiv. Ihre Kennung ist SID. Fehler oder kein Treffer: ohne SID
+        weiter.
+    U6  SPIEGEL ERGAENZEN: VPN_CONNECTION_ID (aus U4) und SID (aus U5)
+        eintragen - nur wenn der Spiegel noch den Index IFINDEX traegt
+        (sonst gehoert er inzwischen einer anderen Schnittstelle).
+    U7  ANSTOSS des Abgleichs (Abschnitt 7). Ende.
 
-  | Position | Env-Var      | Inhalt                              |
-  |----------|------------- |-------------------------------------|
-  | $1       | IFNAME       | Interface (z.B. ppp0)               |
-  | $2       | —            | tty ("none" bei L2TP)               |
-  | $3       | —            | speed ("0" bei L2TP)                |
-  | $4       | IPLOCAL      | Server-IP (10.77.0.10)              |
-  | $5       | IPREMOTE     | Client-IP (Framed-IP-Address)       |
-  | $6       | CALLING_SID  | Calling-Station-Id (public Client-IP)|
-  | —        | PEERNAME     | Auth-Username (subaccount_login)     |
-  | —        | CALLED_SID   | Called-Station-Id                    |
+  Der Hook liest kein SQL, schreibt kein Set, ruft kein nft, loescht kein
+  conntrack und beendet keine Sitzung (ANF-PA-04 b; LT-48). Die
+  Connection bestimmt vpn-policy-apply ueber die Adresse und prueft sie
+  gegen den Namen (BASE-080_030 Abschnitt 6.1; ANF-SC-03 d).
 
-  NICHT VERFUEGBAR im ip-up Hook (stock accel-ppp 1.13.0):
-  - Acct-Session-Id ($SID): Wird intern von accel-ppp generiert,
-    aber von pppd_compat NICHT als Env-Var exportiert.
-    Die Session-ID muss ueber radacct-Korrelation geholt werden
-    (Detail → _050 Session-Bridge).
-  (Quelle: accel-ppp pppd_compat.c fill_env(), verifiziert durch
-   ChatGPT + Gemini Quellcode-Pruefung, 2026-04-18)
-
-  RADATTR-DATEI:
-  Das pppd_compat Modul schreibt eine Datei
-  /var/run/radattr.<IFNAME> mit den RADIUS-Reply-Attributen.
-  Format: ein Attribut pro Zeile (Key = Value), parsebar mit awk.
-  Inhalt: Framed-IP-Address, Filter-Id, Session-Timeout etc.
-  HINWEIS: radattr enthaelt RADIUS-Reply-Attribute (Access-Accept),
-  NICHT die Acct-Session-Id (die ist ein NAS-generierter Wert,
-  nicht ein Reply-Attribut).
-
-  IP-UP AUFGABEN (Reihenfolge MUSS eingehalten werden):
-  1. Session-Mapping: /run/vpn-sessions/<IFNAME>.env schreiben
-     (Laufzeitdaten fuer Reconcile/Janitor/Policy-Apply)
-  2. Session-Bridge: radacct-Korrelation + vpn_sessions INSERT
-     + vpn_session_locks DELETE (Detail → _050, R-15)
-  3. Policy-Apply Trigger: vpn-policy-apply aufrufen
-     (BASE-080, liest vpn_connections Status, setzt nftables)
-  4. Release: Client-IP in Freigabe-Set eintragen
-     (erst NACH erfolgreichem Session-Bridge + Policy-Apply)
-
-  ZUSTAENDIGKEITEN (Entscheidung aus F-030-001):
-  - BASE-030: Runner fuer Hook-Execution, Session-Mapping, Bridge-Trigger
-  - BASE-050: Owner des Default-Deny und des Freigabe-Sets
-  - BASE-080: Owner der Policy-Evaluation und des Release-Triggers
-  - BASE-070: Owner der Session-Truth (vpn_sessions Schema)
-
-  FAIL-CLOSED BEI IP-UP:
-  Wenn ein Schritt fehlschlaegt (z.B. DB nicht erreichbar):
-  - Client-IP wird NICHT ins Freigabe-Set eingetragen
-  - kein Release → Traffic bleibt gesperrt (Default-Deny)
-  - Session wird NICHT in vpn_sessions eingetragen
-  - accel-ppp Session laeuft weiter (PPP-Link steht), aber der
-    Client hat keine Internet-Konnektivitaet (Fail-Closed, DP-04)
-  - Kein Zeitfenster: Die Sperre ist NICHT vom Hook-Timing abhaengig
+  FAIL-CLOSED BEI IP-UP (DEC-PA-07; ANF-PA-04 d):
+    v1.0 sagte: Scheitert ein Schritt, "laeuft die Sitzung ohne
+    Freigabe weiter". ERSETZT: Was nach einem gescheiterten Beginn mit
+    der Sitzung geschieht, entscheidet vpn-policy-apply nach BASE-080_030
+    Abschnitt 6.3 - nicht zugelassen, widerspruechlich zugeordnet oder
+    Datenbank nicht lesbar: Die Sitzung wird beendet; voruebergehende
+    Ursachen im Kernelzugriff: Sie bleibt gesperrt, bis die Aufsicht sie
+    freigibt oder nach vpn_connect_gate_ttl_seconds beendet (BASE-080_030
+    Abschnitt 6.5). Es gibt keinen Zustand "verbunden, aber dauerhaft
+    ohne Freigabe" und keinen Ersatzzugang. Endet der Hook selbst vor U4
+    (Absturz, Zeitgrenze, formwidrige Argumente), gilt dasselbe: Die
+    Sitzung bleibt gesperrt, und die Aufsicht von vpn-policy-apply
+    behandelt sie ohne Hook.
 
 ================================================================================
-4) IP-DOWN HOOK (SESSION-ENDE)
+4) ip-down: SITZUNGSENDE
 ================================================================================
 
-  TRIGGER: Bei PPP-Session-Terminierung (LCP-Term, DPD-Timeout,
-           Admin-Kill, accel-ppp Shutdown)
-  PFAD: /etc/accel-ppp/ip-down
-  AUSFUEHRUNG: Als root, asynchron (wie ip-up)
+  AUSLOESER: Ende der PPP-Sitzung (LCP-Terminate, Lebenspruefung
+  gescheitert, Beenden ueber die Verwaltungsschnittstelle, Stop des
+  Daemons). Zusaetzliche Umgebung: CONNECT_TIME, BYTES_SENT, BYTES_RCVD;
+  der Hook wertet sie nicht aus (die Schlusswerte liefert die
+  Stop-Meldung, BASE-070_050).
 
-  ZUSAETZLICHE ENV-VARS BEI IP-DOWN:
-  | Env-Var       | Inhalt                         |
-  |---------------|--------------------------------|
-  | CONNECT_TIME  | Session-Dauer in Sekunden      |
-  | BYTES_SENT    | Gesendete Bytes (Server→Client)|
-  | BYTES_RCVD    | Empfangene Bytes (Client→Server)|
+  SCHRITTE (Reihenfolge verbindlich; LT-20):
+    D1  ENDE-VERMERK als ERSTER Schritt (Abschnitt 6; BASE-070_040 Regel
+        G-8 b): /run/retrotunnel/session/ended/l2tp-<PEERNAME> schreiben,
+        sofern PEERNAME das Format vpn_[a-z2-7]{16} hat. Formwidrig: kein
+        Vermerk (eine Anmeldung mit diesem Namen kann es nicht geben,
+        BASE-020_030 A1), Journalzeile L2TP_HOOK_BAD_ARGS.
+    D2  IFNAME und IPREMOTE pruefen wie P1. Formwidrig: weiter mit D5.
+    D3  vpn-policy-apply --l2tp-down IFNAME --login PEERNAME --addr
+        IPREMOTE aufrufen - IMMER mit --addr und --login der beendeten
+        Sitzung (ANF-PA-04 a; BASE-080_030 Abschnitt 6.4, Schritte SE1 bis
+        SE4) und mit der aeusseren Zeitgrenze aus Abschnitt 8. Der Hook
+        wartet; das Ergebnis aendert seinen Ablauf nicht. Das Werkzeug
+        prueft, was besteht (SE3, SE4): Eine noch oder schon wieder
+        bestehende Schnittstelle mit dieser Adresse behaelt ihre Freigabe.
+    D4  SPIEGEL nach den Regeln R1 bis R4 entfernen oder stehen lassen
+        (Abschnitt 5.4).
+    D5  ANSTOSS des Abgleichs (Abschnitt 7), sofern PEERNAME formgerecht
+        ist. Ende.
 
-  IP-DOWN AUFGABEN:
-  1. vpn_sessions UPDATE: closed_at = NOW(), close_reason setzen
-  2. vpn_session_locks: DELETE fuer vpn_connection_id
-  3. nftables Cleanup: Client-IP aus Freigabe-Set entfernen
-     (+ restricted, custom Sets falls vorhanden)
-  4. /run/vpn-sessions/<IFNAME>.env entfernen (Session-Mapping)
+  Auch ip-down liest kein SQL, schreibt kein Set, loescht kein conntrack
+  und beendet keine Sitzung (LT-48). Die v1.0-Aufgaben "vpn_sessions
+  schliessen", "vpn_session_locks loeschen" und "Freigabe-Set raeumen"
+  sind ENTFALLEN: Das Ende meldet der Abgleich aus radacct (BASE-070_020
+  L5); die Sperre gibt der AAA-Dienst bei Accounting-Start frei oder sie
+  laeuft ab (BASE-070_030); die Freigabe raeumt vpn-policy-apply nach
+  dem Bestand (SE3, SE4).
 
-  RADATTR-CLEANUP:
-  /var/run/radattr.<IFNAME> wird von accel-ppp automatisch entfernt
-  wenn die Session endet.
-
-  FRUEHES DISCONNECT:
-  Wenn die Session endet WAEHREND ip-up noch laeuft (z.B. Client
-  trennt sofort wieder), wird der ip-up Child-Prozess von accel-ppp
-  terminiert. In diesem Fall:
-  - ip-up ist nicht fertig → kein Release erfolgt → kein Problem
-  - ip-down muss trotzdem aufraumen (Mapping, ggf. partielle
-    vpn_sessions-Eintraege, Sets)
-  - Dieser Randfall MUSS in der Implementation abgesichert werden
-
-================================================================================
-5) SESSION-MAPPING (/run/vpn-sessions/)
-================================================================================
-
-  Pro aktive L2TP-Session existiert eine Mapping-Datei:
-  /run/vpn-sessions/<IFNAME>.env
-
-  Inhalt (Key=Value, Shell-sourced):
-    IFNAME=ppp0
-    PEERNAME=vpn_a2b3c4d5e6f7g8h9
-    IPREMOTE=10.77.16.5
-    CALLING_SID=92.209.149.76
-    VPN_CONNECTION_ID=42
-    TUNNEL_TYPE=L2TP_IPSEC
-    STARTED_AT=2026-04-18T14:30:00Z
-
-  KEIN SID in der Mapping-Datei: Die Acct-Session-Id steht erst
-  nach erfolgreicher radacct-Korrelation in vpn_sessions
-  (session_token Feld). Die Mapping-Datei enthaelt nur die
-  Laufzeitdaten die der Hook direkt kennt.
-
-  ZWECK:
-  - Reconcile-Loop (BASE-080) kann alle aktiven Sessions auflisten
-  - Janitor (BASE-070) kann Stale-Sessions identifizieren
-  - Policy-Apply kann Interface↔Connection Mapping aufloesen
-  - Debugging: ls /run/vpn-sessions/ zeigt alle aktiven Sessions
-
-  ERSTELLUNG: ip-up Hook schreibt die Datei (Schritt 1)
-  LOESCHUNG: ip-down Hook entfernt die Datei
-  PERSISTENZ: /run/ ist tmpfs — bei Reboot leer (gewollt)
+  FRUEHES ENDE (die Sitzung endet, waehrend ip-up laeuft): ip-up endet an
+  seinem Waechter U2 oder wird von accel-ppp beendet; ip-down laeuft
+  unabhaengig. Was ip-up nicht mehr erledigt, ist unschaedlich: Eine
+  Freigabe entsteht nur fuer eine bestehende Schnittstelle (BASE-080
+  SB2), Reste ohne Schnittstelle raeumt vpn-policy-apply (SE3, Aufsicht
+  6.5), einen verwaisten Spiegel die Bereinigung (BASE-070_040 J3).
 
 ================================================================================
-6) PANEL-CONSUMABILITY (R-17)
+5) LAUFZEIT-SPIEGEL (/run/vpn-sessions/)
 ================================================================================
 
-  - Aktive PPP-Interfaces: Panel zeigt Liste aus accel-cmd show sessions
-    oder ls /run/vpn-sessions/
-  - Session-Details: Interface, Username, Client-IP, VPN-IP, Uptime
-  - Hook-Fehler: Panel zeigt fehlgeschlagene ip-up/ip-down Ausfuehrungen
-    (aus accel-ppp Log oder dediziertem Hook-Error-Log)
-  - Radattr-Inhalt: Panel kann /var/run/radattr.<IFNAME> anzeigen
-    (RADIUS-Reply-Attribute der aktiven Session)
-  - Default-Deny Status: Panel zeigt ob Client-IP im Freigabe-Set
-    ist (freigeschaltet) oder nicht (gesperrt)
+  5.1 ZWECK (BASE-070 DEC-SC-02)
+    Der Spiegel haelt je Sitzung, was die Hooks wissen, fuer drei Leser:
+    den Hard-Cut ohne Datenbank (BASE-070_040 Schritt K2: Anmeldename
+    und Adresse zur VPN_CONNECTION_ID), die Bereinigung (J3) und die
+    Diagnose. Er ist KEIN Lebendbeweis: Ob eine Sitzung lebt, sagt allein
+    der Adapter (BASE-070_040 Abschnitt 1). Bis v1.0 hiess er
+    "Session-Mapping".
+
+  5.2 FORM (LT-50)
+    Datei /run/vpn-sessions/<IFNAME>.env, eine Zeile je Eintrag
+    "SCHLUESSEL=Wert", in fester Reihenfolge:
+      FORMAT=1
+      IFNAME=ppp17
+      IFINDEX=48213
+      LOGIN=vpn_a2b3c4d5e6f7g2h3
+      ADDR=10.77.16.5
+      STARTED=81234.56
+      TUNNEL_TYPE=L2TP_IPSEC
+      SID=3f9c2a71b0d84e56
+      VPN_CONNECTION_ID=42
+    STARTED ist die Betriebszeit des Systems beim Schreiben (monotone
+    Uhr, Sekunden; nicht die Uhrzeit). SID und VPN_CONNECTION_ID kommen
+    in U6 oder ueber den Helfer (5.5) hinzu und koennen fehlen.
+    Jeder Wert hat ein festes Format (IFNAME und LOGIN wie P1, IFINDEX
+    und VPN_CONNECTION_ID Ziffern, ADDR IPv4, SID 16 Zeichen [0-9a-f],
+    STARTED Dezimalzahl). Leser pruefen das Format jedes Werts und
+    verwerfen eine formwidrige Datei; die Datei wird NIE von einer Shell
+    eingelesen ("source"). Ein Eintrag CALLING_SID (v1.0) ENTFAELLT: Die
+    oeffentliche Gegenstelle steht in keinem Spiegel (BASE-070
+    DEC-SC-20; ANF-SC-03 d).
+
+  5.3 RECHTE, SPERRE UND SCHREIBWEISE
+    Ordner /run/vpn-sessions/ root:root 0700 (tmpfiles.d), Dateien
+    root:root 0600. Nur root schreibt und liest; kein Web- oder
+    Kundendienst erreicht den Spiegel (ANF-SC-03 d; BASE-070_040 K2).
+    Wer eine Spiegeldatei schreibt oder entfernt (ip-up, ip-down, der
+    Helfer aus 5.5, die Bereinigung J3), nimmt vorher die Sperre
+    /run/vpn-sessions/.lock (flock, exklusiv, warten hoechstens 2 s;
+    sonst unterbleibt der Schritt mit Journalzeile) und haelt sie nur fuer
+    Lesen, Pruefen und Schreiben. Geschrieben wird atomar: temporaere
+    Datei im selben Ordner, Umbenennen. Leser ohne Sperre sehen so immer
+    eine vollstaendige Datei. /run ist fluechtig: Nach einem Neustart
+    des Servers ist der Ordner leer (gewollt).
+
+  5.4 ENTFERNEN DURCH ip-down (ANF-PA-04 a)
+    Der Name kann schon neu vergeben sein - an die Sitzung einer anderen
+    Connection oder an die naechste Sitzung derselben. ip-down entscheidet
+    unter der Sperre:
+      R1  Kein Spiegel unter IFNAME: nichts zu tun.
+      R2  LOGIN oder ADDR des Spiegels weichen von PEERNAME bzw. IPREMOTE
+          ab: Er gehoert einer anderen Connection. BLEIBT.
+      R3  Es besteht keine Schnittstelle mit dem Index IFINDEX des
+          Spiegels: Die Sitzung, die ihn schrieb, hat keine Schnittstelle
+          mehr - sie ist beendet. ENTFERNEN.
+      R4  Sonst (die Schnittstelle mit diesem Index besteht noch): Traegt
+          der Spiegel eine SID, fragt der Hook den Adapter (list(),
+          Zeitgrenze 5 s). Ist die Sitzung SID nicht gelistet oder im
+          Abbau: ENTFERNEN. Ist sie im Aufbau oder aktiv gelistet - die
+          naechste Sitzung derselben Connection: BLEIBT. Ohne SID, bei
+          Fehler oder Zeitgrenze des Adapters: BLEIBT.
+    Wo der Hook nicht sicher entscheiden kann, bleibt der Spiegel stehen;
+    den verwaisten raeumt die Bereinigung (BASE-070_040 J3; ANF-LT-03).
+    Entfernt wird nie der Spiegel einer lebenden Sitzung: R3 und R4
+    entfernen nur, wenn deren Schnittstelle fehlt oder der Adapter sie
+    nicht als lebend fuehrt.
+
+  5.5 HELFER FUER vpn-policy-apply (ANF-PA-04 e)
+    vpn-l2tp-mirror ensure --ifname <if> --ifindex <n> --addr <ipv4>
+      --login <name> --connection <id> [--sid <sid>]
+    Gibt vpn-policy-apply eine Sitzung frei, deren Spiegel die
+    vpn_connection_id noch nicht traegt (BASE-080_030 Schritt SB5;
+    Aufsicht 6.5, Abgleich), traegt der Helfer sie nach. Unter der
+    Sperre:
+      - Am Kernel muss die Schnittstelle <if> den Index <n> und die
+        Gegenstelle <ipv4> tragen; sonst Ende ohne Wirkung (Ergebnis 0,
+        Vermerk "nicht zutreffend").
+      - Besteht ein Spiegel mit Index <n>: VPN_CONNECTION_ID (und SID,
+        falls genannt und noch leer) eintragen; LOGIN und ADDR muessen
+        gleichen, sonst Ende ohne Wirkung mit Journalzeile.
+      - Besteht keiner oder einer mit anderem Index: Spiegel aus den
+        Argumenten neu anlegen (STARTED = jetzt).
+    Formwidrige Argumente: Ergebnis 2, nichts geschrieben. Der Helfer
+    liest kein SQL; die Werte bestimmt vpn-policy-apply.
+
+================================================================================
+6) ENDE-VERMERK
+================================================================================
+
+  BASE-070_040 Regel G-8 b schuetzt eine soeben beendete Sitzung, deren
+  Stop-Meldung noch unterwegs ist. Den Vermerk schreibt ip-down als
+  ersten Schritt (D1; E-SC-14); wer eine Sitzung selbst beendet (Hard-Cut
+  K4, Abgleich L7a), schreibt ihn vor dem kill() (BASE-070).
+
+  FORM (LT-51; Name gemeinsam mit BASE-070 festzulegen, ANF-LT-01):
+    Datei /run/retrotunnel/session/ended/l2tp-<Anmeldename>; der
+    Anmeldename hat das Format vpn_[a-z2-7]{16}, sonst entsteht keine
+    Datei. Ordner root 0700 (BASE-070_070). Inhalt: eine Zeile mit der
+    Betriebszeit des Systems in Sekunden (monotone Uhr, CLOCK_BOOTTIME,
+    Dezimalzahl). Atomar geschrieben (temporaere Datei, Umbenennen); ein
+    neuerer Vermerk ersetzt einen aelteren. Je Connection gibt es damit
+    hoechstens einen Vermerk; der Anmeldename ist je Connection eindeutig
+    (BASE-010 AS-05) und allen Schreibern und dem Leser ohne Datenbank
+    bekannt (Hook: Umgebung; Hard-Cut: Spiegel oder Datenbank; Abgleich:
+    list()).
+  Das Alter rechnet der Leser gegen dieselbe Uhr; abgelaufene Vermerke
+  entfernt die Bereinigung (J3).
+
+================================================================================
+7) ANSTOSS DES ABGLEICHS
+================================================================================
+
+  BASE-070_020 Abschnitt 7 sieht einen Anstoss fuer EINE Connection durch
+  die Hooks vor; er wartet nicht und geht nicht verloren.
+  UMSETZUNG (LT-52): Der Hook schreibt allein einen Merker
+    /run/retrotunnel/session/sync-request/l2tp-<Anmeldename>
+  (atomar; Inhalt: Betriebszeit des Systems; Ordner root 0700) und endet.
+  Er startet kein Werkzeug und ruft kein systemctl. Den Merker bearbeitet
+  vpn-l2tp-sync in seinem naechsten Raster (hoechstens 10 s;
+  BASE-030_050 Abschnitt 2) als Lauf fuer diese eine Connection: L1, L2,
+  L4 und L5 fuer sie, ohne Marke und ohne Beenden (BASE-070_020
+  Abschnitt 7).
+
+================================================================================
+8) ZEITGRENZEN, STAU UND REIHENFOLGE
+================================================================================
+
+  AEUSSERE ZEITGRENZE DER AUFRUFE (ANF-PA-04 c; LT-48): Die Hooks laufen
+  in keiner Unit von BASE-080; die Grenze setzt der Hook selbst,
+  AUSSERHALB des aufgerufenen Prozesses, und beendet ihn danach hart:
+    vpn-policy-apply --l2tp-up/--l2tp-down
+                         der groesste Wert nach BASE-080_070 Regel UP-5
+                         fuer einen Einzelauftrag, aus den Obergrenzen der
+                         Keys: vpn_policy_apply_timeout_seconds (300) +
+                         vpn_policy_lock_wait_seconds (60) +
+                         vpn_hardcut_kill_timeout_seconds (60) +
+                         vpn_policy_lock_wait_seconds (60) = 480 s; danach
+                         hartes Beenden nach 5 s. Ohne diese Grenze hielte
+                         ein haengender Prozess den Kernel-Lock ohne Ende.
+                         Der Regelfall endet viel frueher (Vorschlaege der
+                         Keys: 30 + 10 + 10 + 10 s).
+    Adapter (U5, R4)     5 s.
+    Sperre des Spiegels  2 s (Abschnitt 5.3).
+  Ein Hook ohne Aufruf von vpn-policy-apply (ip-pre-up) braucht
+  Millisekunden.
+
+  STAU: fork-limit=64 (BASE-030_010 Abschnitt 4) begrenzt die
+  gleichzeitig laufenden Hooks und damit die gleichzeitigen Verbindungen
+  von vpn-policy-apply zur Datenbank auf das Budget "Hooks 64"
+  (BASE-005_020 Abschnitt 8; ANF-PF-12). Weitere Hooks warten in der
+  Reihe von accel-ppp. Im Stau entsteht kein Schutzverlust: Eine Sitzung
+  ohne gelaufenen ip-up ist gesperrt (2.1) und wird von der Aufsicht
+  freigegeben oder nach der Frist beendet (BASE-080_030 Abschnitt 6.5).
+  max-starting=64 staffelt zusaetzlich die Aufbauten (BASE-030_010).
+
+  REIHENFOLGE: Hooks verschiedener Sitzungen laufen nebeneinander; ein
+  ip-down der alten kann nach dem ip-up der neuen Sitzung derselben
+  Connection laufen. Kein Schritt dieses Moduls haengt von der
+  Reihenfolge ab: Der Waechter U2, die Regeln R1 bis R4 und die
+  zustandsbasierten Schritte von vpn-policy-apply (SE3, SE4) entscheiden
+  nach dem, was besteht.
+
+  PROGRAMM: Die drei Pfade /etc/accel-ppp/ip-pre-up, ip-up und ip-down
+  (root:root 0755; BASE-005_040 Abschnitt 3) rufen je das Programm
+  vpn-l2tp-hook mit dem Ereignis auf; die Schritte P, U und D stehen dort,
+  nicht in einer Shell mit Zeichenketten aus der Umgebung.
+
+================================================================================
+9) PANEL-CONSUMABILITY (R-17)
+================================================================================
+
+  - Aktive Sitzungen: aus list() des Adapters (ueber BASE-070 bzw. den
+    privilegierten Auftragsweg), nicht aus dem Spiegel (kein
+    Lebendbeweis).
+  - Freigabe ja/nein je Sitzung: aus dem Freigabe-Set (BASE-050_030).
+  - Hook-Fehler: Journalzeilen L2TP_HOOK_BAD_ARGS, L2TP_DUPLICATE_ADDRESS
+    und Zeitgrenzen der Aufrufe als Zaehler; ohne oeffentliche Adressen.
+  - Keine Anzeige der radattr-Datei (entfaellt; BASE-030_010 Abschnitt
+    4).
 
 ================================================================================
 CHANGELOG

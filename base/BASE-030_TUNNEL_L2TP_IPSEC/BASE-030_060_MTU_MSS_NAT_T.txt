@@ -1,153 +1,140 @@
 ================================================================================
-BASE-030 — MTU, MSS-CLAMPING UND NAT-TRAVERSAL
+BASE-030 - MTU, MSS-CLAMPING UND NAT-TRAVERSAL
 ================================================================================
 DATEI: BASE-030_060_MTU_MSS_NAT_T.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
+        BASE-030_INDEX Abschnitt 6)
+
+ZWECK:
+  Begruendet die MTU des PPP-Links, die Lage des MSS-Clamping und das
+  Verhalten hinter NAT. Die Regeln der Firewall selbst gehoeren BASE-050;
+  hier steht, was der L2TP-Pfad von ihnen braucht.
+
+  NEU IN v1.1: MSS-Clamping und "L2TP nur ueber IPsec" sind in BASE-050
+  festgelegt (FW-34, FW-14; Herkunft RT_BASE-030_060); Abschnitt 5 nennt
+  den Fall mehrerer Clients hinter derselben oeffentlichen Adresse jetzt
+  auch fuer Carrier-NAT und DS-Lite (offener Punkt OP-LT-01).
 
 ================================================================================
-1) OVERHEAD-RECHNUNG (L2TP/IPsec NAT-T, Transport-Mode)
+1) OVERHEAD-RECHNUNG (L2TP/IPsec mit NAT-T, Transport-Mode)
 ================================================================================
 
-  Ausgehend von 1500 Byte Ethernet-MTU (WAN):
+  Ausgehend von 1500 Byte MTU am WAN:
 
-  | Layer                          | Bytes    |
-  |--------------------------------|----------|
-  | Aeusserer IPv4-Header          | 20       |
-  | UDP NAT-T (Port 4500)          | 8        |
-  | ESP-Header (SPI + Seq)         | 8        |
-  | ESP-IV (3DES=8, AES=16)        | 8-16     |
-  | L2TP Data-Header               | 8        |
-  | PPP-Header                     | 4        |
-  | ESP-Padding + PadLen + NextHdr | 2-17     |
-  | ESP-ICV (HMAC-SHA1-96)         | 12       |
-  | SUMME worst-case (AES+NAT-T)   | ~93      |
+    Schicht                          Bytes
+    -------------------------------- --------
+    aeusserer IPv4-Kopf              20
+    UDP fuer NAT-T (Port 4500)       8
+    ESP-Kopf (SPI, Folgenummer)      8
+    ESP-IV (3DES 8, AES 16)          8 bis 16
+    L2TP-Datenkopf                   8
+    PPP-Kopf                         4
+    ESP-Fuellung, Laenge, Typ        2 bis 17
+    ESP-Pruefwert (HMAC-SHA1-96)     12
+    SUMME im unguenstigsten Fall     etwa 93 (AES mit NAT-T)
 
-  Sichere PPP-MTU: 1500 - 93 = ~1407
-  Konservative Wahl: MTU/MRU = 1400
-
-  Bei Clients hinter weiterem NAT oder PPPoE (MTU 1492):
-  1492 - 93 = ~1399 → MTU 1380 als Fallback.
-
-================================================================================
-2) ACCEL-PPP MTU/MRU KONFIGURATION
-================================================================================
-
-  [ppp]
-    mtu = 1400          PPP-MTU die dem Client mitgeteilt wird
-    mru = 1400          Maximum Receive Unit (Server-seitig)
-    min-mtu = 1280      Untergrenze (IPv6-Minimum, auch fuer IPv4 sinnvoll)
-
-  [l2tp]
-    ppp-max-mtu = 1400  Harte Obergrenze fuer verhandelte PPP-MTU.
-                        Deckelt [ppp] mtu. Selbst mtu=1500 in [ppp]
-                        wuerde durch ppp-max-mtu=1400 begrenzt.
-
-  KEIN ACCEL-PPP MSS-CLAMPING:
-  accel-ppp macht KEIN automatisches MSS-Clamping. Das muss
-  ueber nftables im Forward-Pfad erfolgen (BASE-050 Scope).
+  Sichere PPP-MTU: 1500 - 93 = etwa 1407; gewaehlt: MTU/MRU 1400.
+  Hinter einem Zugang mit MTU 1492 (PPPoE): 1492 - 93 = etwa 1399; im
+  unguenstigsten Fall (AES, volle Fuellung) ist ein volles Paket dort um
+  ein Byte zu gross. Ob es dann fragmentiert oder verworfen wird, haengt
+  vom Weg ab. AUSWEICHWEG, wenn das im Betrieb auftritt: MTU/MRU 1380 und
+  MSS 1340 fuer alle (feste Konfiguration; Entscheidung nach Messung).
+  Mit 3DES (IV 8 Byte) bleibt auch dieser Fall unter der Grenze.
 
 ================================================================================
-3) MSS-CLAMPING (nftables, BASE-050 Scope)
+2) MTU/MRU IN ACCEL-PPP
 ================================================================================
 
-  HINWEIS: Die Firewall-Regeln selbst gehoeren in BASE-050.
-  Hier wird nur die Logik fuer BASE-030 dokumentiert.
+  [ppp]  mtu=1400, mru=1400, min-mtu=1280
+  [l2tp] ppp-max-mtu=1400 (harte Obergrenze; selbst mtu=1500 in [ppp]
+         wuerde auf 1400 begrenzt)
+  (BASE-030_010 Abschnitt 3; LT-27.) Der Client verhandelt die MTU per
+  LCP; XP bietet keine Einstellung dafuer.
 
-  MSS-CLAMPING POSITION: MUSS VOR ct state established,related stehen.
-  Begruendung: SYN-ACK Pakete aus dem Internet zurueck zum Client
-  durchlaufen die established/related-Regel und werden sofort
-  akzeptiert — OHNE die MSS-Clamping-Regeln zu erreichen. Das
-  fuehrt dazu dass grosse Pakete mit voller MSS im Tunnel ankommen
-  und verworfen werden. Symptom: Webseiten laden extrem langsam
-  oder gar nicht.
-
-  BEIDE RICHTUNGEN: MSS-Clamping muss sowohl fuer ausgehende (saddr)
-  als auch fuer eingehende (daddr) SYN-Pakete greifen.
-
-  L2TP/IPSEC (PPP-Interfaces):
-    iifname "ppp*" tcp flags syn tcp option maxseg size set 1360
-    oifname "ppp*" tcp flags syn tcp option maxseg size set 1360
-
-  MSS-WERT: 1360 = MTU 1400 - IPv4-Header 20 - TCP-Header 20
-
-  ALTERNATIVE: "tcp option maxseg size set rt mtu" berechnet die MSS
-  automatisch aus der Route-MTU (funktional wie --clamp-mss-to-pmtu).
-  Fester Wert (1360) ist robuster wenn ICMP Fragmentation-Needed
-  gefiltert wird (haeufig bei ISPs).
+  accel-ppp klemmt die MSS NICHT selbst; das geschieht in der Firewall
+  (Abschnitt 3).
 
 ================================================================================
-4) NAT-TRAVERSAL (NAT-T)
+3) MSS-CLAMPING (Owner BASE-050)
 ================================================================================
 
-  NAT-T (RFC 3947/3948) ist fuer L2TP/IPsec mit XP-Clients
-  zwingend erforderlich: Die meisten Clients sitzen hinter NAT-
-  Routern die ESP (IP-Protokoll 50) nicht weiterleiten koennen.
-
-  NAT-T MECHANISMUS:
-  - IKE Phase 1: Client und Server erkennen NAT (NAT-D Payloads)
-  - Ab diesem Zeitpunkt: ESP wird in UDP/4500 eingekapselt
-  - Kein ESP (Protokoll 50) mehr noetig — nur noch UDP 500 + 4500
-
-  STRONGSWAN:
-  - NAT-T ist per Default aktiv (kein Konfigurationsbedarf)
-  - strongSwan erkennt NAT automatisch und wechselt auf UDP/4500
-
-  DPD UND NAT-KEEPALIVE SIND VERSCHIEDENE MECHANISMEN:
-  - DPD (Dead Peer Detection): dpd_delay=30s, dpd_timeout=90s.
-    Prueft ob der Peer noch lebt (IKE Informational Exchange).
-    Ist NICHT fuer NAT-Mapping-Erhaltung zustaendig.
-  - NAT-T Keepalive: Separate 0xff-Pakete auf UDP/4500.
-    Standardintervall: 20 Sekunden (charon.keep_alive).
-    DIESE halten die NAT-Mappings am Router offen.
-    Konfigurierbar in /etc/strongswan.conf:
-      charon { keep_alive = 20 }
-  Beide Mechanismen laufen parallel, dienen aber verschiedenen
-  Zwecken. DPD erkennt tote Peers, NAT-Keepalive erhaelt NAT-State.
-
-  NFTABLES (BASE-050 Scope):
-  - UDP 500 + UDP 4500 + ESP auf WAN-Interface akzeptieren
-  - UDP 1701 NUR via IPsec (meta ipsec exists)
-  - OHNE meta ipsec exists koennte ein Angreifer nackte L2TP-
-    Pakete an accel-ppp senden und Sessions ohne Verschluesselung
-    aufbauen
+  Festgelegt in BASE-050 (FW-34; BASE-050_060 Abschnitt 1; Regeln
+  FD-12). Was der L2TP-Pfad braucht (LT-28):
+  - LAGE: VOR der Regel "ct state established,related accept" im
+    Weiterleitungspfad. Sonst passieren SYN-ACK-Pakete aus dem Internet
+    die Regel fuer bestehende Verbindungen, ohne geklemmt zu werden;
+    grosse Segmente erreichen den Tunnel und werden verworfen (Symptom:
+    Seiten laden langsam oder gar nicht).
+  - BEIDE RICHTUNGEN: SYN in den Tunnel (oifname "ppp*") und aus dem
+    Tunnel (iifname "ppp*").
+  - WERT: 1360 = MTU 1400 - IPv4-Kopf 20 - TCP-Kopf 20. Ein fester Wert
+    ist robuster als die Ermittlung aus der Pfad-MTU, weil viele Zugaenge
+    ICMP "Fragmentation Needed" filtern.
 
 ================================================================================
-5) XP-SPEZIFISCHE NAT-T PROBLEME
+4) NAT-TRAVERSAL
 ================================================================================
 
-  PROBLEM: Windows XP hat einen Bug bei NAT-T IPsec.
-  Ohne Registry-Fix (B080) sendet XP keine ESP-in-UDP Pakete
-  wenn der Client selbst hinter NAT sitzt.
+  NAT-T (RFC 3947/3948) ist fuer XP-Clients Pflicht: Die meisten sitzen
+  hinter NAT, das ESP (Protokoll 50) nicht weiterleitet. Nach der
+  Erkennung (NAT-D in Phase 1) laeuft ESP in UDP/4500; danach braucht der
+  Weg nur noch UDP 500 und 4500. strongSwan erkennt NAT von selbst.
 
-  SYMPTOM: Fehler 789 oder 809 beim VPN-Verbindungsversuch
+  DPD UND NAT-KEEPALIVE SIND VERSCHIEDEN (LT-31):
+  - DPD (dpd_delay 30 s, dpd_timeout 90 s; BASE-030_020 Abschnitt 3):
+    prueft, ob die Gegenstelle lebt (IKE-Austausch).
+  - NAT-Keepalive (keep_alive = 20s, BASE-030_020 Abschnitt 4): kurze
+    Pakete auf UDP/4500 halten die Zuordnung im NAT-Router offen.
+  Beide laufen nebeneinander; sie werden nicht verwechselt.
 
-  FIX: Registry-Key auf dem XP-Client (Detail → _070):
-    HKLM\SYSTEM\CurrentControlSet\Services\IPSec
-    AssumeUDPEncapsulationContextOnSendRule = DWORD 2
-    Reboot erforderlich.
+  FIREWALL (BASE-050): UDP 500, UDP 4500 und ESP am WAN zugelassen
+  (FW-13); UDP 1701 NUR mit IPsec-Kontext (meta ipsec exists; FW-14,
+  LT-29). Ohne diese Bedingung koennte ein Angreifer L2TP ohne
+  Verschluesselung an accel-ppp senden.
 
-  MEHRERE CLIENTS HINTER DEMSELBEN NAT:
-  Mehrere Windows-L2TP-Clients hinter demselben NAT-Router sind
-  ein bekannter technischer Grenzfall. Sie verwenden identische
-  UDP/1701 Source-Port Tuples. strongSwan unterscheidet Sessions
-  ueber IKE SA Cookies, aber der NAT-Router kann die Zuordnung
-  verlieren. Die strongSwan-Doku warnt ausdruecklich vor diesem
-  Szenario bei NAT-T mit mehreren Clients zum selben Gateway.
-  BEWERTUNG: Gleiches-NAT-Mehrfachnutzung ist best-effort, NICHT
-  garantiert. Fuer Privatanwender (1-2 Geraete) funktioniert es
-  in der Praxis meistens, aber Verbindungsabbrueche sind moeglich.
-  Fuer Firmen-NAT mit vielen Clients waere das connmark-Plugin
-  noetig — das ist fuer RetroTunnel nicht relevant.
+================================================================================
+5) XP HINTER NAT; MEHRERE CLIENTS HINTER EINER ADRESSE
+================================================================================
+
+  REGISTRY-FIX: XP sendet ohne den Schluessel
+  AssumeUDPEncapsulationContextOnSendRule = 2 kein ESP in UDP, wenn es
+  selbst hinter NAT sitzt (Fehler 789 oder 809). Einzelheiten:
+  BASE-030_070 Abschnitt 3 (LT-30).
+
+  MEHRERE CLIENTS HINTER DERSELBEN OEFFENTLICHEN ADRESSE (LT-37):
+  Im Transport-Mode traegt das entschluesselte L2TP-Paket die
+  oeffentliche Adresse des NAT als Quelle; zwei Clients hinter derselben
+  Adresse senden beide von <Adresse>:1701. Ihre SAs haben damit dieselben
+  Selektoren, und der Kernel kann ausgehende Pakete nicht sicher der
+  richtigen SA zuordnen; auch accel-ppp sieht zwei Tunnel von derselben
+  Gegenstelle. Folge: Verbindungen koennen sich gegenseitig stoeren oder
+  abbrechen.
+  Das betrifft nicht nur zwei Rechner im selben Haushalt, sondern auch
+  Kunden verschiedener Haushalte hinter dem Carrier-NAT ihres Anbieters
+  (Mobilfunk, DS-Lite) - dort teilen sich viele Anschluesse eine
+  oeffentliche IPv4-Adresse.
+  BEWERTUNG v1: best-effort, NICHT zugesichert. Ein Client je
+  oeffentlicher Adresse ist der zugesicherte Fall.
+  LOESUNGSWEG (offener Punkt OP-LT-01; vor der Inbetriebnahme zu klaeren,
+  ob er gebraucht wird): Markierung je SA in strongSwan (mark_in und
+  mark_out je CHILD_SA eindeutig) und Rueckuebertragung der Markierung
+  auf die ausgehenden L2TP-Pakete ueber den Verbindungszustand in nftables
+  (Gegenstueck zum connmark-Plugin, das iptables voraussetzt), dazu die
+  Pruefung, ob accel-ppp zwei Tunnel von derselben Gegenstelle traegt.
+  Betrifft BASE-050 (Regeln) und dieses Modul (swanctl); Laborpruefung
+  T-LT-39.
 
 ================================================================================
 6) PANEL-CONSUMABILITY (R-17)
 ================================================================================
 
-  - MTU/MRU: Panel zeigt konfigurierte Werte (aus accel-ppp Config)
-  - MSS-Clamping: Panel zeigt ob Clamping-Regeln aktiv sind
-    (nft list chain inet filter forward | grep maxseg)
-  - NAT-T Status: Panel zeigt ob NAT erkannt wurde (pro SA,
-    aus swanctl --list-sas: "nat-any" oder "nat-local/remote")
+  - MTU/MRU: feste Werte aus der Konfiguration (Anzeige).
+  - MSS-Clamping aktiv ja/nein: aus dem Regelwerk (BASE-050).
+  - NAT je SA erkannt (aus den SA-Daten, BASE-030_020 Abschnitt 7).
+  - Hinweis: mehrere L2TP-Clients hinter einer oeffentlichen Adresse
+    sind nicht zugesichert (Abschnitt 5).
 
 ================================================================================
 CHANGELOG

@@ -94,17 +94,15 @@ ALT_PAKETE = {**{f"M0-{i:02d}": "DONE" for i in range(1, 8)}, **{f"M1-{i:02d}": 
 # Module, die vor dem Auftrag geschrieben wurden und (noch) nicht unter der maschinellen Modulpruefung stehen.
 # BASE-000 steht seit seinem Nachzug (Block M2-000, 2026-12-05) in MODULPRUEFUNG.yaml und gehoert nicht mehr dazu:
 # Faellt es dort heraus, meldet pruefe_module das.
-ALT_MODULE = {"BASE-030"}  # BASE-000 seit 2026-12-05, BASE-005, BASE-010 und BASE-020 seit 2026-12-11 unter der Modulpruefung
+ALT_MODULE = set()  # BASE-000 seit 2026-12-05, BASE-005, BASE-010, BASE-020 und BASE-030 seit 2026-12-11 unter der Modulpruefung
 # Welches Modul die Kennungen eines Praefix DEFINIERT (nur dort wird gezaehlt).
 EIGNER = {"SQL": "BASE-000", "T-SQL": "BASE-000", "PF": "BASE-005", "T-PF": "BASE-005", "INV": "BASE-010",
           "AAA": "BASE-020", "T-AAA": "BASE-020", "LT": "BASE-030", "T-LT": "BASE-030",
           **{p + k: m for k, m in (("WT", "BASE-040"), ("FW", "BASE-050"), ("SC", "BASE-070"), ("PA", "BASE-080"))
              for p in ("", "T-", "DEC-", "ANF-")}}
-# Der im Changelog beschriebene, im Repository nicht vorhandene Stand der Altmodule (Befund BF-0010): je Praefix
-# genau EIN geduldeter Wert, und nur neben dem Vermerk "BF-0010". Jede andere Angabe muss dem Bestand im
-# Repository entsprechen - auch neben dem Vermerk (Nachpruefung vom 2026-11-15, F-NKO-001).
-BESCHRIEBEN = {"LT": 41, "T-LT": 46}  # PF/T-PF und INV entfallen: BASE-005 und BASE-010 seit 2026-12-11 nachgezogen
-assert all(EIGNER.get(p) in ALT_MODULE for p in BESCHRIEBEN)
+# Bis 2026-12-11 duldete die Pruefung je Praefix eines Altmoduls den im Changelog beschriebenen, im Repository
+# nicht vorhandenen Stand (Befund BF-0010; Konstante BESCHRIEBEN), neben dem Vermerk "BF-0010". Mit BASE-030 v1.1
+# ist das letzte Altmodul nachgezogen; die Duldung ist entfallen. Jede Zaehlangabe wird am Bestand gemessen.
 # Dokumente, die Vergangenes festhalten: dort werden Zaehlangaben nicht gegen den heutigen Bestand geprueft.
 ZEITDOKUMENTE = {"REVIEW_TRACKER_HISTORIE.txt"}
 KR03_AUSNAHME = {"03_CHANGELOG.txt"}   # ueberschritt 1500 Zeilen schon am Ausgangsstand (3279); 00_MANIFEST KR-03
@@ -1318,7 +1316,6 @@ class Pruefung:
                 continue
             with open(p, encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
-            zeilen_d = text.splitlines()
             for m in angabe.finditer(text):
                 praef, bis = m.group(1), int(m.group(2))
                 if praef not in bereiche:
@@ -1332,14 +1329,8 @@ class Pruefung:
                     self.root, "base" if ma.group(1).startswith("BASE") else "modules", ma.group(1) + "_*",
                     f"{ma.group(1)}_{ma.group(2)}*.txt")))
                 teil = anker or re.search(r"Teilbereich\s*$", davor)
-                umfeld = "\n".join(zeilen_d[max(0, n - 4):n + 3])
                 if bis == bereiche[praef]:
                     continue
-                # Eine Angabe, die sich selbst als Bestand ausweist ("im Repository ..."), wird immer am Bestand
-                # gemessen - auch neben dem Vermerk (F-NK2-B-08, Fall V3b).
-                bestand_behauptet = re.search(r"[Ii]m Repository:?\s*$", davor)
-                if BESCHRIEBEN.get(praef) == bis and "BF-0010" in umfeld and not bestand_behauptet:
-                    continue           # der EINE beschriebene, im Repository nicht vorhandene Stand - mit Vermerk
                 if bis < bereiche[praef] and teil:
                     continue
                 self.err(f"{rel}:{n}: Zaehlbereich {praef}-01..{bis} stimmt nicht mit den Moduldateien "

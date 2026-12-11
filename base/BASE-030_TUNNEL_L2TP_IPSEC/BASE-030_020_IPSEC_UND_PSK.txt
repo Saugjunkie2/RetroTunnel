@@ -1,196 +1,301 @@
 ================================================================================
-BASE-030 — IPsec UND PSK-VERWALTUNG
+BASE-030 - IPSEC UND PSK-VERWALTUNG
 ================================================================================
 DATEI: BASE-030_020_IPSEC_UND_PSK.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
+        BASE-030_INDEX Abschnitt 6)
+
+ZWECK:
+  Legt den IPsec-Teil fest: strongSwan im swanctl/vici-Modell, die
+  Verbindungsdefinition fuer L2TP/IPsec, die Grenzen gegen halboffene
+  Verbindungen und die Verwaltung des gemeinsamen Schluessels (PSK).
+
+  NEU IN v1.1: Die Verbindungsdefinition ist kopierfaehig (Changelog
+  v2.1.10, F-020); der Satz "IKEv2 nutzt Zertifikats-Auth" ist
+  gestrichen (F-021); AES128 vor 3DES; Grenzen fuer halboffene und alle
+  IKE-Verbindungen (ANF-FW-02 e); kein Legacy-Provider (BF-0124 Fund 26,
+  BASE-030_030); Leseweg des PSK und Wechselablauf (BF-0124 Fund 27);
+  systemd-Einbindung nach der Startfolge der Plattform (ANF-PF-02 a).
 
 ================================================================================
-1) ARCHITEKTUR: STRONGSWAN ALS IPSEC-LAYER
+1) ARCHITEKTUR: STRONGSWAN ALS IPSEC-SCHICHT
 ================================================================================
 
-  strongSwan liefert den IPsec-Layer fuer L2TP/IPsec. Es nutzt
-  ausschliesslich das swanctl/vici-Modell (NICHT ipsec.conf/starter).
+  strongSwan liefert den IPsec-Teil fuer L2TP/IPsec, ausschliesslich im
+  swanctl/vici-Modell (LT-06; kein ipsec.conf, kein Starter, kein
+  stroke).
 
-  KONFIGURATIONSMODELL:
-    Daemon:       charon-systemd
-    Service:      strongswan.service
-    Config:       /etc/swanctl/swanctl.conf (Verbindungen + Secrets)
-    Plugins:      /etc/strongswan.d/charon/*.conf
-    Global:       /etc/strongswan.conf
+    Daemon:    charon-systemd
+    Unit:      strongswan.service (Paket, mit Drop-in; Abschnitt 6)
+    Konfig:    /etc/swanctl/swanctl.conf (Verbindung und PSK, root:root
+               0600), /etc/strongswan.conf, /etc/strongswan.d/charon/
+               (Plugins); Registry BASE-005_040
+    Pakete:    strongswan-swanctl, charon-systemd und die Standard-
+               Plugins; KEINE Extra-Plugins (kein EAP, kein XAuth) und
+               kein openssl-provider-legacy fuer diesen Pfad
 
-  BEGRUENDUNG SWANCTL:
-  - Debian 13 liefert strongSwan 6.0.1
-  - Das Legacy-Starter-Modell (ipsec.conf) ist upstream deprecated
-  - Das stroke-Plugin wird seit strongSwan 6.0 nicht mehr per
-    Default kompiliert
-  - swanctl/vici ist die empfohlene und zukunftssichere Schnittstelle
+  BEGRUENDUNG swanctl: Debian 13 liefert strongSwan 6.0; das Starter-
+  Modell (ipsec.conf) ist dort veraltet, das stroke-Plugin wird nicht
+  mehr standardmaessig gebaut; swanctl/vici ist die gepflegte
+  Schnittstelle.
 
-  ABGRENZUNG ZU ACCEL-PPP:
-  strongSwan und accel-ppp kennen einander NICHT. Sie kommunizieren
-  ausschliesslich implizit ueber den Linux-XFRM-Stack:
-
-    Eingehend:
-    Client → ESP(UDP/4500) → Kernel XFRM dekapselt → Klartext L2TP
-    auf UDP/1701 → accel-ppp Socket
-
-    Ausgehend:
-    accel-ppp → Klartext L2TP auf UDP/1701 → Kernel XFRM matcht
-    SA-Policy dynamic[udp/1701] → ESP verschluesselt → Client
-
-  strongSwan installiert per Netlink die IPsec-Policies (SPD) und
-  Security-Associations (SAD). Der Kernel fuehrt die eigentliche
-  Ver-/Entschluesselung durch.
+  ABGRENZUNG ZU ACCEL-PPP (LT-02): Die Daemons kennen einander nicht. Sie
+  sind nur ueber den XFRM-Stack des Kernels verbunden:
+    Eingehend:  Client -> ESP in UDP/4500 -> Kernel entschluesselt ->
+                L2TP im Klartext auf UDP/1701 -> accel-ppp
+    Ausgehend:  accel-ppp -> L2TP auf UDP/1701 -> Kernel waehlt die SA
+                nach dem Selector dynamic[udp/1701] -> ESP -> Client
+  strongSwan installiert Policies (SPD) und SAs (SAD) per Netlink; der
+  Kernel ver- und entschluesselt.
 
 ================================================================================
-2) VERBINDUNGSDEFINITION (swanctl.conf)
+2) VERBINDUNGSDEFINITION /etc/swanctl/swanctl.conf (KOPIERFAEHIG)
 ================================================================================
 
-  connections {
-    l2tp-psk {
-      version = 1               IKEv1 (XP/Vista koennen kein IKEv2)
-      proposals = 3des-sha1-modp1024,aes128-sha1-modp1024
-                                XP: 3DES/SHA1/MODP1024 (Pflicht)
-                                Vista: kann auch AES128 (bevorzugt)
-      dpd_delay = 30s           Dead Peer Detection Intervall
-      dpd_timeout = 90s         DPD Timeout (Session-Kill bei Ausfall)
-      fragmentation = yes       IKE-Fragmentierung (Mobilfunk/NAT)
-      rekey_time = 0            IKE SA Rekeying deaktiviert.
-                                Default waere ~4h. Server-initiiertes
-                                IKE-Rekey verursacht bei XP/Vista hinter
-                                NAT Verbindungsabbrueche. Client rekey't
-                                bei Bedarf selbst (oder Session laeuft
-                                einfach bis zum naechsten Reconnect).
-                                ACHTUNG: Gilt fuer IKE-Ebene zusaetzlich
-                                zum CHILD rekey_time=0 weiter unten.
+  Kommentare stehen hinter "#" auf eigenen Zeilen (Syntax von swanctl);
+  Erklaerungen in Abschnitt 3. Die Einrueckung um vier Stellen dient der
+  Darstellung. Der Platzhalter <B-1> ist der PSK (BASE-005_060 B-1) und
+  steht nur in der Datei.
 
-      local {
-        auth = psk
-        # KEIN id hier. Begruendung:
-        # Der Client traegt im VPN-Dialog den FQDN ein
-        # (rt-gw-001.v6.rocks), aber das ist NUR fuer die
-        # DNS-Aufloesung (→ WAN-IP). Die DNS-Anfrage laeuft
-        # ueber den eigenen DNS des Clients — der Server-DNS
-        # (AdGuard/Unbound) greift erst NACH VPN-Aufbau.
-        # Die IKEv1-Identitaet ist davon getrennt und wird
-        # bei PSK automatisch aus der IP abgeleitet.
-        # Eine explizite id wuerde XP verwirren.
-      }
-      remote {
-        auth = psk
-      }
-      children {
-        l2tp {
-          mode = transport      MUSS Transport-Mode sein (RFC 3193)
-          esp_proposals = 3des-sha1,aes128-sha1
-          local_ts = dynamic[udp/1701]
-                                Traffic-Selector: nur L2TP-Pakete
-                                werden ver-/entschluesselt
-          remote_ts = dynamic[udp/%any]
-          rekey_time = 0        Client rekey't (Server-Rekey
-                                verursacht NAT-Probleme)
-          dpd_action = clear    SA entfernen bei DPD-Timeout
-          start_action = none   Passiv (wartet auf Client)
+    connections {
+        l2tp-psk {
+            version = 1
+            proposals = aes128-sha1-modp1024,3des-sha1-modp1024
+            dpd_delay = 30s
+            dpd_timeout = 90s
+            fragmentation = yes
+            rekey_time = 0
+            local {
+                auth = psk
+            }
+            remote {
+                auth = psk
+            }
+            children {
+                l2tp {
+                    mode = transport
+                    esp_proposals = aes128-sha1,3des-sha1
+                    local_ts = dynamic[udp/1701]
+                    remote_ts = dynamic[udp/%any]
+                    rekey_time = 0
+                    dpd_action = clear
+                    start_action = none
+                }
+            }
         }
-      }
     }
-  }
 
-  KRITISCHE PARAMETER:
-  - version = 1: IKEv2 ist NICHT kompatibel mit XP/Vista
-  - mode = transport: Tunnel-Mode wuerde nicht funktionieren
-    (L2TP braucht Transport-Mode, RFC 3193)
-  - local_ts = dynamic[udp/1701]: Ohne diesen Traffic-Selector
-    weiss der Kernel nicht welche Pakete verschluesselt werden sollen
-  - rekey_time = 0: Verhindert Server-initiierte Rekeys die bei
-    Clients hinter NAT Verbindungsabbrueche verursachen.
-    MUSS sowohl auf Connection-Ebene (IKE SA, Default ~4h) als auch
-    auf CHILD-Ebene (ESP SA, Default ~1h) auf 0 stehen. Ohne das
-    Connection-Level rekey_time=0 koennen Langzeit-Sessions (XP-
-    Rechner der den ganzen Tag laeuft) nach ~4h ungeplant abbrechen.
-
-================================================================================
-3) PSK-VERWALTUNG
-================================================================================
-
-  Die IPsec-PSK wird AUSSCHLIESSLICH von strongSwan verwaltet.
-  accel-ppp hat KEIN IPsec-Modul und kennt keine PSKs.
-
-  secrets {
-    ike-l2tp {
-      secret = "<PSK>"
+    secrets {
+        ike-l2tp {
+            secret = "<B-1>"
+        }
     }
-  }
 
-  KEINE ID-BINDUNG: Die secrets-Sektion hat KEINE id-Zeile.
-  Begruendung: Bei IKEv1 Main Mode (das was XP nutzt) werden die
-  Identitaeten erst NACH dem Key Exchange ausgetauscht. Zum Zeitpunkt
-  wo strongSwan den PSK braucht, kennt er nur die IP-Adressen,
-  nicht die Client-IDs. Eine id-Bindung wuerde dazu fuehren dass
-  strongSwan keinen passenden PSK findet.
-  Sicherheit: IKEv2 nutzt Zertifikats-Auth, nicht PSK. Der PSK
-  gilt daher nur fuer IKEv1-Verbindungen.
-
-  GROUP-PSK: Alle L2TP/IPsec-Clients teilen denselben PSK.
-  Das ist eine inherente Einschraenkung von IKEv1-PSK: Die
-  Nutzer-Separierung erfolgt erst auf PPP-Ebene (MS-CHAPv2
-  gegen FreeRADIUS, individuelles Login pro Connection).
-
-  PSK-STAERKE: Mindestens 32 Zeichen, kryptographisch zufaellig.
-  Generierung: dd if=/dev/urandom bs=1 count=32 | base64
-  Der PSK muss auf JEDEM XP-Client identisch konfiguriert sein.
-
-  PSK-ROTATION:
-  - PSK-Wechsel erfordert Aenderung in swanctl.conf + swanctl --load-creds
-  - ALLE Clients muessen den neuen PSK erhalten (Client-seitig)
-  - Bestehende IPsec-SAs bleiben bis zum naechsten Rekey/Reconnect
-    mit dem alten PSK aktiv
-  - Kein automatischer Mechanismus — PSK-Rotation ist ein manueller
-    Betriebsvorgang
-  - PSK-Aenderung ist NICHT Teil von RADIUS/PPP-Auth (Abgrenzung
-    aus BASE-020_030 §8: PSK ist IPsec-Layer, RADIUS ist PPP-Layer)
-
-  PSK IN SQL: Der PSK lebt NICHT in der Datenbank. Er lebt in
-  /etc/swanctl/swanctl.conf (Dateisystem). Das ist eine bewusste
-  Abweichung von SQL-first: PSK via RADIUS ist bei IKEv1 technisch
-  nicht moeglich (Main Mode leitet Schluessel aus dem PSK ab BEVOR
-  die Peer-Identity bekannt ist). Die Datei ist root:root 0600.
+  v1.0 trug die Erklaerungen in denselben Zeilen wie die Werte; eine
+  Kopie war so nicht ladbar (F-020). Ersetzt durch diese Form.
 
 ================================================================================
-4) STRONGSWAN GLOBALE EINSTELLUNGEN
+3) ERKLAERUNG DER WERTE
 ================================================================================
 
-  /etc/strongswan.conf:
+  version = 1         IKEv1; Windows XP und Vista koennen L2TP/IPsec nur
+                      mit IKEv1 (LT-07).
+  proposals           IKE: AES128/SHA1/MODP1024 (Vista mit Updates) VOR
+                      3DES/SHA1/MODP1024 (XP, Pflicht). strongSwan waehlt
+                      in der eigenen Reihenfolge (Grundeinstellung): wer
+                      AES kann, verhandelt AES. v1.0 nannte 3DES zuerst.
+                      Schwaechen: BASE-030_030 Abschnitt 2.
+  dpd_delay = 30s,    Lebenspruefung der Gegenstelle (IKE): Nach 90 s ohne
+  dpd_timeout = 90s   Antwort wird die SA entfernt (dpd_action = clear).
+                      Verschieden von der NAT-Keepalive (LT-31;
+                      BASE-030_060 Abschnitt 4).
+  fragmentation = yes IKE-Fragmentierung (Mobilfunk, NAT).
+  rekey_time = 0      KEIN Rekey durch den Server - auf Verbindungsebene
+  (Verbindung und     (IKE-SA, Grundwert etwa 4 h) UND je CHILD (ESP-SA,
+  CHILD)              etwa 1 h). Ein vom Server begonnener Rekey bricht
+                      XP und Vista hinter NAT ab; ohne den Wert auf
+                      Verbindungsebene enden Langzeitsitzungen nach etwa
+                      4 h (LT-38). Der Client erneuert bei Bedarf selbst.
+  local/remote        auth = psk, OHNE id (LT-09): Den FQDN traegt der
+                      Client nur fuer die Aufloesung ein (ueber seinen
+                      eigenen DNS; der DNS des Servers gilt erst im
+                      Tunnel). Die IKEv1-Identitaet leitet sich aus der
+                      Adresse ab; eine id wuerde XP stoeren.
+  mode = transport    Pflicht fuer L2TP (RFC 3193; LT-07).
+  esp_proposals       AES128/SHA1 vor 3DES/SHA1.
+  local_ts =          nur L2TP-Pakete werden geschuetzt (LT-08); ohne ihn
+  dynamic[udp/1701]   weiss der Kernel nicht, was zu verschluesseln ist.
+  remote_ts =         Quellport des Clients beliebig (NAT).
+  dynamic[udp/%any]
+  start_action = none passiv: Der Server wartet auf den Client.
+  secrets             EIN Eintrag OHNE id (LT-09): Im IKEv1 Main Mode
+                      kennt strongSwan beim Auswaehlen des PSK nur die
+                      Adressen, nicht die Identitaeten; eine id-Bindung
+                      fuehrte zu "no shared key found".
+                      GESTRICHEN (F-021): v1.0 schloss hier mit "IKEv2
+                      nutzt Zertifikats-Auth, nicht PSK"; RetroTunnel hat
+                      kein IKEv2 (WireGuard ersetzt es).
+
+================================================================================
+4) GLOBALE EINSTELLUNGEN UND GRENZEN (/etc/strongswan.conf)
+================================================================================
+
+  Kopierfaehig (Kommentare hinter "#"):
+
     charon {
-      load_modular = yes
-      plugins { include strongswan.d/charon/*.conf }
-      install_routes = yes
+        load_modular = yes
+        keep_alive = 20s
+        init_limit_half_open = 128
+        block_threshold = 5
+        ikesa_limit = 1300
+        plugins {
+            include strongswan.d/charon/*.conf
+        }
     }
 
-  Plugin-Konfiguration (relevante Dateien):
-    /etc/strongswan.d/charon/openssl.conf:
-      openssl { load = yes; load_legacy = yes }
-    /etc/strongswan.d/charon/stroke.conf:
-      stroke { load = no }      Kein Legacy-Starter
-    /etc/strongswan.d/charon/xauth-generic.conf:
-      xauth-generic { load = no }  L2TP nutzt kein XAuth
+  Plugin-Dateien unter /etc/strongswan.d/charon/ (je Datei ein Block):
+
+    openssl {
+        load = yes
+        load_legacy = no
+    }
+    stroke {
+        load = no
+    }
+    xauth-generic {
+        load = no
+    }
+
+  (in openssl.conf, stroke.conf und xauth-generic.conf).
+  Weitere Plugins nur, soweit der Pfad sie braucht; EAP- und XAuth-
+  Plugins sind nicht installiert (LT-13).
+
+  keep_alive = 20s    NAT-Keepalive auf UDP/4500 (BASE-030_060 Abschnitt 4;
+                      LT-31).
+  load_legacy = no    Das openssl-Plugin laedt den Legacy-Provider von
+                      OpenSSL nicht: 3DES, HMAC-SHA1 und MODP1024 liegen
+                      im Standard-Provider (Annahme E-LT-12; BASE-030_030
+                      Abschnitt 3). AUSWEICHWEG: load_legacy = yes - nur
+                      in strongSwan, nie systemweit.
+
+  GRENZEN GEGEN HALBOFFENE VERBINDUNGEN (ANF-FW-02 e; LT-54):
+    init_limit_half_open = 128
+                      Ab 128 halboffenen IKE-SAs werden neue
+                      Verbindungsversuche verworfen. Ein Ansturm nach
+                      einem Neustart (bis 1.200 Clients) wird so
+                      gestaffelt; die Clients wiederholen.
+    block_threshold = 5
+                      Hoechstens 5 halboffene IKE-SAs je Adresse der
+                      Gegenstelle (Grundwert von strongSwan; ausdruecklich
+                      gesetzt). Eine einzelne Quelle kann die Grenze oben
+                      nicht allein fuellen. Clients hinter derselben
+                      oeffentlichen Adresse (CGNAT) zaehlen gemeinsam;
+                      5 gleichzeitige Aufbauten sind fuer sie reichlich.
+    ikesa_limit = 1300
+                      Hoechstens 1.300 IKE-SAs insgesamt: die 1.200
+                      L2TP-Sitzungen der Auslegung (BASE-030_010
+                      max-sessions) und Reserve fuer Wiederaufbau und
+                      ueberlappende SAs. Darueber werden neue Versuche
+                      abgewiesen.
+    Dass die Grenzen auch fuer die erste Nachricht des IKEv1 Main Mode
+    gelten, ist Annahme E-LT-13 (T-LT-70). AUSWEICHWEG: Ratenbegrenzung
+    der neuen Verbindungen auf UDP 500/4500 in der Firewall (BASE-050_040
+    Abschnitt 3 begrenzt neue WAN-Verbindungen bereits je Quelle).
+    Feste Konfiguration (BASE-030_010 Abschnitt 6).
 
 ================================================================================
-5) PANEL-CONSUMABILITY (R-17)
+5) PSK-VERWALTUNG
 ================================================================================
 
-  - swanctl --list-sas: Panel zeigt aktive IPsec-SAs
-    (Peer-IP, Proposals, Rekey-Timer, Bytes transferiert)
-  - PSK-Einsicht: Panel zeigt Klartext-PSK fuer ADMIN.
-    Begruendung: User brauchen den PSK fuer selbstaendigen
-    VPN-Aufbau (Connection-Infos sind fundamental fuer User).
-    Jede Einsichtnahme wird im Audit-Log protokolliert.
-    Bewusste Security-Ausnahme: Group-PSK, nicht individuell.
-    Bei Leak: PSK rotieren + Massen-Email an alle L2TP-Clients.
-  - PSK-Rotations-Status: Panel zeigt Aenderungsdatum der
-    swanctl.conf (stat-basiert) als Hinweis auf letzten Wechsel
-  - DPD-Status: Panel zeigt DPD-Zustand pro SA (alive/dead/unknown)
-  - Proposal-Monitoring: Panel zeigt welche Algorithmen tatsaechlich
-    verhandelt wurden (aus SA-Details, nicht aus Config)
+  WO: Den PSK verwaltet ausschliesslich strongSwan; accel-ppp kennt ihn
+  nicht. Er steht in /etc/swanctl/swanctl.conf (root:root 0600; LT-10),
+  NICHT in der Datenbank: Bei IKEv1 Main Mode leitet der Server die
+  Schluessel aus dem PSK ab, bevor er die Identitaet der Gegenstelle
+  kennt; ein PSK aus der Datenbank je Connection ist damit nicht
+  moeglich. Dokumentierte Ausnahme von SQL-first.
+
+  GRUPPEN-PSK (LT-11): Alle L2TP-Clients teilen denselben PSK. Die
+  Trennung der Nutzer geschieht in PPP (MS-CHAP v2 gegen den
+  AAA-Dienst, eigener Anmeldename je Connection). Was ein Kenner des PSK
+  damit kann, steht offen in BASE-030_030 Abschnitt 2a.
+
+  STAERKE: 32 Byte aus dem Zufallsgenerator, Base64-kodiert (etwa 44
+  Zeichen). Erzeugt bei der Einrichtung; nie aus einem Kennwort
+  abgeleitet.
+
+  WECHSEL (Rotation; BASE-005_060 Abschnitt 4: "theoretisch", erzwingt
+  die Umstellung aller Clients):
+    W1  Neuen PSK erzeugen.
+    W2  /etc/swanctl/swanctl.conf atomar ersetzen (temporaere Datei im
+        selben Verzeichnis, root:root 0600, Umbenennen).
+    W3  "swanctl --load-creds" laedt den neuen PSK. Bestehende SAs laufen
+        mit dem alten bis zur naechsten Verbindung weiter; jede neue
+        Verbindung braucht den neuen.
+    W4  Alle L2TP-Kunden erhalten den neuen PSK und stellen ihren Client
+        um (Benachrichtigung ueber das Panel bzw. E-Mail; BASE-110).
+  KEIN PARALLELBETRIEB: Ohne id kann strongSwan nur EINEN PSK fuer alle
+  Gegenstellen anbieten; alter und neuer PSK koennen technisch nicht
+  gleichzeitig gelten. Der Wechsel ist ein harter Schnitt (dieselbe
+  Folge wie die Rotationsregel von BASE-005_060).
+  Kein automatischer Wechsel; ein Wechsel ist eine bewusste Handlung der
+  Verwaltung (bei Verdacht auf Bekanntwerden sofort).
+
+  LESEWEG (BF-0124 Fund 27; BASE-005_060 B-1): Das Panel liest die Datei
+  nicht selbst. Es stellt einen Auftrag ueber den privilegierten
+  Auftragsweg (BASE-110; BASE-005_050 Abschnitt 2: festes Schema, Akteur;
+  www-data hat keinen sudo-Eintrag). Dessen Ausfuehrer (root) ruft den
+  Helfer vpn-l2tp-psk mit dem einzigen Argument "show" und einer
+  aeusseren Zeitgrenze. Der Helfer gibt den PSK auf der Standardausgabe
+  an den Ausfuehrer zurueck und schreibt eine Journalzeile
+  L2TP_PSK_SHOWN ohne den PSK. Den Nachweis, WER ihn gesehen hat
+  (Audit), schreibt das Panel, das den Akteur kennt (BASE-110). Der PSK
+  erscheint in keinem Protokoll, keiner Prozessliste und keiner
+  Kommandozeile (LT-10).
+  WER IHN SEHEN DARF, entscheidet das Panel (BASE-110; offener Punkt
+  OP-LT-02): v1.0 sah die Anzeige "fuer ADMIN" vor und begruendete sie
+  zugleich damit, dass jeder Nutzer den PSK fuer die Einrichtung
+  braucht. EMPFEHLUNG: ADMIN immer; ein Kunde fuer seine
+  L2TP-Connections, in deren Verbindungsdaten - der PSK ist kein
+  Geheimnis einzelner Kunden, sondern Teil der Einrichtung jedes
+  L2TP-Clients. Jede Anzeige wird protokolliert.
+
+================================================================================
+6) SYSTEMD-EINBINDUNG
+================================================================================
+
+  strongswan.service (Paket) mit Drop-in von RetroTunnel
+  (/etc/systemd/system/strongswan.service.d/retrotunnel.conf):
+
+    [Unit]
+    Requires=nftables.service
+    After=nftables.service
+
+    [Service]
+    Restart=on-failure
+    RestartSec=5
+    LimitNOFILE=65536
+
+  Start SYSTEMD, Phase 3 (BASE-005_080 Abschnitt 3 und 3a; ANF-PF-02 a,
+  ANF-FW-02 c; LT-32): Ohne geladenes Regelwerk keine IPsec-Verbindung.
+  Keine Abhaengigkeit von der Datenbank. Bereit, wenn charon laeuft und
+  die Verbindungen und der PSK geladen sind (swanctl --load-all im Start
+  des Pakets). Plattform-Contract: BASE-030_INDEX Abschnitt 5.
+
+================================================================================
+7) PANEL-CONSUMABILITY (R-17)
+================================================================================
+
+  - Aktive IPsec-SAs (Gegenstelle, verhandelte Verfahren, NAT erkannt
+    oder nicht, Bytes) aus "swanctl --list-sas" ueber den privilegierten
+    Auftragsweg (BASE-110); das Panel ruft swanctl nicht selbst.
+  - Verhandelte Verfahren je SA (aus den SA-Daten, nicht aus der
+    Konfiguration): Anteil 3DES gegen AES als Hinweis auf XP-Clients.
+  - Stand der Grenzen: Zahl der IKE-SAs gegen ikesa_limit, halboffene
+    gegen init_limit_half_open.
+  - PSK: Anzeige nach Abschnitt 5 (Leseweg, Protokoll); Datum des
+    letzten Wechsels (Zeitstempel der Datei) als Hinweis.
 
 ================================================================================
 CHANGELOG

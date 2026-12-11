@@ -1,166 +1,634 @@
 ================================================================================
-BASE-030 — TUNNEL L2TP/IPsec (INDEX)
+BASE-030 - TUNNEL L2TP/IPSEC (INDEX)
 ================================================================================
 DATEI: BASE-030_INDEX.txt
-VERSION: v1.0
-DATUM: 2026-04-19
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
+        Herkunft der Invarianten noch nicht belegt; Abschnitt 6)
+
+ZWECK:
+  Der L2TP/IPsec-Pfad fuer Windows XP und Vista. Zwei entkoppelte
+  Daemons: strongSwan (IKEv1, PSK, NAT-T, Transport-Mode) und accel-ppp
+  (L2TP, PPP, RADIUS-Client, Hooks). Sie kennen einander nicht; der
+  XFRM-Stack des Kernels verbindet sie. BASE-030 ist ausserdem Runner
+  fuer den L2TP-Adapter und den L2TP-Abgleich von BASE-070. Anmeldung
+  und SimUse gehoeren BASE-020, Laufzeit-Wahrheit und Signalvertrag
+  BASE-070, Freigabe und Policy BASE-080, die Regeln der Firewall
+  BASE-050.
+
+VORGAENGER (Altkonzept):
+  B040 - Stack-Architektur (xl2tpd/pppd, ersetzt durch accel-ppp)
+  B070 - schwache Verfahren fuer XP (3DES/SHA1/MODP1024)
+  B080 - Registry-Fix fuer NAT-T am Client
+  B090 - MTU/MSS (MTU 1400, MSS 1360)
+  B165, B167 - Accounting und Hooks des Vorgaengers (Nachfolger: BASE-070
+    und BASE-030_040)
+  Nicht uebernommen: B059 (IKEv2; ersetzt durch WireGuard), die
+  IKEv2-Teile von B100.
+  Konsistenzentscheidung bis v1.0: accel-ppp statt xl2tpd und pppd (ein
+  Prozess, eingebautes RADIUS, Sitzungsverwaltung; Stand des
+  Testservers).
 
 ================================================================================
-1) ZWECK
+1) ENTSCHEIDUNGEN
 ================================================================================
 
-  BASE-030 beschreibt den L2TP/IPsec-Tunnelpfad fuer Windows XP/Vista
-  Clients. Der Pfad nutzt zwei entkoppelte Daemons:
+  BIS v1.0 (2026-04-18/19; Betreiber, Hauptarchitekt, Zweitmeinungen):
+  - accel-ppp als einziger L2TP/PPP-Daemon, Bau aus den Quellen.
+  - strongSwan nur im swanctl/vici-Modell; IKEv1, Transport-Mode,
+    Selector dynamic[udp/1701]; PSK ohne id; Gruppen-PSK in der Datei
+    (Ausnahme von SQL-first).
+  - Schwache Verfahren fuer XP bewusst zugelassen; MPPE und CCP aus.
+  - Default-Deny auf ppp* mit Freigabe-Set; der Hook ist nicht Ort der
+    Durchsetzung (F-030-001; bestaetigt mit Changelog v2.1.15, Option C).
+  - MTU 1400, MSS 1360; NAT-T mit Registry-Fix; rekey_time = 0 auf beiden
+    Ebenen; acct-timeout = 0.
 
-    strongSwan  — terminiert IKEv1/IPsec (Phase 1+2, PSK, NAT-T)
-    accel-ppp   — terminiert L2TP + PPP (Auth via RADIUS, IP-Vergabe)
-
-  Die Daemons kommunizieren NICHT direkt miteinander. Der Linux
-  XFRM-Stack (Kernel) entkapselt eingehende ESP-Pakete bevor sie
-  accel-ppp auf UDP/1701 erreichen. Ausgehend verschluesselt XFRM
-  den Klartext-L2TP-Traffic automatisch via SA-Policy.
-
-  KONSISTENZFEHLER-AUFLOESUNG: Das alte Konzept (B040) nennt
-  xl2tpd + pppd als L2TP/PPP-Stack. Der Live-Server nutzt accel-ppp.
-  RetroTunnel kanonisiert accel-ppp als einzigen L2TP/PPP-Daemon.
-  Begruendung: Ein Prozess statt drei, eingebaute RADIUS-Anbindung,
-  eingebautes Session-Management, eingebauter Shaper, aktiv gepflegt.
+  NEU IN v1.1 (Hauptarchitekt, BM-0019; Block M2-030):
+  - vpn_sessions, die Session-Bridge, das Loeschen von Sperren im Hook und
+    das Konto vpn_system ENTFALLEN (D004; BASE-070 DEC-SC-05; ANF-SQL-10).
+    BASE-030_050 ist neu gefasst: Laufzeit-Adapter und L2TP-Abgleich als
+    Runner der Vertraege von BASE-070 (neuer Dateiname, Abschnitt 2).
+  - Duenne Hooks (ANF-SC-03 d, ANF-PA-04): ip-up schreibt den
+    Laufzeit-Spiegel, ruft vpn-policy-apply --l2tp-up, traegt Kennung und
+    Connection nach und legt einen Merker; ip-down schreibt zuerst den
+    Ende-Vermerk, ruft --l2tp-down mit --addr und --login und entfernt den
+    Spiegel nur nach den Regeln R1 bis R4. Kein SQL, kein Set, kein
+    conntrack, kein Beenden (BASE-030_040).
+  - Waechter in ip-up: Er handelt nur, wenn die Schnittstelle am Kernel
+    die Gegenstelle traegt (U2); ein verspaeteter Hook trifft so keine
+    fremde Sitzung.
+  - Laufzeit-Spiegel mit Index der Schnittstelle und Sitzungskennung, ohne
+    oeffentliche Gegenstelle, root 0700/0600, Sperre und atomares
+    Schreiben; Helfer vpn-l2tp-mirror fuer vpn-policy-apply (ANF-PA-04 e).
+  - Ende-Vermerk ended/l2tp-<Anmeldename>; Anstoss des Abgleichs nur als
+    Merker, bearbeitet im Raster von 10 s (kein systemctl im Hook).
+  - Zwei Schlussriegel: single-session = deny (BF-0012) und check-ip mit
+    ip-pre-up als zweiter Lage ueber die Tunneladresse (ANF-SC-03 a).
+  - RADIUS: timeout 12, max-try 2 (Wiederholdauer 24 s), sid-in-auth,
+    NAS-IP-Address 127.0.0.1, kein Accounting-On; Class unveraendert
+    zurueck (ANF-AAA-04, ANF-SC-03 f, h, i). acct-delay-start = 0 mit
+    neuer Begruendung (ANF-SC-03 g).
+  - acct-interim-interval aus radius_acct_interim_seconds, gerendert von
+    vpn-l2tp-render (eine Zeile, Neulesen; Wirkung RENDER, ANF-ST-08).
+  - Protokolle ohne rohen Anmeldenamen: Stufe 2, verbose 0, kein
+    log-fail-file, keine radattr-Datei (ANF-AAA-04 g).
+  - dns2 entfaellt; ein DNS-Server (LT-41, Changelog v1.6).
+  - unit-cache = 0: je Sitzung eine neue Schnittstelle (ANF-FW-02 a).
+  - Obergrenzen: max-sessions 1200, max-starting 64; strongSwan mit
+    Grenzen fuer halboffene und alle IKE-SAs (ANF-PF-02 d, ANF-FW-02 e).
+  - Verwaltungsschnittstelle nur 127.0.0.1:2001 mit Kennwort; der Adapter
+    spricht sie selbst (AD-5); Port nur fuer root (ANF-LT-04).
+  - Startfolge: Requires= und After= auf nftables.service; accel-ppp ohne
+    Abhaengigkeit von der Datenbank (Changelog v2.1.14; ANF-PF-02 a).
+  - Kein systemweiter Legacy-Provider von OpenSSL (BF-0124 Fund 26);
+    strongSwan mit load_legacy = no.
+  - Restrisiko aus gemeinsamem PSK und MS-CHAP v2 offen benannt
+    (BASE-030_030 Abschnitt 2a).
+  - Leseweg des PSK ueber den privilegierten Auftragsweg; wer ihn sieht,
+    entscheidet BASE-110 (BF-0124 Fund 27; OP-LT-02).
+  - Werte der Konfiguration je Wert eingeordnet: ein Key, sonst feste
+    Konfiguration; thread-count und fork-limit werden keine Keys
+    (ANF-ST-08).
 
 ================================================================================
-2) SCOPE UND ABGRENZUNG
+2) DATEIEN
 ================================================================================
 
-  IN SCOPE:
-  - accel-ppp Daemon-Architektur und Konfiguration
-  - strongSwan IPsec-Layer (IKEv1, PSK, Transport-Mode)
-  - Crypto-Anforderungen fuer XP/Vista Kompatibilitaet
-  - PPP-Interface Lifecycle (pppX Erstellung, ip-up/ip-down)
-  - Radacct-Session-Bridge (Acct-Start → vpn_sessions, R-15)
-  - MTU/MSS/NAT-T Stabilitaet
-  - Client-seitige Anforderungen (NAT-T Registry Fix, Setup)
+  BASE-030_INDEX.txt                       dieser Index
+  BASE-030_010_ACCEL_PPP_ARCHITEKTUR.txt   Daemon, Bau, Module,
+                                           Konfiguration (kopierfaehig),
+                                           Einordnung der Werte, Rendern,
+                                           systemd
+  BASE-030_020_IPSEC_UND_PSK.txt           strongSwan, swanctl.conf
+                                           (kopierfaehig), Grenzen,
+                                           PSK-Verwaltung und Leseweg
+  BASE-030_030_CRYPTO_XP_KOMPATIBILITAET.txt  Verfahren, Schwaechen,
+                                           Restrisiko, OpenSSL
+  BASE-030_040_PPP_INTERFACE_LIFECYCLE.txt Schnittstellen, Hooks
+                                           (ip-pre-up, ip-up, ip-down),
+                                           Laufzeit-Spiegel, Ende-Vermerk,
+                                           Anstoss, Zeitgrenzen
+  BASE-030_050_LAUFZEIT_ADAPTER_UND_ABGLEICH.txt  Adapter (list, probe,
+                                           kill), Runner vpn-l2tp-sync,
+                                           radacct aus Sicht des Tunnels,
+                                           Entfallenes
+  BASE-030_060_MTU_MSS_NAT_T.txt           MTU, MSS-Clamping, NAT-T,
+                                           mehrere Clients hinter einer
+                                           Adresse
+  BASE-030_070_CLIENT_ANFORDERUNGEN.txt    XP/Vista: Einrichtung,
+                                           Registry-Fix, Grenzen
+  BASE-030_090_INVARIANTEN.txt             Invarianten LT-01..LT-55
+  BASE-030_095_TESTS.txt                   72 Abnahmetests
 
-  NICHT IN SCOPE (Owner anderswo):
-  - RADIUS-Queries, Auth-Split, Direct-Read       → BASE-020
-  - FreeRADIUS Konfiguration                       → BASE-020
-  - nftables Firewall-Regeln (inkl. meta ipsec)    → BASE-050
-  - DNS-Zwang (DNAT53)                             → BASE-060
-  - vpn_sessions Schema, Locks, Janitor            → BASE-070
-  - Policy-Apply, Reconcile, Hard-Cut              → BASE-080
-  - Settings-Keys (Defaults, Katalog)              → BASE-090
-  - Connect-Gate (connect_pending Sets)            → BASE-050
-
-================================================================================
-3) DATEIEN IN DIESEM ORDNER
-================================================================================
-
-  BASE-030_INDEX.txt                         Dieses Dokument
-  BASE-030_010_ACCEL_PPP_ARCHITEKTUR.txt     Daemon, Module, Config-Struktur
-  BASE-030_020_IPSEC_UND_PSK.txt             strongSwan, swanctl, PSK-Verwaltung
-  BASE-030_030_CRYPTO_XP_KOMPATIBILITAET.txt Legacy-Algorithmen, OpenSSL Provider
-  BASE-030_040_PPP_INTERFACE_LIFECYCLE.txt    pppX Erstellung, ip-up/ip-down Hooks
-  BASE-030_050_RADACCT_SESSION_BRIDGE.txt     Acct-Start → vpn_sessions Bridge
-  BASE-030_060_MTU_MSS_NAT_T.txt             MTU/MRU, MSS-Clamping, NAT-Traversal
-  BASE-030_070_CLIENT_ANFORDERUNGEN.txt      XP/Vista Setup, Registry Fix
-  BASE-030_090_INVARIANTEN.txt               LT-01..xx
-  BASE-030_095_TESTS.txt                     T-LT-01..xx
+  UMBENANNT IN v1.1: BASE-030_050_RADACCT_SESSION_BRIDGE (v1.0) heisst
+  BASE-030_050_LAUFZEIT_ADAPTER_UND_ABGLEICH.txt; der alte Name beschrieb
+  einen entfallenen Inhalt. Verweise der Form "BASE-030_050" gelten fuer
+  die neue Datei.
 
 ================================================================================
-4) ABHAENGIGKEITEN
+3) ZAEHLUNG
 ================================================================================
+
+  Invarianten: LT-01..LT-55 (55). LT-01 bis LT-40 behalten ihr Thema aus
+  v1.0 (neu gefasst: LT-12, -13, -16, -20 bis -24, -26, -32, -34, -35,
+  -40), LT-41 ist der im Changelog v1.6 beschriebene DNS-Vertrag, LT-42
+  bis LT-55 sind neu.
+  Tests: T-LT-01..T-LT-72 (72), lueckenlos. T-LT-01 bis T-LT-45 behalten
+  ihr Thema aus v1.0, T-LT-46 ist der beschriebene DNS-Test, T-LT-47 bis
+  T-LT-72 sind neu.
+  Vertragsklauseln ohne eigene Invariante: P1 bis P3, U1 bis U7, D1 bis
+  D5, R1 bis R4 (BASE-030_040), RN1 bis RN6 (BASE-030_010 Abschnitt 7),
+  W1 bis W4 (BASE-030_020 Abschnitt 5).
+
+================================================================================
+4) SCOPE, ABHAENGIGKEITEN UND PANEL
+================================================================================
+
+  IN SCOPE: accel-ppp (Bau, Module, Konfiguration, Unit); strongSwan
+  (swanctl, Grenzen, Drop-in); Verfahren und OpenSSL fuer diesen Pfad;
+  PPP-Schnittstellen und die drei Hooks; Laufzeit-Spiegel, Ende-Vermerk
+  (Form) und Anstoss; L2TP-Adapter; Runner vpn-l2tp-sync; Rendern von
+  acct-interim-interval; MTU, NAT-T; Anforderungen an die Clients; PSK.
+
+  NICHT IN SCOPE (Owner):
+    Anmeldung, SimUse, radacct, radpostauth, FreeRADIUS   BASE-020
+    Laufzeit-Wahrheit, Regeln des Abgleichs, Sperren,     BASE-070
+      Bereinigung, Hard-Cut, Ende-Vermerk (Regel G-8)
+    Freigabe, Policy, Aufsicht nicht freigegebener        BASE-080
+      Sitzungen
+    Regelwerk (Default-Deny, Freigabe-Set, MSS,           BASE-050
+      meta ipsec, Port der Verwaltungsschnittstelle)
+    DNS-Dienste (AdGuard, Unbound)                        BASE-060
+    Keys und Katalog                                      BASE-090
+    Units und Pfade der Plattform, Secrets-Inventar       BASE-005
+    Panel und privilegierter Auftragsweg                  BASE-110
 
   REQUIRES:
-  - BASE-000  (Naming, Registry, Prefix-Zonen)
-  - BASE-005  (Platform-Contract, Service-Endpoints, Lifecycle)
-  - BASE-010  (vpn_connections, vpn_connection_l2tp_ipsec_auth,
-               connection_ref, ip_slot, Identifier-Klassen)
-  - BASE-020  (Admission-Vertrag, RADIUS Direct-Read, Session-Signal,
-               Owner-Grenzen)
-
+    BASE-000 (Konto system, Kontoliste, Registry)
+    BASE-005 (Startfolge Phase 3/6, Registry der Pfade und Ports, Secrets
+      B-1, B-5, C-1, D-5, Haertung H-1 bis H-5)
+    BASE-010 (Anmeldename im festen Format, fixed_ip, Kennwort)
+    BASE-020 (Zusage mit Framed-IP-Address und Class; Zeitgrenzen;
+      Puffer und Pufferauskunft P-g)
+    BASE-050 (Default-Deny, Freigabe-Set mit Index, MSS, meta ipsec)
+    BASE-070 (Vertraege fuer Adapter und Abgleich, Ende-Vermerk,
+      Bereinigung J3)
+    BASE-080 (vpn-policy-apply --l2tp-up/--l2tp-down, Aufsicht, UP-5)
+    BASE-090 (radius_acct_interim_seconds, Keys des Abgleichs)
   INFLUENCES:
-  - BASE-050  (Firewall: meta ipsec exists, UDP 500/4500/ESP,
-               L2TP-Schutz, MSS-Clamping Position)
-  - BASE-070  (Session-Core: vpn_sessions INSERT via Bridge,
-               vpn_session_locks Release, On-Demand Janitor)
-  - BASE-080  (Policy-Apply: Connect-Gate Release nach ip-up)
-  - BASE-090  (Settings: accel-ppp operationale Parameter)
+    BASE-020 (Client 127.0.0.1, Zeitgrenzen, Class), BASE-050 (ANF-LT-04),
+    BASE-070 (ANF-LT-01 bis -03), BASE-080 (Helfer, ANF-LT-09), BASE-090
+    (ANF-LT-07), BASE-000 (ANF-LT-08), BASE-005 (ANF-LT-05), BASE-110
+    (ANF-LT-06)
+
+  PANEL-CONSUMABILITY (R-17; Einzelheiten je Datei): aktive Sitzungen aus
+  der Laufzeit (Adapter) statt aus radacct oder dem Spiegel; IPsec-SAs
+  und verhandelte Verfahren; Auslastung gegen die Obergrenzen; Stand des
+  Renderns und des Abgleichs; PSK nach BASE-030_020 Abschnitt 5;
+  Anleitung und Registry-Datei. Jeder Zugriff des Panels auf Werkzeuge
+  laeuft ueber den privilegierten Auftragsweg (BASE-005_050 Abschnitt 2).
 
 ================================================================================
-5) PLATTFORM-CONTRACT (BASE-005)
+5) PLATTFORM-CONTRACT (BASE-005_000 Abschnitt 5; ANF-PF-02, ANF-PF-05)
 ================================================================================
 
-  PAKETE:
-  - strongswan-swanctl, charon-systemd          (apt, Debian main)
-  - libstrongswan-standard-plugins              (apt, Debian main)
-  - libcharon-extra-plugins                     (apt, Debian main)
-  - openssl-provider-legacy                     (apt, Debian main)
-  - accel-ppp 1.13.0+                           (Source-Build, NICHT apt)
+  Vier Units und fuenf Werkzeuge ohne eigene Unit. Die Registries von
+  BASE-005 fuehren die Eintraege (ANF-LT-05).
 
-  SERVICES:
-  - strongswan.service  (charon-systemd, swanctl/vici-Modell)
-  - accel-ppp.service   (custom systemd Unit)
-
-  CONFIG-PFADE:
-  - /etc/swanctl/swanctl.conf           (strongSwan Verbindungen + Secrets)
-  - /etc/strongswan.conf                (globale Daemon-Einstellungen)
-  - /etc/strongswan.d/charon/*.conf     (Plugin-Konfiguration)
-  - /etc/accel-ppp.conf                 (accel-ppp Hauptkonfiguration)
-  - /etc/ssl/openssl.cnf                (OpenSSL Legacy Provider)
-
-  PORTS (BASE-005_030 Referenz):
-  - UDP 500   (IKE, WAN-offen)
-  - UDP 4500  (IKE + ESP-in-UDP NAT-T, WAN-offen)
-  - ESP       (IP-Protokoll 50, WAN-offen)
-  - UDP 1701  (L2TP, NUR via IPsec, NICHT WAN-offen)
-
-  LOG-PFADE:
-  - /var/log/accel-ppp/accel-ppp.log    (Haupt-Log)
-  - /var/log/accel-ppp/auth-fail.log    (Auth-Fehler)
-  - /var/log/accel-ppp/core.log         (Fehler-Log)
-  - journalctl -u strongswan            (strongSwan via systemd)
-
-  BOOT-REIHENFOLGE:
-  - lo-service-ips.service  (SERVICE_GW_PPP muss existieren)
-  - mariadb.service         (DB fuer RADIUS)
-  - freeradius.service      (RADIUS fuer Auth)
-  - strongswan.service      (IPsec Layer)
-  - accel-ppp.service       (L2TP/PPP Layer, After: alle obigen)
-
-  LINUX-USER:
-  - strongSwan: laeuft als root (charon-systemd)
-  - accel-ppp:  laeuft als root (benoetigt Netzwerk-Privilegien)
+  a) UNITS:
+     strongswan.service   Paket, Drop-in von RetroTunnel; Start SYSTEMD,
+                          aktiviert, Phase 3 (BASE-030_020 Abschnitt 6)
+     accel-ppp.service    eigene Unit aus dem Bau; Start SYSTEMD,
+                          aktiviert, Phase 3 (BASE-030_010 Abschnitt 8)
+     vpn-l2tp-sync.service und .timer
+                          Start PLATTFORM, deaktiviert, Phase 6; Raster
+                          10 s (BASE-030_050 Abschnitt 2)
+     vpn-l2tp-render.service und .timer
+                          Start PLATTFORM, deaktiviert, Phase 6; beim
+                          Start und alle 300 s (BASE-030_010 Abschnitt 7)
+     Die zwei Units mit Datenbank sind die mit Start PLATTFORM; sie tragen
+     kein Requires= auf mariadb.service (ANF-PF-05). Die Tunnel-Daemons
+     brauchen keine Datenbank.
+     WERKZEUGE OHNE UNIT (/usr/local/bin, root:root 0755): vpn-l2tp-hook
+     (laeuft als Hook in der Cgroup von accel-ppp), vpn-l2tp-adapter,
+     vpn-l2tp-mirror, vpn-l2tp-psk (Aufrufer: root bzw. der Ausfuehrer des
+     privilegierten Auftragswegs); vpn-l2tp-sync und vpn-l2tp-render
+     laufen in ihren Units, auf Auftrag auch einzeln.
+  b) LINUX-USER: root fuer alle. strongSwan: XFRM und Ports 500/4500;
+     accel-ppp: PPP, Netlink, und seine Hooks rufen vpn-policy-apply
+     (CAP_NET_ADMIN); vpn-l2tp-sync: liest den Puffer von freerad (P-g)
+     und das Kennwort der Verwaltungsschnittstelle; vpn-l2tp-render:
+     schreibt /etc/accel-ppp.conf.
+  c) ENDPUNKTE: strongSwan UDP 500 und 4500 sowie ESP am WAN (Klasse WAN,
+     L2TP_IPSEC); accel-ppp UDP 1701 auf 0.0.0.0, erreichbar nur ueber
+     IPsec (Firewall, LT-29); Verwaltungsschnittstelle 127.0.0.1:2001 TCP
+     (SERVER_INTERN, nur root, ANF-LT-04); accel-ppp als RADIUS-Client zu
+     127.0.0.1:1812/1813. vpn-l2tp-sync: Socket der Datenbank, Client der
+     Verwaltungsschnittstelle. vpn-l2tp-render: Socket der Datenbank (ueber
+     vpn-settings-get), D-Bus zu systemd (reload). Kein IPv6.
+  d) PFADE:
+     Konfiguration: /etc/accel-ppp.conf (root:root 0600; B-5 und C-1),
+       /etc/accel-ppp/ip-pre-up, ip-up, ip-down (root:root 0755),
+       /etc/swanctl/swanctl.conf (root:root 0600; B-1), /etc/strongswan.conf
+       und /etc/strongswan.d/ (Paket), /etc/systemd/system/
+       strongswan.service.d/retrotunnel.conf (Drop-in).
+       /etc/ssl/openssl.cnf bleibt die Datei des Pakets (LT-12).
+     Programme: /usr/local/bin/vpn-l2tp-hook, -adapter, -mirror, -psk,
+       -sync, -render; /usr/sbin/accel-pppd (Bau).
+     Laufzeit: /run/vpn-sessions/ (root:root 0700; Dateien 0600; Sperre
+       .lock); /run/retrotunnel/l2tp/ (root:root 0755; render.lock,
+       status-render.json 0644). Unter /run/retrotunnel/session/ (Owner
+       BASE-070) schreibt dieses Modul ended/, sync-request/,
+       l2tp-sync.lock, buffer-index, observed/, kill-window und
+       status-l2tp-sync.json.
+     Protokolle: /var/log/accel-ppp/accel-ppp.log und core.log (Rotation
+       der Plattform); KEINE auth-fail.log mehr. strongSwan und die
+       Werkzeuge ins Journal.
+  e) SECRETS: B-1 PSK (swanctl.conf; Leseweg BASE-030_020 Abschnitt 5);
+     B-5 Kennwort der Verwaltungsschnittstelle (accel-ppp.conf; liest
+     accel-ppp und der Adapter); C-1 Shared Secret (accel-ppp.conf als
+     zweiter Ort; BASE-020); D-5 Zugang des Kontos system
+     (/etc/retrotunnel/db/system.cnf; liest vpn-l2tp-sync, mittelbar
+     vpn-l2tp-render ueber den Aufloeser). Wer /etc/accel-ppp.conf
+     aendert, nimmt die Sperre render.lock (BASE-030_010 Abschnitt 7).
+  f) DEPENDENCIES: strongswan und accel-ppp: Requires= und After= auf
+     nftables.service; accel-ppp After=strongswan.service ohne Requires=;
+     keine Abhaengigkeit von mariadb oder freeradius (LT-32). Die Units
+     mit Start PLATTFORM: kein Requires= auf mariadb.service; sie enden
+     ohne Wirkung, wenn die Datenbank fehlt.
+  g) READINESS: strongSwan bereit, wenn die Verbindungen und der PSK
+     geladen sind (Start des Pakets); accel-ppp bereit, wenn es auf
+     UDP 1701 lauscht und die Verwaltungsschnittstelle antwortet (list()
+     gelingt). Die Units mit Start PLATTFORM sind Laeufe (oneshot);
+     bereit heisst: der letzte Lauf endete ohne Fehler (Statusdatei).
+  h) RESTART/RELOAD/RECOVERY: strongswan und accel-ppp Restart=on-failure,
+     RestartSec 5 s. Ein Neustart von accel-ppp beendet alle Sitzungen
+     (LT-33); Neulesen der Konfiguration ueber ExecReload (Signal USR1,
+     Annahme E-LT-07). Die Laeufe setzen nach einem Abbruch beim naechsten
+     Raster fort (BASE-070_020 EIGENSCHAFTEN; RN1 bis RN6 idempotent).
+  i) CAPABILITIES UND SCHREIBBARE PFADE (H-1 bis H-5; Abweichungen mit
+     Grund):
+     strongswan.service: H-1 im Drop-in (PrivateTmp, ProtectHome,
+       NoNewPrivileges); ABWEICHUNG von H-2 bis H-4: Paket-Unit mit
+       Kernelzugriff (XFRM), Ports unter 1024 und Netz am WAN; weitere
+       Riegel nur nach Laborbefund (T-LT-71), damit kein Riegel den
+       Tunnel bricht.
+     accel-ppp.service: H-1; H-2 mit ReadWritePaths /run/vpn-sessions,
+       /run/retrotunnel/session, /run/retrotunnel/l2tp, /var/log/accel-ppp
+       und den Pfaden, die vpn-policy-apply als Hook-Aufruf braucht
+       (BASE-080 nennt sie, ANF-LT-09); H-3: CAP_NET_ADMIN (PPP, Netlink,
+       Sets und conntrack durch vpn-policy-apply), weitere nur nach
+       Laborbefund (T-LT-71);
+       ABWEICHUNG von H-4: AF_INET (L2TP von allen Clients, RADIUS und
+       Verwaltungsschnittstelle lokal), AF_PPPOX, AF_NETLINK, AF_UNIX;
+       kein IPAddressDeny, weil L2TP-Pakete von beliebigen oeffentlichen
+       Adressen kommen (nach dem Entschluesseln). Die Hooks erben diese
+       Grenzen.
+     vpn-l2tp-sync.service: H-1, H-2 (ReadWritePaths
+       /run/retrotunnel/session); H-3: CAP_DAC_READ_SEARCH - nur lesend,
+       fuer den Puffer von freerad (BASE-020_050 P-g "fuer root lesbar");
+       H-4: AF_UNIX und AF_INET nur zu 127.0.0.1 (IPAddressAllow=localhost,
+       IPAddressDeny=any); H-5: TimeoutStartSec 60 s.
+     vpn-l2tp-render.service: H-1; ABWEICHUNG von H-2: /etc schreibbar,
+       weil die Datei im selben Verzeichnis atomar ersetzt wird (RN5);
+       das Werkzeug schreibt sonst nichts unter /etc (T-LT-54); dazu
+       /run/retrotunnel/l2tp; H-3: keine Faehigkeit; H-4: AF_UNIX
+       (Datenbank, D-Bus), IPAddressDeny=any; H-5: TimeoutStartSec 30 s.
+  j) LOCK-DATEIEN, LAUFZEITORDNER: /run/vpn-sessions/.lock (Spiegel),
+     /run/retrotunnel/l2tp/render.lock (Konfiguration),
+     /run/retrotunnel/session/l2tp-sync.lock (Einzel-Lock des Abgleichs);
+     Ordner per tmpfiles.d der Plattform (ANF-LT-05). strongSwan:
+     /run/charon.* (Paket).
+  k) GRENZEN: accel-ppp LimitNOFILE 65536, TasksMax 4096 (BASE-005_020
+     Abschnitt 8; die Hooks zaehlen mit), max-sessions 1200, max-starting
+     64, fork-limit 64, TimeoutStopSec 30 s; strongSwan LimitNOFILE 65536,
+     init_limit_half_open 128, block_threshold 5, ikesa_limit 1300;
+     vpn-l2tp-sync Zeitgrenze 25 s je Lauf, LimitNOFILE 1024, TasksMax 16;
+     vpn-l2tp-render LimitNOFILE 256, TasksMax 8. Aeussere Zeitgrenzen der
+     Hook-Aufrufe: BASE-030_040 Abschnitt 8.
+  l) STATUS: status-l2tp-sync.json (BASE-070_070) und status-render.json
+     (Zeitpunkt, Ergebnis, Wert; ohne Secrets). Meldecodes im Journal:
+     L2TP_HOOK_BAD_ARGS, L2TP_DUPLICATE_ADDRESS, L2TP_ADAPTER_PARSE_ERROR,
+     L2TP_ADAPTER_UNREACHABLE, L2TP_ADAPTER_NO_SESSION_ID,
+     L2TP_RENDER_APPLIED, L2TP_RENDER_DRIFT, L2TP_RENDER_PENDING,
+     L2TP_RENDER_FAILED, L2TP_PSK_SHOWN; die Ereignisse des Abgleichs
+     nach BASE-070. Die Plattform meldet ab 80 % von max-sessions
+     PLATFORM_CAPACITY_LIMIT (BASE-005_020 Abschnitt 8).
+  m) DATENBANKKONTO: system fuer vpn-l2tp-sync (BASE-000_010 Abschnitt
+     2.4; ANF-SQL-10 c) und - ueber den Aufloeser - fuer vpn-l2tp-render.
+     Die Hooks und die Daemons haben kein Konto (LT-23).
+  n) ZEIT UND SCHEMA-STAND: Die Tunnel-Daemons haengen nicht am
+     Schema-Stand; die Laeufe mit Datenbank startet die Plattform erst
+     nach PRUEFEN (Phase 6). Zeiten im Spiegel, im Ende-Vermerk und im
+     Merker: monotone Uhr (CLOCK_BOOTTIME). Die Zeitpruefung des
+     Abgleichs (L0) fuehrt BASE-070.
+  o) ANHALTEN UND WIEDERANLAUF: vpn-platform-stop haelt die Units mit
+     Start PLATTFORM an; die Tunnel-Daemons laufen weiter (Start SYSTEMD),
+     neue Anmeldungen scheitern, solange der AAA-Dienst steht, bestehende
+     Sitzungen laufen weiter (acct-timeout = 0). Ein Stop von accel-ppp
+     beendet alle L2TP-Sitzungen; nach dem Start verbinden die Clients neu
+     (Wahlwiederholung). Kein Aufraeumen von Hand noetig: Reste
+     behandeln vpn-policy-apply (SE3, Aufsicht) und die Bereinigung (J3).
 
 ================================================================================
-6) PANEL-CONSUMABILITY (R-17)
+6) STAND UND NACHZUG
 ================================================================================
 
-  - accel-ppp Session-Status: accel-cmd show sessions (CLI) →
-    Panel zeigt aktive L2TP-Sessions mit User, IP, Interface, Uptime
-  - strongSwan SA-Status: swanctl --list-sas →
-    Panel zeigt aktive IPsec-SAs mit Peer-IP, Proposals, Rekey-Timer
-  - PSK-Einsicht: Panel zeigt Klartext-PSK fuer ADMIN (R-17,
-    Begruendung: User braucht PSK fuer selbstaendigen VPN-Aufbau).
-    Jede Einsichtnahme wird im Audit-Log protokolliert.
-    Bewusste Security-Ausnahme: PSK ist ein Group-Secret, kein
-    individuelles Credential. Bei PSK-Leak: Massen-Email + Rotation.
-  - Crypto-Proposals: Panel zeigt welche Algorithmen aktiv verhandelt
-    werden (Monitoring, kein Einstellen — Crypto ist fix)
-  - LCP-Echo Status: Panel zeigt Dead-Peer-Detection Zustand pro Session
-  - accel-ppp Fehler-Log: Panel-Log-Viewer liest auth-fail.log
+  v1.1 (2026-12-11; Block M2-030). Die Dateien lagen auf dem Stand v1.0
+  (2026-04-19). Nachgezogen sind:
+  - die im Changelog beschriebenen Aenderungen (BF-0010): v1.5 M-04
+    (Spiegel in zwei Zustaenden; ersetzt durch BASE-030_040 Abschnitt 5);
+    v1.6 (dns2 entfaellt, LT-41, T-LT-46); v1.7 (LT-41 als Auspraegung
+    von PF-19); v1.8 (thread-count als Kandidat; jetzt feste
+    Konfiguration, BASE-030_010 Abschnitt 6); v2.1.4 (D004); v2.1.5
+    (counter_epoch-Drift in _040, _050, _090, _095: Im Repository stand
+    keine solche Stelle; v1.1 kennt counter_epoch nicht); v2.1.6 (Pfade:
+    die Hook-Pfade dieses Moduls waren richtig, die Registry von BASE-005
+    folgte ihnen); v2.1.10 (F-020 kopierfaehige Konfiguration, F-021
+    Satz zu IKEv2 gestrichen); v2.1.12 (VORGAENGER im INDEX, keine
+    Altverweise in den Dateien); v2.1.14 (Requires= und After= auf
+    nftables.service); v2.1.15 (Option C: LT-18 und LT-19 bestaetigt).
+  - die Anforderungen der spaeteren Module (Abschnitt 8);
+  - die Anteile von BASE-030 an diesen Befunden (Status IN_ARBEIT bis zur
+    unabhaengigen Pruefung):
+      BF-0001  vpn_sessions erscheint nur noch als entfallen; Hooks ohne
+               Laufzeit-Tabelle (LT-21; BASE-030_050 Abschnitt 4).
+      BF-0010  Changelog v1.5 bis v2.1.15 nachgezogen (oben); LT-41 und
+               T-LT-46 im Bestand.
+      BF-0012  single-session = deny; LT-35 und T-LT-34 nachgezogen.
+      BF-0123  Der Lookup des Hooks entfaellt mit dem Lesen der Datenbank
+               im Hook (BASE-030_050 Abschnitt 4).
+      BF-0124  Funde 22 bis 29:
+               (22) Rechte des Hook-Zugangs: entfaellt mit dem Zugang
+                    (LT-23).
+               (23) Pfade und Ports gegen die Registries von BASE-005
+                    abgeglichen (Abschnitt 5 d, c); Abweichungen und neue
+                    Eintraege meldet ANF-LT-05.
+               (24) dns2 entfaellt (LT-41).
+               (25) SimUse ueber radacct: ueberholte Aussagen entfernt
+                    (BASE-030_050 Abschnitt 4).
+               (26) Legacy-Provider: Begruendung berichtigt, keine
+                    systemweite Aktivierung (BASE-030_030 Abschnitt 3).
+               (27) PSK-Anzeige: Leseweg festgelegt, Sichtbarkeit an
+                    BASE-110 (OP-LT-02, ANF-LT-06).
+               (28) Wahlwiederholung geklaert (BASE-030_070 Abschnitt 5).
+               (29) Formfehler T-LT-18, -36, -45 behoben; dazu T-LT-35,
+                    -37, -38 mit Verweis.
+  MODULPRUEFUNG: BASE-030 steht seit v1.1 unter der maschinellen
+  Modulpruefung (governance/register/MODULPRUEFUNG.yaml) als ENTWURF: Die
+  Formpruefungen gelten. HERKUNFT: Keine der 55 Invarianten hat bisher
+  einen Trace-Record mit Ziel in BASE-030_090. Die Aussagen der v1.0
+  sind teilweise zurueckverfolgt (RT_BASE-030_010, _040, _050, _060,
+  _090), mit Zielen ueberwiegend in BASE-050 und BASE-070; die Records
+  fuer die in diesem Modul gebliebenen Themen fehlen noch. Bis dahin ist
+  BASE-030 Entwurf und kann nicht [DONE] sein.
+  ANKER DER HERKUNFT: Die Ueberschrift "5) SESSION-MAPPING
+  (/run/vpn-sessions/)" der v1.0 heisst jetzt "5) LAUFZEIT-SPIEGEL
+  (/run/vpn-sessions/)"; der Trace-Record, der auf sie zeigt, ist
+  nachgefuehrt.
 
 ================================================================================
-7) REFERENZEN AUS DEM ALTEN KONZEPT
+7) ANFORDERUNGEN AN NACHBARMODULE
 ================================================================================
 
-  Uebernommen (mit Anpassungen):
-  - B040: Stack-Architektur (xl2tpd/pppd → accel-ppp)
-  - B070: Legacy Crypto (3DES/SHA1/MODP1024 fuer XP)
-  - B080: NAT-T Registry Fix (Client-seitig, unveraendert)
-  - B090: MTU/MSS Stabilitaet (MTU 1400, MSS 1360)
+  ANF-LT-01 (BASE-070) ENDE-VERMERK: Der Ende-Vermerk einer L2TP-Connection
+    heisst /run/retrotunnel/session/ended/l2tp-<Anmeldename>; Inhalt eine
+    Zeile mit der Betriebszeit des Systems in Sekunden (CLOCK_BOOTTIME).
+    Alle Schreiber (ip-down, Hard-Cut K4, Abgleich L7a) und der Leser
+    (Regel G-8 b) benutzen diese Form; ein Name ausserhalb des Formats
+    vpn_[a-z2-7]{16} erzeugt keinen Vermerk (BASE-030_040 Abschnitt 6).
 
-  NICHT uebernommen:
-  - B059: IKEv2 Konfiguration (entfaellt, WIREGUARD ersetzt IKEv2)
-  - B100: WAN Exposure IKEv2-Teile (entfallen)
+  ANF-LT-02 (BASE-070, BASE-090) KARENZ GEGEN DIE WIEDERHOLDAUER: Die
+    Wiederholdauer einer Abrechnungsmeldung ist 24 s (timeout 12 x max-try
+    2, ANF-AAA-04 a). Regel K-h verlangt vpn_ghost_stop_grace_seconds
+    >= 24 s; Vorschlag (10) und Notwert (10) erfuellen das nicht, die
+    Untergrenze (2) laesst es zu. Vorschlag: Untergrenze 24, Vorschlag und
+    Notwert 30 (Grenzen 24..60). K-i bleibt erfuellt (10 + 30 + 30 < 300).
+    Bis dahin meldet BASE-070 SESSION_SETTING_CONFLICT (K-h).
+
+  ANF-LT-03 (BASE-070) BEREINIGUNG DES SPIEGELS (J3): J3 entfernt eine
+    Spiegeldatei nur unter der Sperre /run/vpn-sessions/.lock und erkennt
+    die Sitzung der Datei an IFINDEX und SID (BASE-030_040 Abschnitt
+    5.2): entfernt wird, wenn keine Schnittstelle mit diesem Index besteht
+    oder die Sitzung SID in der Lesung nicht gelistet ist - nie die Datei
+    einer gelisteten Sitzung. Die Regel "nie eine Datei, die nach t_s
+    geschrieben wurde" bleibt.
+
+  ANF-LT-04 (BASE-050) VERWALTUNGSSCHNITTSTELLE NUR FUER ROOT: Lokale
+    TCP-Verbindungen zu 127.0.0.1:2001 nimmt das Regelwerk nur von
+    Prozessen mit Benutzer root an (Ausgangspfad, Kennung des Benutzers);
+    alle anderen werden verworfen (AD-5).
+
+  ANF-LT-05 (BASE-005) REGISTRIES UND PLATTFORM:
+    a) Werkzeuge vpn-l2tp-hook, -adapter, -mirror, -psk, -render in die
+       Werkzeugliste (BASE-005_040 Abschnitt 2; vpn-l2tp-sync steht
+       schon).
+    b) Units vpn-l2tp-render.service und .timer (Start PLATTFORM, Phase
+       6) ins Inventar (BASE-005_070); Raster von vpn-l2tp-sync: 10 s.
+    c) tmpfiles.d: /run/vpn-sessions/ (root:root 0700) mit .lock;
+       /run/retrotunnel/l2tp/ (root:root 0755) mit render.lock.
+    d) /etc/ssl/openssl.cnf: Vermerk "Legacy-Provider fuer L2TP-Clients"
+       streichen (BASE-030_030 Abschnitt 3); Datei des Pakets.
+    e) /var/log/accel-ppp/: nur accel-ppp.log und core.log; keine
+       auth-fail.log.
+    f) Rotation von B-5 und C-1 (BASE-005_060): nimmt die Sperre
+       /run/retrotunnel/l2tp/render.lock, solange sie /etc/accel-ppp.conf
+       aendert.
+    g) B-1: Leseweg wie BASE-030_020 Abschnitt 5 (Helfer vpn-l2tp-psk).
+
+  ANF-LT-06 (BASE-110) PANEL: Auftraege des privilegierten Auftragswegs
+    fuer "L2TP-Konfiguration anwenden" (vpn-l2tp-render), "PSK anzeigen"
+    (vpn-l2tp-psk show; Audit mit Akteur im Panel), "IPsec-SAs anzeigen"
+    und "L2TP-Sitzungen anzeigen" (Adapter); Entscheidung, wer den PSK
+    sieht (OP-LT-02); Anleitung fuer XP/Vista nach BASE-030_070.
+
+  ANF-LT-07 (BASE-090) KATALOG: radius_acct_interim_seconds: Wirkung
+    RENDER bestaetigt (BASE-030_010 Abschnitt 7; OPEN-ST-01 erledigt,
+    vorbehaltlich E-LT-07). Abschnitt 9: Die "Kandidaten" thread-count und
+    fork-limit und die Werte Protokollstufe, Echo, MTU und DPD sind feste
+    Konfiguration, keine Keys (BASE-030_010 Abschnitt 6). Die drei Keys
+    vpn_l2tp_radacct_* bleiben DROPPED.
+
+  ANF-LT-08 (BASE-000) KONTOLISTE: Der Eintrag "vpn-l2tp-sync (system oder
+    ein eigener Zugang)" lautet: Konto system, kein eigener Zugang
+    (ANF-SQL-10 c; BASE-030_050 Abschnitt 2.3).
+
+  ANF-LT-09 (BASE-080) HOOK-AUFRUFE UNTER DER HAERTUNG VON accel-ppp: Die
+    Hooks laufen in der Cgroup von accel-ppp und erben dessen Haertung
+    (Abschnitt 5 i). BASE-080 nennt die Pfade, Faehigkeiten und
+    Adressfamilien, die vpn-policy-apply als Hook-Aufruf braucht
+    (Gegenstueck zu ANF-PF-12), damit BASE-030 sie in accel-ppp.service
+    eintraegt. Den Helfer vpn-l2tp-mirror ensure (BASE-030_040 Abschnitt
+    5.5) ruft vpn-policy-apply nach Schritt SB5 auf.
+
+================================================================================
+8) ANTWORTEN AUF DIE ANFORDERUNGEN AN DIESES MODUL
+================================================================================
+
+  ANF-ST-08 (BASE-090): radius_acct_interim_seconds mit Vorschlag 60
+    uebernommen; Wirkung RENDER ueber vpn-l2tp-render, wirksam fuer neue
+    Sitzungen nach dem Neulesen (BASE-030_010 Abschnitt 7; E-LT-07). Die
+    zwei Kandidaten sind feste Konfiguration, ebenso Protokollstufe,
+    Echo-, MTU- und DPD-Werte (BASE-030_010 Abschnitt 6). Die drei
+    entfallenen Keys stehen in BASE-030_050 Abschnitt 4. -> ERFUELLT.
+  ANF-AAA-04 (BASE-020):
+    a) timeout=12, max-try=2 fuer Anmeldung und Abrechnung (LT-43).
+    b) single-session=deny (LT-35).
+    c) Class unveraendert in jeder Abrechnungsmeldung (LT-43; E-LT-04).
+    d) sid-in-auth=1, sid-source=urandom (LT-43; E-LT-05).
+    e) acct-interim-interval aus dem Key, RENDER (LT-44).
+    f) nas-ip-address=127.0.0.1 (LT-43).
+    g) Stufe 2, verbose 0, KEIN log-fail-file (Ausweichweg gewaehlt),
+       keine radattr-Datei (LT-45; T-LT-56).
+    -> ERFUELLT (c, d, g vorbehaltlich der Annahmen).
+  ANF-SQL-10 (BASE-000):
+    a) Zugang vpn_system entfaellt; die Hooks lesen und schreiben die
+       Datenbank nicht (LT-23, LT-48).
+    b) vpn_sessions erscheint in BASE-030 nur als entfallen (alle Dateien).
+    c) vpn-l2tp-sync: Konto system (BASE-030_050 Abschnitt 2.3;
+       ANF-LT-08). -> ERFUELLT.
+  ANF-FW-02 (BASE-050):
+    a) unit-cache=0 (LT-16).
+    b) Die Hooks rufen kein nft; sie rufen vpn-policy-apply (LT-48).
+    c) Requires= und After= auf nftables.service; LT-32 nachgezogen.
+    d) Servername nur mit A-Eintrag (BASE-030_070 Abschnitt 2).
+    e) Grenzen fuer halboffene IKE-SAs (BASE-030_020 Abschnitt 4; LT-54;
+       E-LT-13).
+    f) Hinweis zum privaten DNS (BASE-030_070 Abschnitt 5).
+    -> ERFUELLT (e vorbehaltlich E-LT-13).
+  ANF-PA-04 (BASE-080):
+    a) Hooks duenn; ip-down mit --addr und --login; eigene Sitzung nach
+       den Regeln R1 bis R4 erkannt; im Zweifel bleibt der Spiegel
+       (BASE-030_040 Abschnitte 3 bis 5).
+    b) Kein SQL, kein Set, kein conntrack, kein Beenden (LT-48).
+    c) Der Hook wartet; aeussere Zeitgrenze 480 s nach UP-5, hartes
+       Beenden (BASE-030_040 Abschnitt 8).
+    d) "Laeuft ohne Freigabe weiter" durch DEC-PA-07 ersetzt
+       (BASE-030_040 Abschnitt 3, FAIL-CLOSED BEI IP-UP).
+    e) Helfer vpn-l2tp-mirror ensure (BASE-030_040 Abschnitt 5.5); den
+       Index braucht der Spiegel fuer die Regeln R3 und U6, nicht fuer
+       vpn-policy-apply.
+    f) unit-cache=0 verbindlich (LT-16); Annahme E-PA-09 durch LT-16
+       gedeckt, vorbehaltlich E-LT-08.
+    g) vpn_sessions (entfallen) und vpn_session_locks als Gegenstand
+       der Hooks berichtigt (LT-20, LT-21, LT-26). -> ERFUELLT.
+  ANF-PA-05 (BASE-080, BASE-020): kein Adressvorrat, keine zweite Adresse
+    (LT-42; BASE-030_010 Abschnitt 5). -> ERFUELLT.
+  ANF-SC-03 (BASE-070):
+    a) zwei Schlussriegel (LT-35, LT-40); kein Vorrat (LT-42).
+    b) Adapter nach BASE-070_040 Abschnitt 1 (BASE-030_050 Abschnitt 1;
+       LT-47).
+    c) vpn-l2tp-sync als Runner (BASE-030_050 Abschnitt 2; LT-53).
+    d) Hooks ohne radacct, ohne vpn_sessions (entfallen), ohne Sperren,
+       ohne SQL; Spiegel nur fuer root, ohne CALLING_SID; BASE-030_050 neu
+       gefasst (LT-20 bis LT-23, LT-48 bis LT-50).
+    e) LT-34 durch die Neustart-Regel ersetzt.
+    f) Class zurueck (LT-43).
+    g) acct-delay-start=0 mit neuer Begruendung (LT-25).
+    h) Wiederholdauer 24 s benannt (BASE-030_010 Abschnitt 4; ANF-LT-02).
+    i) Sitzungskennung in der Anmeldung (sid-in-auth; LT-43).
+    -> ERFUELLT.
+  ANF-SC-16 c (BASE-070): Der Riegel vergleicht byteweise; eine Option fuer
+    Gleichsetzen von Gross- und Kleinschreibung wird genutzt, wenn die
+    Fassung sie bietet (BASE-030_010 Abschnitt 4; E-LT-03). Der Riegel
+    weist nur ab. -> ERFUELLT.
+  ANF-PF-02 (BASE-005):
+    a) Requires= und After= auf nftables.service (Drop-in bzw. Unit).
+    b) Kennwort der Verwaltungsschnittstelle ist B-5; C-1 steht dort ein
+       zweites Mal (Abschnitt 5 e).
+    c) Port 2001 bleibt auf 127.0.0.1 (kein Socket in accel-ppp); Pfade
+       /var/log/accel-ppp/, /etc/strongswan.conf, /etc/strongswan.d/ in
+       Abschnitt 5 d; /etc/ssl/openssl.cnf bleibt Paketdatei (ANF-LT-05 d).
+    d) Obergrenze 1.200 L2TP-Sitzungen (max-sessions); Startfolge
+       angeglichen (accel-ppp ohne Abhaengigkeit vom AAA-Dienst; der AAA-
+       Dienst startet mit der Plattform). -> ERFUELLT.
+  ANF-PF-05 (BASE-005): Punkte a bis o je Unit in Abschnitt 5. -> ERFUELLT.
+
+================================================================================
+9) OFFENE PUNKTE UND ZU VERIFIZIERENDE ANNAHMEN
+================================================================================
+
+  OFFENE PUNKTE:
+  OP-LT-01  Mehrere L2TP-Clients hinter derselben oeffentlichen
+            IPv4-Adresse (Haushalt, Carrier-NAT, DS-Lite): best-effort
+            (LT-37). Loesungsweg (Markierung je SA, Rueckuebertragung in
+            nftables) und Laborpruefung (T-LT-39) vor der Inbetriebnahme;
+            Entscheidung, ob er gebraucht wird, nach dem Anteil der
+            L2TP-Kunden hinter Carrier-NAT (BASE-030_060 Abschnitt 5).
+  OP-LT-02  Wer den PSK im Panel sieht (BASE-110); Empfehlung in
+            BASE-030_020 Abschnitt 5.
+  OP-LT-03  Fassung von accel-ppp (Tag oder Commit) und wiederholbarer
+            Bau (BASE-030_010 Abschnitt 1a): bei der Umsetzung.
+  OP-LT-04  Alle Annahmen unten vor der Umsetzung im Labor pruefen; jede
+            hat einen Ausweichweg.
+
+  ANNAHMEN (E-LT-nn; Ausweichweg je Annahme):
+  E-LT-01  pppd_compat uebergibt IFNAME, PEERNAME, IPLOCAL, IPREMOTE,
+           CALLING_SID, CALLED_SID (ip-down zusaetzlich CONNECT_TIME,
+           BYTES_SENT, BYTES_RCVD), aber nicht die Sitzungskennung (Stand
+           v1.0, nach Lesung des Quelltexts durch Dritte, nicht im
+           Repository belegt). AUSWEICHWEG: Uebergibt die Fassung die
+           Kennung, nimmt der Hook sie statt der Abfrage U5.
+  E-LT-02  check-ip weist eine Sitzung mit schon vergebener Adresse ab;
+           ip-pre-up laeuft nach der Zuweisung, vor dem Aufgehen der
+           Schnittstelle, mit IPREMOTE, und ein Ergebnis ungleich 0
+           beendet den Aufbau. AUSWEICHWEG: Fehlt eines, bleibt die andere
+           Lage; fehlen beide, erkennt der Abgleich die Mehrfachsitzung
+           (BASE-070_020 L7).
+  E-LT-03  single-session=deny vergleicht den Namen byteweise gegen alle
+           Sitzungen und ist gegen gleichzeitige Anmeldungen gesichert.
+           AUSWEICHWEG: SimUse des AAA-Dienstes bleibt der Hauptschutz;
+           der Abgleich erkennt Mehrfachsitzungen (L7).
+  E-LT-04  accel-ppp sendet Class aus der Zusage in allen
+           Abrechnungsmeldungen der Sitzung (RFC 2865). AUSWEICHWEG:
+           BASE-070 E-SC-13 (Sperre laeuft nach ihrer TTL ab).
+  E-LT-05  sid-in-auth setzt die Acct-Session-Id in den Access-Request;
+           sid-source=urandom erzeugt 64 Bit Zufall. AUSWEICHWEG: Die
+           Sonde faellt auf die Regeln ohne Kennung zurueck (BASE-070_030
+           P1); der Abgleich auf L4 ohne Kennung.
+  E-LT-06  timeout und max-try gelten fuer Anmeldung und Abrechnung;
+           fail-timeout=0 und max-fail=0 schalten den Server nie ab.
+           AUSWEICHWEG: die Werte, die die Fassung fuer dieselbe Wirkung
+           nennt; sonst Meldung an BASE-020 (E-AAA-10).
+  E-LT-07  Das Neulesen (USR1) uebernimmt acct-interim-interval fuer neue
+           Sitzungen und beendet keine. AUSWEICHWEG: BASE-030_010
+           Abschnitt 7 (nur schreiben, L2TP_RENDER_PENDING; Wirkung
+           RESTART).
+  E-LT-08  unit-cache=0 legt je Sitzung eine neue Schnittstelle mit neuem
+           Index an; der Name kann sofort neu vergeben werden.
+           AUSWEICHWEG: keiner noetig fuer die Sicherheit (Freigabe am
+           Index, BASE-050); faellt die Neuanlage weg, ist ANF-FW-02 a
+           verletzt und BASE-050 zu benachrichtigen.
+  E-LT-09  ip-down laeuft, solange die Sitzung als Abbau gelistet ist oder
+           kurz danach (BASE-080 E-PA-10). Die Regeln R1 bis R4 haengen
+           nicht davon ab; im Zweifel bleibt der Spiegel (J3).
+  E-LT-10  "show sessions" liefert die Spalten sid, ifname, username, ip,
+           state, uptime-raw ungekuerzt und eindeutig zerlegbar.
+           AUSWEICHWEG: andere Spaltennamen derselben Bedeutung; ohne sid:
+           AD-6-Rueckfall.
+  E-LT-11  max-sessions und max-starting weisen ueber der Grenze ab.
+           AUSWEICHWEG: Grenze ueber die Firewall (neue IKE-Verbindungen)
+           und ikesa_limit.
+  E-LT-12  3DES, HMAC-SHA1-96 und MODP1024 stehen strongSwan ohne
+           Legacy-Provider zur Verfuegung. AUSWEICHWEG: load_legacy = yes
+           nur in strongSwan.
+  E-LT-13  init_limit_half_open und block_threshold gelten auch fuer die
+           erste Nachricht des IKEv1 Main Mode. AUSWEICHWEG:
+           Ratenbegrenzung in der Firewall (BASE-050_040 Abschnitt 3).
+  E-LT-14  Mit Stufe 2, verbose 0 und ohne log-fail-file nennt accel-ppp
+           keinen Anmeldenamen eines gescheiterten Versuchs. AUSWEICHWEG:
+           Stufe 1; zeigt T-LT-56 dennoch Namen, wird die Datei des
+           Protokolls abgeschaltet (nur Journal mit Stufe 1).
+  E-LT-15  Die Verwaltungsschnittstelle (tcp=) erwartet das Kennwort als
+           erste Eingabe; einen Socket bietet accel-ppp nicht.
+           AUSWEICHWEG: das Verfahren der Fassung, solange das Kennwort in
+           keinem Argument steht.
+  E-LT-16  Die InvocationID einer Unit ist je Start neu und nicht aus einer
+           Uhrzeit abgeleitet (systemd). AUSWEICHWEG: Startkennung aus
+           dem Zufallsgenerator, die accel-ppp.service beim Start unter
+           /run ablegt.
 
 ================================================================================
 CHANGELOG

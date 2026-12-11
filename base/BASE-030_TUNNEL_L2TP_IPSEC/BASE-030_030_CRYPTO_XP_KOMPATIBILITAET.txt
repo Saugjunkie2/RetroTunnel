@@ -1,142 +1,157 @@
 ================================================================================
-BASE-030 — CRYPTO XP-KOMPATIBILITAET
+BASE-030 - KRYPTOGRAPHIE UND XP-KOMPATIBILITAET
 ================================================================================
 DATEI: BASE-030_030_CRYPTO_XP_KOMPATIBILITAET.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
+        BASE-030_INDEX Abschnitt 6)
+
+ZWECK:
+  Nennt die Verfahren, die der L2TP/IPsec-Pfad fuer Windows XP und Vista
+  zulaesst, ihre Schwaechen und das daraus folgende Restrisiko - ohne
+  Beschoenigung -, und legt fest, wie OpenSSL eingerichtet wird.
+
+  NEU IN v1.1: Der Legacy-Provider von OpenSSL wird NICHT mehr
+  systemweit aktiviert; die Begruendung der v1.0 (3DES) war falsch
+  (BF-0124 Fund 26). Neu ist Abschnitt 2a: Was ein Kenner des
+  gemeinsamen PSK zusammen mit der Schwaeche von MS-CHAP v2 vermag.
 
 ================================================================================
-1) ZWECK
+1) ZWECK UND HALTUNG
 ================================================================================
 
-  Windows XP (und Vista ohne Updates) unterstuetzen nur schwache
-  Kryptographie-Algorithmen. RetroTunnel akzeptiert diese bewusst
-  fuer L2TP/IPsec, weil XP-Kompatibilitaet ein Kernziel ist.
-  Dieser Kompromiss wird NICHT beschoenigt — die Risiken sind
-  bekannt und werden durch Segmentierung + Enforcement mitigiert.
+  Windows XP (und Vista ohne Updates) koennen fuer L2TP/IPsec nur
+  schwache Verfahren. RetroTunnel laesst sie fuer diesen Pfad bewusst zu,
+  weil die Anbindung alter Rechner ein Kernziel ist. Moderne Clients
+  nutzen WireGuard (BASE-040; BASE-030_070 Abschnitt 1). Die Risiken
+  sind benannt; gemindert werden sie durch die Trennung der Nutzer, die
+  Firewall und die Grenzen dieses Pfads, nicht durch die Verfahren
+  selbst.
 
 ================================================================================
-2) XP-KOMPATIBLE PROPOSALS
+2) ZUGELASSENE VERFAHREN UND IHRE SCHWAECHEN
 ================================================================================
 
-  IKE (Phase 1):
-    3des-sha1-modp1024          XP Minimum (Pflicht)
-    aes128-sha1-modp1024        Vista+ (bevorzugt wenn moeglich)
-
+  IKE (Phase 1), in dieser Reihenfolge:
+    aes128-sha1-modp1024        Vista mit Updates
+    3des-sha1-modp1024          XP (Pflicht)
   ESP (Phase 2):
-    3des-sha1                   XP Minimum (Pflicht)
-    aes128-sha1                 Vista+ (bevorzugt)
+    aes128-sha1                 Vista mit Updates
+    3des-sha1                   XP (Pflicht)
+  PPP: MS-CHAP v2 (einziges Verfahren; BASE-020_030 A7); MPPE und
+  Kompression aus (Abschnitt 4).
 
   BEKANNTE SCHWAECHEN:
-  - 3DES: SWEET32-Angriff (nach ~32 GB in einer Session)
-    Mitigation: VPN-Sessions sind typisch kurzlebig, L2TP/IPsec
-    hat niedrige Datenraten. Risiko in der Praxis minimal.
-  - SHA1: Kollisionsangriff (theoretisch, nicht fuer HMAC relevant)
-    HMAC-SHA1 ist nach wie vor als sicher anerkannt.
-  - MODP1024: Logjam-Angriff (1024-bit DH-Gruppe)
-    Mitigation: Group-PSK bedeutet ohnehin shared secret.
-    Ein Angreifer der MODP1024 bricht, kennt den PSK trotzdem nicht
-    (PSK ist Input, nicht Output des DH-Exchange).
-    Aber: Staatliche Akteure koennten MODP1024 passiv brechen.
-    Fuer das Bedrohungsmodell von RetroTunnel (Privatsphaereschutz,
-    nicht militaerische Geheimhaltung) ist das akzeptabel.
-
-  KEIN UPGRADE-PFAD FUER XP:
-  Windows XP hat keine Updates die staerkere Algorithmen ermoeglichen.
-  3DES/SHA1/MODP1024 ist das Maximum was XP kann. Vista mit Updates
-  kann AES128 und SHA256, aber MODP1024 bleibt.
+  - 3DES: Blockgroesse 64 Bit; SWEET32 wird nach etwa 32 GB in EINER SA
+    praktisch. Die ESP-SA eines XP-Clients wird vom Client erneuert
+    (BASE-030_020 Abschnitt 3: rekey_time = 0 auf dem Server); erreicht
+    eine einzelne SA dennoch diese Menge, ist der Angriff denkbar.
+    Bewertung: Risiko gering, nicht null.
+  - SHA1: Kollisionen sind fuer HMAC-SHA1 nicht einschlaegig; HMAC-SHA1
+    gilt weiter als tragfaehig.
+  - MODP1024: Gruppe mit 1024 Bit; gegen Angreifer mit staatlichen
+    Mitteln nicht ausreichend (Logjam-Rechnung). Der PSK geht in die
+    Ableitung ein, schuetzt hier aber wenig, weil er ein gemeinsamer
+    Schluessel aller Kunden ist (Abschnitt 2a).
+  KEIN WEG NACH OBEN FUER XP: XP kann nichts Staerkeres; Vista mit
+  Updates kann AES128 (und SHA256), MODP1024 bleibt.
 
 ================================================================================
-3) OPENSSL LEGACY PROVIDER (DEBIAN 13)
+2a) RESTRISIKO: GEMEINSAMER PSK UND MS-CHAP V2 (neu in v1.1)
 ================================================================================
 
-  Debian 13 liefert OpenSSL 3.x. OpenSSL 3 hat schwache Algorithmen
-  in den Legacy Provider verschoben. Ohne Aktivierung werden 3DES
-  und verwandte Funktionen blockiert.
-
-  BENOETIGT FUER:
-  - 3DES im strongSwan openssl-Plugin (IKE + ESP)
-  - MD4 fuer MS-CHAPv2 NT-Hash Berechnung (FreeRADIUS + accel-ppp)
-  - SHA1 (liegt im Default-Provider, aber die Abhaengigkeitskette
-    benoetigt den Legacy Provider fuer MD4/DES-Varianten)
-
-  PAKET: openssl-provider-legacy (apt install)
-  Installiert: /usr/lib/x86_64-linux-gnu/ossl-modules/legacy.so
-
-  SYSTEM-GLOBALE AKTIVIERUNG in /etc/ssl/openssl.cnf:
-
-    openssl_conf = openssl_init
-
-    [openssl_init]
-    providers = provider_sect
-
-    [provider_sect]
-    default = default_sect
-    legacy  = legacy_sect
-
-    [default_sect]
-    activate = 1
-
-    [legacy_sect]
-    activate = 1
-
-  KRITISCH: Wenn ein zweiter Provider explizit aktiviert wird, MUSS
-  der Default-Provider EBENFALLS explizit aktiviert werden. Sonst
-  wird er implizit deaktiviert und ALLE normalen Crypto-Operationen
-  brechen (AES, SHA256 etc.).
-
-  STRONGSWAN PLUGIN-KONFIG:
-    /etc/strongswan.d/charon/openssl.conf:
-    openssl { load = yes; load_legacy = yes }
-    load_legacy = yes laesst das strongSwan openssl-Plugin den
-    Legacy Provider intern laden. Das ist zusaetzlich zur system-
-    globalen Aktivierung — beides zusammen ist die robusteste Loesung.
-
-  VERIFIKATION:
-    openssl list -providers
-    Erwartet: "legacy" und "default" als active
-    swanctl --list-algs | grep -E '3DES|SHA1|MODP_1024'
-    Erwartet: Algorithmen sind verfuegbar
-
-  BLAST-RADIUS DER SYSTEM-GLOBALEN AKTIVIERUNG:
-  Der Legacy Provider ist system-global aktiv. Das betrifft ALLE
-  OpenSSL-Consumer auf dem Server, nicht nur strongSwan/accel-ppp:
-  - MariaDB (TLS-Verbindungen), OpenResty (HTTPS), SSH (Crypto)
-  - Risiko: Keine praktische Auswirkung, weil der Legacy Provider
-    nur ZUSAETZLICHE schwache Algorithmen bereitstellt. Starke
-    Algorithmen (AES, SHA256) bleiben ueber den Default Provider
-    verfuegbar. Kein Consumer wird gezwungen schwache Crypto zu nutzen.
-  - Bei Upgrade (OpenSSL-Paket-Update): Pruefen ob die Provider-
-    Konfiguration erhalten bleibt. /etc/ssl/openssl.cnf ist ein
-    conffile — dpkg fragt bei Aenderungen nach.
-  - Backup/Restore: openssl.cnf MUSS im Backup enthalten sein.
-    Ohne Legacy Provider nach Restore: 3DES bricht, L2TP scheitert.
+  SACHLAGE:
+  - Jeder L2TP-Kunde kennt den PSK (er braucht ihn fuer die Einrichtung;
+    BASE-030_020 Abschnitt 5). Mit ihm kann sich jeder Kenner gegenueber
+    einem anderen Client als Server ausgeben, wenn er dessen Verkehr
+    umleiten kann (etwa im selben lokalen Netz oder auf dem Weg dorthin).
+  - MS-CHAP v2 ist gebrochen: Aus einem mitgeschnittenen Austausch laesst
+    sich mit begrenztem Aufwand der NT-Hash gewinnen (der Angriff laesst
+    sich auf die Suche nach einem einzelnen DES-Schluessel zurueckfuehren).
+    Die Staerke des Kennworts hilft dagegen nicht.
+  FOLGE: Ein Angreifer, der den PSK kennt UND den Verkehr eines Opfers
+  umleiten kann, kann dessen Anmeldung abfangen, den NT-Hash gewinnen und
+  sich danach als das Opfer anmelden. Er erhaelt die Nutzung der
+  Connection des Opfers (eine Sitzung; SimUse verhindert die zweite
+  gleichzeitige), nicht dessen Panel-Zugang und keine andere Connection.
+  Den Inhalt des Verkehrs zum Internet schuetzt L2TP/IPsec ohnehin nur
+  bis zum Server.
+  WAS MINDERT:
+  - Das Kennwort erzeugt der Server, je Connection eigen (BASE-010
+    AS-08); es gilt nur fuer diese eine Connection, nicht fuer das Panel.
+  - Ein Kennwortwechsel macht einen gewonnenen NT-Hash wertlos (BASE-010).
+  - Bei Verdacht wird der PSK gewechselt (BASE-030_020 Abschnitt 5);
+    ein Wechsel trifft alle L2TP-Kunden.
+  - Kunden mit faehigem Geraet nutzen WireGuard.
+  BEWERTUNG: Fuer das Ziel von RetroTunnel (Anbindung alter Rechner,
+  Privatsphaere gegenueber dem lokalen Netz und dem Zugangsanbieter) als
+  Restrisiko hingenommen; es wird im Panel und in der Anleitung offen
+  genannt (BASE-030_070 Abschnitt 5). Die Aenderung dieser Bewertung ist
+  eine Entscheidung des Betreibers.
 
 ================================================================================
-4) MPPE-DEAKTIVIERUNG
+3) OPENSSL: KEIN SYSTEMWEITER LEGACY-PROVIDER (neu gefasst in v1.1)
 ================================================================================
 
-  MPPE (Microsoft Point-to-Point Encryption) ist in accel-ppp
-  explizit deaktiviert: mppe = deny in [ppp].
+  BERICHTIGUNG (BF-0124 Fund 26): v1.0 begruendete die systemweite
+  Aktivierung des Legacy-Providers mit 3DES. 3DES (DES-EDE3) liegt in
+  OpenSSL 3 im Standard-Provider. Der Legacy-Provider enthaelt MD4 und
+  das einfache DES - beide braucht MS-CHAP v2, und zwar dort, wo der
+  Nachweis geprueft wird: im AAA-Dienst (FreeRADIUS), nicht in diesem
+  Pfad.
 
-  BEGRUENDUNG:
-  - IPsec verschluesselt bereits den gesamten L2TP-Traffic (ESP)
-  - MPPE wuerde eine zweite Verschluesselungsschicht hinzufuegen
-    die nur Overhead und Kompatibilitaetsprobleme bringt
-  - Einige XP-Versionen haben MPPE-Bugs die zu Verbindungs-
-    abbruechen fuehren
-  - CCP (Compression Control Protocol) ist ebenfalls deaktiviert
-    (ccp = 0) — Kompression ueber verschluesseltem Traffic ist
-    wirkungslos
+  FESTLEGUNG (LT-12, LT-13):
+  - /etc/ssl/openssl.cnf bleibt die Datei des Pakets; der
+    Legacy-Provider wird NICHT systemweit aktiviert.
+  - strongSwan braucht ihn nicht: 3DES, HMAC-SHA1-96 und MODP1024 stellt
+    der Standard-Provider bereit; das openssl-Plugin laeuft mit
+    load_legacy = no (BASE-030_020 Abschnitt 4; Annahme E-LT-12).
+  - accel-ppp braucht ihn nicht: Es prueft MS-CHAP v2 nicht selbst,
+    sondern leitet an den AAA-Dienst weiter; MPPE ist aus (Abschnitt 4),
+    Schluessel fuer MPPE werden nicht abgeleitet.
+  - Braucht der AAA-Dienst MD4 und einfaches DES aus OpenSSL, laedt ER
+    den Provider fuer sich (BASE-020 Annahme E-AAA-09, Ausweichweg).
+  GRUND: Die systemweite Aktivierung wirkte auf jeden Verbraucher von
+  OpenSSL auf dem Server (Datenbank, Webserver, SSH). Sie gab keinem
+  Verbraucher ein schwaches Verfahren auf, machte schwache Verfahren
+  aber ueberall verfuegbar, war beim Aktualisieren des Pakets zu pflegen
+  und musste in jede Sicherung. Gebraucht wurde sie von keinem Teil
+  dieses Pfads.
+  AUSWEICHWEG zu E-LT-12: load_legacy = yes nur im openssl-Plugin von
+  strongSwan - nie systemweit.
+
+  VERIFIKATION (T-LT-10, T-LT-11):
+    openssl list -providers             nur "default" aktiv
+    swanctl --list-algs                 3DES_CBC, HMAC_SHA1_96,
+                                        MODP_1024 vorhanden
+    Verbindungsaufbau eines XP-Clients  gelingt (T-LT-05)
+
+  FOLGE FUER DIE PLATTFORM: Die Registry von BASE-005 fuehrt
+  /etc/ssl/openssl.cnf noch mit dem Vermerk "Legacy-Provider fuer
+  L2TP-Clients"; der Vermerk entfaellt (ANF-LT-05).
+
+================================================================================
+4) MPPE UND KOMPRESSION AUS
+================================================================================
+
+  accel-ppp: mppe = deny, ccp = 0 in [ppp] (LT-14, LT-15).
+  - IPsec verschluesselt den gesamten L2TP-Verkehr (ESP); MPPE waere eine
+    zweite Schicht ohne Gewinn.
+  - Einige XP-Staende brechen mit MPPE Verbindungen ab.
+  - Kompression ueber verschluesseltem Verkehr ist wirkungslos.
 
 ================================================================================
 5) PANEL-CONSUMABILITY (R-17)
 ================================================================================
 
-  - Crypto-Proposals: Panel zeigt welche Algorithmen pro SA
-    tatsaechlich verhandelt wurden (aus swanctl --list-sas)
-  - OpenSSL Provider Status: Panel zeigt ob Legacy Provider aktiv
-    ist (openssl list -providers Ergebnis)
-  - MPPE-Status: Panel zeigt "deny" (aus accel-ppp Config, statisch)
+  - Verhandelte Verfahren je SA (BASE-030_020 Abschnitt 7): Anteil 3DES
+    gegen AES.
+  - Hinweis im Panel und in der Anleitung: L2TP/IPsec ist der schwache
+    Pfad fuer alte Rechner; Restrisiko nach Abschnitt 2a; WireGuard, wo
+    moeglich.
+  - Kein Anzeigeeintrag "Legacy-Provider aktiv" (entfaellt mit
+    Abschnitt 3). MPPE und Kompression: fest "aus".
 
 ================================================================================
 CHANGELOG

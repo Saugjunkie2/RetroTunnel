@@ -1243,11 +1243,11 @@ class Haertung(DateiHelfer):
         rc, out = self.lauf()
         self.assertEqual(rc, 0, out)
 
-    def test_beschriebener_stand_ohne_vermerk(self):
-        # Seit 2026-12-11 sind BASE-005 und BASE-010 nachgezogen; der beschriebene Stand gilt noch fuer BASE-030 (LT).
-        self.datei("04_PHASE_PLAN.txt",
-                   lambda t: t.replace("T-LT-01..T-LT-45, Befund BF-0010]", "T-LT-01..T-LT-45]", 1))
-        self.erwarte_fehler("Zaehlbereich LT-01..41 stimmt nicht mit den Moduldateien ueberein")
+    def test_beschriebener_stand_neben_vermerk_seit_nachzug_gemeldet(self):
+        # Seit 2026-12-11 sind alle Altmodule nachgezogen (zuletzt BASE-030 v1.1): Der fruehere beschriebene Stand
+        # (hier T-LT-01..46) wird auch neben dem Vermerk BF-0010 am Bestand gemessen.
+        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("Tests T-LT-01..T-LT-72)", "Tests T-LT-01..T-LT-46)", 1))
+        self.erwarte_fehler("Zaehlbereich T-LT-01..46 stimmt nicht mit den Moduldateien ueberein")
 
     # --- STATUS.yaml --------------------------------------------------------------------------------------
 
@@ -1347,6 +1347,13 @@ class Haertung(DateiHelfer):
         self.schreibe("governance/register/MODULPRUEFUNG.yaml", cfg)
         self.erwarte_fehler("MODUL BASE-005: base/BASE-005_PLATFORM_CORE hat Moduldateien, steht aber nicht in")
 
+    def test_nachgezogenes_tunnelmodul_aus_der_modulpruefung_entfernt(self):
+        # BASE-030 steht seit dem Nachzug (2026-12-11) unter der Modulpruefung; ALT_MODULE ist leer.
+        cfg = self.lade("governance/register/MODULPRUEFUNG.yaml")
+        cfg["module"] = [m for m in cfg["module"] if m["modul"] != "BASE-030"]
+        self.schreibe("governance/register/MODULPRUEFUNG.yaml", cfg)
+        self.erwarte_fehler("MODUL BASE-030: base/BASE-030_TUNNEL_L2TP_IPSEC hat Moduldateien, steht aber nicht in")
+
     def test_nachgezogenes_aaa_modul_aus_der_modulpruefung_entfernt(self):
         # BASE-020 steht seit dem Nachzug (2026-12-11) unter der Modulpruefung und nicht mehr in ALT_MODULE.
         cfg = self.lade("governance/register/MODULPRUEFUNG.yaml")
@@ -1376,27 +1383,26 @@ class Haertung(DateiHelfer):
     # --- Nachpruefung vom 2026-11-15: E8, V1 bis V3 (F-NKO-001), F-NKO-018 und vier Meldungen ohne Test -----
 
     def test_zaehlangabe_altmodul_neben_vermerk_erfunden(self):          # E8
-        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("Invarianten LT-01..LT-41,", "Invarianten LT-01..LT-50,", 1))
-        self.erwarte_fehler("Zaehlbereich LT-01..50 stimmt nicht")
+        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("Invarianten LT-01..LT-55,", "Invarianten LT-01..LT-60,", 1))
+        self.erwarte_fehler("Zaehlbereich LT-01..60 stimmt nicht")
 
     def test_zaehlangabe_altmodul_bestand_falsch(self):                  # V1
-        self.datei("REVIEW_TRACKER.txt",
-                   lambda t: t.replace("im Repository LT-01..LT-40 und T-LT", "im Repository LT-01..LT-39 und T-LT", 1))
-        self.erwarte_fehler("Zaehlbereich LT-01..39 stimmt nicht")
+        self.datei("REVIEW_TRACKER.txt", lambda t: t.replace("(LT-01..LT-55)", "(LT-01..LT-54)", 1))
+        self.erwarte_fehler("Zaehlbereich LT-01..54 stimmt nicht")
 
     def test_zaehlangabe_fremdes_modul_neben_vermerk(self):              # V2
         self.datei("01_GLOSSARY.txt", lambda t: t.replace("SQL-01..SQL-18", "SQL-01..SQL-12"))
         self.erwarte_fehler("Zaehlbereich SQL-01..12 stimmt nicht")
 
     def test_zaehlangabe_bestand_im_phasenplan_erfunden(self):           # V3
-        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("LT-01..LT-40", "LT-01..LT-50", 1))
-        self.erwarte_fehler("Zaehlbereich LT-01..50 stimmt nicht")
+        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("T-LT-01..T-LT-72", "T-LT-01..T-LT-70", 1))
+        self.erwarte_fehler("Zaehlbereich T-LT-01..70 stimmt nicht")
 
-    def test_beschriebener_stand_mit_vermerk_besteht(self):
-        # Ein NEUER Satz mit dem beschriebenen (nicht vorhandenen) Stand und dem Vermerk daneben ist zulaessig.
+    def test_beschriebener_stand_mit_vermerk_nicht_mehr_geduldet(self):
+        # Bis 2026-12-11 war ein NEUER Satz mit dem beschriebenen Stand und dem Vermerk daneben zulaessig. Seit dem
+        # Nachzug von BASE-030 (v1.1) gibt es keinen beschriebenen Stand mehr; die Angabe wird gemeldet.
         self.datei("01_GLOSSARY.txt", lambda t: t + "\nBeschrieben im Changelog: LT-01..LT-41 (BF-0010).\n")
-        rc, out = self.lauf()
-        self.assertEqual(rc, 0, out)
+        self.erwarte_fehler("Zaehlbereich LT-01..41 stimmt nicht mit den Moduldateien ueberein")
 
     def test_modul_clean_obwohl_paket_nicht_abgeschlossen(self):
         # Bis 2026-11-15 pruefte ein eigener Satz je [DONE]-Modul die Kennungen an seinen Dateien (F-NKO-018). Seit
@@ -1606,6 +1612,14 @@ class Verlauf(Basis):
         self.tmp = self.git = os.path.join(os.path.dirname(kopie), "klon")
         subprocess.run(["git", "clone", "-q", ROOT, self.tmp], check=True, capture_output=True)
         shutil.copytree(kopie, self.tmp, dirs_exist_ok=True)
+        # Was im Arbeitsbaum fehlt (geloescht oder umbenannt), fehlt auch im Klon - sonst laege der Stand von HEAD
+        # neben dem Arbeitsstand (2026-12-11: Umbenennung von BASE-030_050 vor ihrem Commit).
+        for pfad, dirs, namen in os.walk(self.tmp):
+            dirs[:] = [d for d in dirs if d != ".git"]
+            for n in namen:
+                rel = os.path.relpath(os.path.join(pfad, n), self.tmp)
+                if not os.path.exists(os.path.join(kopie, rel)):
+                    os.remove(os.path.join(self.tmp, rel))
         self.sichere("Stand des Arbeitsbaums")
 
     def sichere(self, nachricht):
@@ -2100,8 +2114,8 @@ class Grundregeln(DateiHelfer):
         self.assertEqual(rc, 0, out)
 
     def test_zaehlangabe_im_repository_mit_beschriebenem_wert(self):
-        # Fall V3b: Wer "im Repository" schreibt, wird am Bestand gemessen - auch neben dem Vermerk BF-0010.
-        self.datei("04_PHASE_PLAN.txt", lambda t: re.sub(r"(im Repository\s+LT-01\.\.LT-)\d+", r"\g<1>41", t, count=1))
+        # Fall V3b: Wer "im Repository" schreibt, wird am Bestand gemessen - seit 2026-12-11 gilt das fuer jede Angabe.
+        self.datei("04_PHASE_PLAN.txt", lambda t: t + "\nIm Repository: LT-01..LT-41 (BF-0010).\n")
         self.erwarte_fehler("Zaehlbereich LT-01..41 stimmt nicht mit den Moduldateien ueberein")
 
     def test_readme_version_ohne_v(self):
