@@ -261,10 +261,10 @@ ZWECK:
   root:root 0755 per tmpfiles.d), atomar geschrieben unter der Sperre
   slots/.lock (flock, exklusiv, warten hoechstens 2 s; sonst keine
   Bindung). Je Platz: Adresse P, Platz s, Markierung m, Zahl der
-  Bindungen, Zustand GEBUNDEN oder QUARANTAENE und Zeitpunkt (monotone
-  Uhr). Der Zustand enthaelt oeffentliche Adressen wie die SA-Datenbank
-  von strongSwan; er liegt nur fluechtig unter /run, nur fuer root
-  lesbar, und erscheint in keinem Protokoll.
+  Bindungen, Zustand RESERVIERT, GEBUNDEN oder QUARANTAENE und Zeitpunkt
+  (monotone Uhr). Der Zustand enthaelt oeffentliche Adressen wie die
+  SA-Datenbank von strongSwan; er liegt nur fluechtig unter /run, nur
+  fuer root lesbar, und erscheint in keinem Protokoll.
   REGELN:
     S1 UP: PLUTO_MARK_IN und PLUTO_MARK_OUT tragen denselben Wert m,
        PLUTO_PEER ist eine IPv4-Adresse, PLUTO_PEER_PORT ist 1701; sonst
@@ -275,10 +275,12 @@ ZWECK:
        Hat P schon so viele gebundene Plaetze wie die Grenze je Adresse
        (Abschnitt 5c) oder keinen freien: KEINE Bindung, Meldung
        L2TP_SLOT_REFUSED (Grund GRENZE bzw. ERSCHOEPFT).
-    S3 Beide Eintraege - l2tp_in {m : 20000+s} und l2tp_out
-       {P . 20000+s : m} - in EINER Transaktion von nft; erst danach der
-       Zustand. Scheitert nft oder die Zeitgrenze: keine Bindung, Meldung
-       L2TP_SLOT_FAILED; halbe Staende raeumt der Abgleich (C4).
+    S3 Zuerst der Zustand (Platz RESERVIERT fuer m), dann beide Eintraege
+       - l2tp_in {m : 20000+s} und l2tp_out {P . 20000+s : m} - in EINER
+       Transaktion von nft, dann der Zustand GEBUNDEN. Scheitert nft oder
+       die Zeitgrenze: Platz in QUARANTAENE, keine Bindung, Meldung
+       L2TP_SLOT_FAILED. Bricht der Helfer dazwischen ab, bleibt eine
+       Reservierung, die der Abgleich klaert (C4).
     S4 DOWN: zaehlt die Bindungen von m herunter; bei 0 entfernt eine
        Transaktion beide Eintraege, und der Platz geht in QUARANTAENE.
     S5 QUARANTAENE: Ein freigegebener Platz wird fuer P erst wieder
@@ -288,10 +290,15 @@ ZWECK:
        eines alten Tunnels die SA eines neuen Clients. 300 s liegen weit
        ueber der Zeit, in der accel-ppp eine Sitzung ohne Antwort haelt
        (LCP-Echo 90 s).
-    S6 RESET (Start von strongSwan; keine SA besteht mehr): leert beide
-       Maps und setzt jeden gebundenen Platz in QUARANTAENE. Der Zustand
-       bleibt, denn accel-ppp kann alte Tunnel noch halten. Scheitert der
-       Reset, startet strongSwan nicht (fail-closed).
+    S6 RESET (Start von strongSwan, bevor charon laeuft): leert die
+       IPsec-Zustaende des Kernels ("ip xfrm state flush", "ip xfrm
+       policy flush" - nach einem Absturz von charon stuenden alte SAs
+       und Policies sonst neben neuen mit wiederverwendeten
+       Markierungen; kein anderer Teil der Plattform nutzt IPsec), leert
+       beide Maps und setzt jeden gebundenen oder reservierten Platz in
+       QUARANTAENE. Der Zustand bleibt, denn accel-ppp kann alte Tunnel
+       noch halten. Scheitert der Reset, startet strongSwan nicht
+       (fail-closed).
     S7 RESTORE: schreibt alle gebundenen Eintraege des Zustands in die
        Maps (eine Transaktion). Bis dahin verwirft das Regelwerk das L2TP
        der betroffenen Clients - Unterbrechung, nie Fehlzustellung.
@@ -305,19 +312,32 @@ ZWECK:
 ================================================================================
 
   Unit vpn-l2tp-slot.service (oneshot) mit vpn-l2tp-slot.timer, alle
-  30 s (BASE-030_INDEX Abschnitt 5). Ein Lauf liest unter der Sperre
-  slots/.lock die CHILD_SAs der L2TP-Verbindungen ueber vici ("swanctl
-  --list-sas --noblock": je SA Markierung, Gegenstelle und Alter;
-  Annahme E-LT-36), die Maps und den Zustand:
-    C1 Bindung ohne SA (verlorenes DOWN): wie S4.
-    C2 SA ohne Bindung (abgewiesen, verlorenes UP, Fehler in S3): Die SA
+  30 s (BASE-030_INDEX Abschnitt 5). WAHRHEIT ueber bestehende SAs ist der
+  Kernel: Jede CHILD_SA installiert Policies mit ihrer Markierung ("ip -s
+  xfrm policy": Markierung, Selektor, Anlagezeit); diese Lesung haengt
+  an keiner Sperre von charon. Die Kennung einer SA zum Beenden liefert
+  vici ("swanctl --list-sas"; Annahme E-LT-36). Ein Lauf liest Kernel und
+  Maps OHNE die Sperre und prueft und aendert danach unter der Sperre
+  slots/.lock - jede Entscheidung erneut gegen den Zustand, damit ein
+  gleichzeitiges UP oder DOWN nie verloren geht (neu gefasst vor Runde
+  3; Eigenkontrolle):
+    C1 Bindung, deren Markierung in ZWEI aufeinanderfolgenden Laeufen
+       keine Policy im Kernel hat (verlorenes DOWN): wie S4.
+    C2 Markierung mit Policy im Kernel, aelter als 30 s, ohne Bindung und
+       ohne Reservierung (abgewiesen, verlorenes UP, Fehler in S3): Die SA
        wird beendet ("swanctl --terminate", ohne Warten); ein Client baut
-       neu auf. So bleibt keine SA ohne L2TP-Weg bestehen.
+       neu auf. So bleibt keine SA ohne L2TP-Weg bestehen, und eine SA
+       im Aufbau wird nicht getroffen.
     C3 Gebundene SA, deren Platz 60 s nach der Bindung keinen Tunnel von
        accel-ppp hat (kein Socket nach S5): Die SA wird beendet (SA ohne
        L2TP; Abschnitt 5c).
-    C4 Maps weichen vom Zustand ab (Neuladen, Verlust, halber Stand):
-       fehlende Eintraege wie S7, Eintraege ohne Zustand entfernen;
+    C4 Maps weichen vom Zustand ab (Neuladen, Verlust, Abbruch):
+       fehlende Eintraege gebundener Plaetze wie S7. Ein Eintrag ohne
+       Zustand wird entfernt, wenn seine Markierung keine Policy hat;
+       hat sie eine, uebernimmt der Lauf ihn als GEBUNDEN, sofern der
+       Platz frei ist - sonst entfernt er ihn, und C2 beendet die SA.
+       Eine Reservierung, die aelter als 10 s ist, wird vervollstaendigt
+       (Eintraege und Policy bestehen) oder in Quarantaene gegeben.
        Meldung L2TP_SLOT_DRIFT.
     C5 Ein Diagnosefenster ist aelter als 60 Minuten: schliessen
        (BASE-030_020 Abschnitt 4; zweite Lage, LT-61).
@@ -359,8 +379,10 @@ ZWECK:
     sendet, endet. Eine lebende Sitzung sendet mindestens alle 30 s
     (LCP-Echo).
   - RATEN: IW-02 (BASE-050) begrenzt neue Flows auf UDP 500 und 4500 je
-    Quelle und insgesamt; max-starting 64 begrenzt gleichzeitige
-    Anmeldungen, ikesa_limit 1.300 alle IKE-SAs (LT-54).
+    Quelle (Vorschlag 20 je Sekunde, Spitze 40 - bemessen fuer mehrere
+    Clients hinter einer Adresse, BASE-050_040 Abschnitt 3) und
+    insgesamt; max-starting 64 begrenzt gleichzeitige Anmeldungen,
+    ikesa_limit 1.300 alle IKE-SAs (LT-54).
   - ERRATEN DER ANMELDUNG: Den Anmeldenamen (vpn_ und 16 Zeichen, 80 Bit)
     und das Kennwort erzeugt der Server (BASE-010); Raten ist
     aussichtslos. Eine Sperre nach Fehlversuchen bleibt Teil von MOD-005;

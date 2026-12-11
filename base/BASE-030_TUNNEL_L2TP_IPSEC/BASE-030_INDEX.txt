@@ -408,9 +408,10 @@ VORGAENGER (Altkonzept):
      Annahme E-LT-07). Die Laeufe setzen nach einem Abbruch beim naechsten
      Raster fort (BASE-070_020 EIGENSCHAFTEN; RN1 bis RN6 idempotent).
      Neu in v1.3: Vor jedem Start von strongSwan schliessen ExecStartPre
-     das Diagnosefenster und setzen die Plaetze in Quarantaene
-     (BASE-030_020 Abschnitt 6); ein Neustart von strongSwan beendet alle
-     IPsec-SAs, die Clients bauen neu auf.
+     das Diagnosefenster, leeren die IPsec-Zustaende des Kernels und
+     setzen die Plaetze in Quarantaene (BASE-030_020 Abschnitt 6); ein
+     Neustart von strongSwan beendet alle IPsec-SAs, die Clients bauen
+     neu auf.
   i) CAPABILITIES UND SCHREIBBARE PFADE (H-1 bis H-5; Abweichungen mit
      Grund; die Units tragen die Zeilen, BASE-030_010 Abschnitt 8 und
      BASE-030_020 Abschnitt 6, neu in v1.2):
@@ -642,6 +643,11 @@ VORGAENGER (Altkonzept):
   Pruefung: zwei Plaetze der Zaehlsperre fuer die Sonde (BASE-030_050
   1.5), Erzeuger der ersten Konfiguration (ANF-LT-05 k), Rechnung in
   ANF-LT-02 nachgefuehrt.
+  EIGENKONTROLLE VOR RUNDE 3 (v2.9.95): Der Abgleich der Plaetze liest
+  den Kernel ohne Sperre und entscheidet unter ihr neu (C1 erst nach zwei
+  Laeufen, C2 erst nach 30 s), der Helfer reserviert vor den Eintraegen
+  (S3), der Reset leert die IPsec-Zustaende des Kernels (S6), und die
+  Nebenwirkung auf DPD ist benannt (E-LT-30).
   MODULPRUEFUNG: BASE-030 steht seit v1.1 unter der maschinellen
   Modulpruefung (governance/register/MODULPRUEFUNG.yaml) als ENTWURF: Die
   Formpruefungen gelten. HERKUNFT: Keine der 61 Invarianten hat bisher
@@ -815,11 +821,13 @@ VORGAENGER (Altkonzept):
        je Regel fuer das Panel. Sonst setzt kein Teil des Regelwerks
        Markierungen auf Pakete.
     b) SCHREIBER: Die Eintraege dieser zwei Maps schreibt allein
-       vpn-l2tp-slot - eine begruendete Ausnahme von DEC-FW-01 (dort
-       schreibt vpn-policy-apply alle dynamischen Inhalte): Sie haben
-       keine Quelle in SQL, folgen dem Lebenslauf der SAs in strongSwan
-       und muessen beim Aufbau einer SA sofort stehen. vpn-fw-check
-       wertet ihren Inhalt nicht als Drift.
+       vpn-l2tp-slot, mit nft und nur als Elemente dieser Maps - eine
+       begruendete Ausnahme von DEC-FW-01 (dort schreibt vpn-policy-apply
+       alle dynamischen Inhalte) und von Regel L-1 in BASE-050_070 (kein
+       direktes nft anderer Komponenten): Sie haben keine Quelle in SQL,
+       folgen dem Lebenslauf der SAs in strongSwan und muessen beim
+       Aufbau einer SA sofort stehen. vpn-fw-check wertet ihren Inhalt
+       nicht als Drift.
     c) UEBERNAHME (DEC-FW-03; BASE-050_030 Abschnitt 8): beide Maps
        vollstaendig. vpn-fw-load haelt waehrend Lesen und Transaktion die
        Sperre /run/retrotunnel/l2tp/slots/.lock (warten hoechstens 2 s;
@@ -1159,10 +1167,15 @@ VORGAENGER (Altkonzept):
            output loest nach geaenderter Markierung die Neuwahl des Wegs
            samt IPsec-Policy dieser Markierung aus; die Policy-Pruefung
            beim Empfang nimmt das umgeschriebene Paket an (nur
-           Transport-SAs, keine passende Policy); die innere
-           UDP-Pruefsumme ignoriert der Kernel bei NAT-T im Transport-Mode,
-           ohne NAT-T rechnet nftables sie nach; die Neuwahl je Paket
-           traegt 1.200 Sitzungen (T-LT-45). AUSWEICHWEG: je Platz eine
+           Transport-SAs, keine passende Policy; der Selektor der SA nennt
+           nur Adressen); die innere UDP-Pruefsumme ignoriert der Kernel
+           bei NAT-T im Transport-Mode, ohne NAT-T rechnet nftables sie
+           nach; die Neuwahl je Paket traegt 1.200 Sitzungen (T-LT-45).
+           NEBENWIRKUNG: charon sieht den umgeschriebenen Eingang nicht
+           als Verkehr der SA (Nutzungszeit der Policy). DPD fragt deshalb
+           im Leerlauf alle 30 s nach, und inactivity rechnet mit dem
+           Ausgang - beides unschaedlich (eine lebende Sitzung sendet
+           mindestens alle 30 s). AUSWEICHWEG: je Platz eine
            Kette mit festen Werten ueber eine Verdict-Map; scheitern
            Neuwahl oder Pruefung, gilt der Notbetrieb (BASE-030_060
            Abschnitt 5d).
@@ -1194,10 +1207,11 @@ VORGAENGER (Altkonzept):
            Verwaltungsschnittstelle antwortet auch, wenn 64 Hooks haengen.
            AUSWEICHWEG: thread-count ueber fork-limit (feste
            Konfiguration nach Laborbefund, T-LT-45).
-  E-LT-36  (neu in v1.3) "swanctl --list-sas --noblock" liefert je CHILD_SA
-           Markierung, Gegenstelle und Alter, ohne charon aufzuhalten, bei
-           1.300 SAs in wenigen Sekunden. AUSWEICHWEG: groesserer Takt des
-           Abgleichs der Plaetze (60 s).
+  E-LT-36  (neu in v1.3) Die Policies einer CHILD_SA tragen im Kernel ihre
+           Markierung und ihre Anlagezeit ("ip -s xfrm policy"); "swanctl
+           --list-sas" nennt je CHILD_SA Markierung und Kennung. Beide
+           Lesungen gelingen bei 1.300 SAs in wenigen Sekunden.
+           AUSWEICHWEG: groesserer Takt des Abgleichs der Plaetze (60 s).
 
 ================================================================================
 CHANGELOG
