@@ -2,7 +2,7 @@
 BASE-020 - L2TP/IPsec: FREERADIUS-REALISIERUNG
 ================================================================================
 DATEI: BASE-020_030_L2TP_IPSEC_RADIUS.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
         Abschnitt 6)
@@ -51,13 +51,17 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
 ================================================================================
 
   A1  FORMAT (ANF-SC-16 a)
-      User-Name muss genau dem Muster ^vpn_[a-z2-7]{16}$ entsprechen
-      (20 Zeichen, byteweise). Nichts wird gekuerzt, umgewandelt oder
-      abgeschnitten; ein Bereich (DOMAIN\, @realm) ist ein Formfehler.
-      Formwidrig -> REJECT R_AUTH_UNKNOWN_IDENTITY, OHNE Datenbankzugriff
-      (ein solcher Name kann keine Connection bezeichnen). Im Protokoll
-      steht dann nicht der gesendete Name, sondern ein Platzhalter
-      (Abschnitt 5): Wer sich vertippt, gibt dort oft sein Kennwort ein.
+      Das GANZE Feld User-Name ist genau "vpn_" und 16 Zeichen aus a-z
+      und 2-7: 20 Byte, kein weiteres Byte - auch kein Zeilenende,
+      kein Leerraum, keine Null (im Muster: Anfang und Ende des Textes,
+      nicht Anfang und Ende einer Zeile). Nichts wird gekuerzt,
+      umgewandelt oder abgeschnitten; ein Bereich (DOMAIN\, @realm) ist
+      ein Formfehler.
+      Formwidrig -> REJECT R_AUTH_UNKNOWN_IDENTITY, OHNE Lesen der
+      Zugangstabellen (ein solcher Name kann keine Connection
+      bezeichnen). Geschrieben wird allein die Protokollzeile mit dem
+      Platzhalter '-' statt des Namens (Abschnitt 5): Wer sich
+      vertippt, gibt dort oft sein Kennwort ein.
 
   A2  ANMELDELESUNG (EINE Anweisung, festgeschriebenes Lesen)
       Liefert in einer Zeile:
@@ -132,8 +136,8 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
   P3  bis P5 - EIN Aufruf der Routine "Zulassung versuchen" (Arbeitsname
       l2tp_admission_try; Name und Vertrag legt BASE-070 fest,
       ANF-AAA-07). Uebergeben: vpn_connection_id, Anmeldename und der
-      festgehaltene Stand aus A2 (op_status, fixed_ip,
-      credential_version). Die Routine
+      festgehaltene Stand aus A2 (op_status, revoked_at - nach A6 stets
+      NULL -, fixed_ip, credential_version). Die Routine
         - prueft radacct auf eine offene Zeile dieses NAS mit diesem
           Namen ODER dieser Adresse (P3),
         - erwirbt die Sperre L2TP_ADMISSION mit TTL
@@ -152,9 +156,13 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
               oder keine Antwort          bzw. _FAIL (nie eine Zusage)
       HALTER: mindestens 96 Bit aus dem kryptographischen
       Zufallsgenerator des Datenbankservers, erzeugt in der Routine und
-      als Hex-Zeichenkette zurueckgegeben. Er steht nur in der Sperre,
-      im Attribut Class der Zusage und in der Start-Meldung - nie in
-      einem Protokoll, nie im Puffer-Index, nie in radpostauth.
+      zurueckgegeben als Text aus 24 bis 32 Zeichen [0-9a-f]. Genau
+      diese Zeichen stehen als Oktette im Attribut Class (keine
+      Darstellung "0x", kein Zusatz); die Freigabe vergleicht byteweise
+      (E-AAA-02). Er steht nur in der Sperre, in Class der Zusage, in
+      den Abrechnungsmeldungen und bis zum Nachspielen im Puffer
+      (Ordner 0700) - nie in einem Protokoll, in der Statusdatei, im
+      Puffer-Index, in radacct oder radpostauth (AAA-35).
   P6  ZUSAGE (Access-Accept), Inhalt abschliessend:
         Framed-IP-Address  = fixed_ip aus A2 (ANF-PA-05; der Daemon
                              fuehrt keinen eigenen Adressvorrat)
@@ -166,9 +174,15 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
       DNS (PF-19, LT-41), kein Session- oder Idle-Timeout, keine
       Filter- oder Gruppenattribute.
 
-  Die Abbildung der Rueckgabewerte auf Gruende ist eine feste Tabelle
-  (oben); sie ist die einzige "Logik" in der Ablaufsprache von
-  FreeRADIUS (AAA-27).
+  WO ENTSCHIEDEN WIRD (AAA-27): Die Ablaufsprache von FreeRADIUS
+  ordnet die Schritte und VERGLEICHT: das Muster in A1, Stand gegen
+  Soll in A3, Treffer, Tunneltyp und Status in A4 bis A6 (Werte der
+  Anmeldelesung), die Antwort der Sonde in P2 und die Rueckgabe der
+  Routine nach der festen Tabelle oben. Sie fuehrt keinen Zustand,
+  keinen Zaehler und keine Zeitrechnung; Sperre, Wahrheit laut radacct
+  und Nachpruefung liegen in der Routine, die Laufzeit in der Sonde,
+  Reihenfolge und Grenzen des Puffers beim Pufferleser und beim
+  Prueflauf (BASE-020_050 Abschnitt 4).
 
 ================================================================================
 4) ACCOUNTING-PFAD (radacct)
@@ -179,37 +193,51 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
   Wahrheit ueber Leben und Tod einer Sitzung ist die Laufzeit (D004-E01).
   Schema und Abfrageregeln: BASE-020_050 Abschnitte 2 und 3.
 
-  JE MELDUNG (Start, Interim, Stop):
+  ENTKOPPELT (v1.2; F-G016-01, -04): JEDE Abrechnungsmeldung geht
+  zuerst in den Puffer; geschrieben wird radacct allein vom Pufferleser.
+  Einen Direktweg gibt es nicht mehr. So braucht der Annahmepfad weder
+  die Datenbank noch einen Zustand "Puffer leer?", und alle Meldungen
+  laufen durch EINE Reihenfolge (Standardmuster von FreeRADIUS:
+  Ablagemodul detail als Schreiber, ein zweiter virtueller Server als
+  Leser im selben Dienst).
+
+  ANNAHME JE MELDUNG (Start, Interim, Stop):
     M1  acctuniqueid bilden (Standardregel von FreeRADIUS: Hash ueber
         Anmeldename, Acct-Session-Id, NAS-Adresse und NAS-Port; 32
-        Zeichen [0-9a-f]) - VOR Datenbank und Puffer, damit beide
+        Zeichen [0-9a-f]) - vor dem Ablegen, damit Puffer und radacct
         dieselbe Kennung tragen (S-1, P-g).
     M2  Annahmezeit festhalten: Traegt die Meldung kein
         Event-Timestamp, wird die Empfangszeit als Event-Timestamp
-        gesetzt. Alle Zeitspalten werden daraus gebildet - auch nach
-        dem Puffer (P-h).
-    M3  Schreibweg waehlen: Ist der Puffer nicht leer, geht die Meldung
-        in den Puffer (Reihenfolge, P-c); sonst Direktweg. Direktweg
-        scheitert (Verbindung, Fehler, Zeitlimit, Schema-Stand) -> in
-        den Puffer.
-    M4  Erst wenn die Meldung dauerhaft in der Datenbank ODER im Puffer
-        steht, antwortet der AAA-Dienst dem Daemon (P-b). Eine
-        verworfene Meldung (BASE-020_050 Abschnitt 4, Grenzen) wird nach
-        der dortigen Regel beantwortet oder nicht.
+        gesetzt. Alle Zeitspalten werden daraus gebildet (P-h).
+    M3  Die Meldung in den Puffer schreiben (BASE-020_050 Abschnitt 4).
+    M4  Erst danach antwortet der AAA-Dienst dem Daemon (P-b;
+        Haltbarkeit E-AAA-08). Scheitert das Schreiben (Platte voll,
+        Rechte), antwortet er nicht; accel-ppp wiederholt die Meldung.
+
+  NACHSPIELEN JE EINTRAG (Pufferleser, Eingangsreihenfolge):
+    M5  Schema-Stand pruefen und den Eintrag nach den Abfrageregeln
+        AR-1 bis AR-7 in radacct schreiben (BASE-020_050 Abschnitt 3);
+        Fehler nach den Fehlerklassen in BASE-020_050 Abschnitt 4.
+    M6  War es eine Start-Meldung mit Class: Freigabe der Sperre (unten).
+    M7  Den Eintrag als erledigt aus dem Puffer nehmen.
+  Im Regelbetrieb liegt zwischen Annahme und Zeile weniger als eine
+  Sekunde.
 
   FREIGABE BEI ACCOUNTING-START (ANF-SC-04 b):
-    Nach dem dauerhaften Schreiben der radacct-Zeile AUF DEM DIREKTWEG,
-    im selben Verarbeitungsschritt: Aufruf der Routine "Sperre
-    freigeben" (Arbeitsname l2tp_admission_release; BASE-070) mit
-    Anmeldename und dem Class der Meldung. Die Routine loescht NUR die
-    Sperre L2TP_ADMISSION dieser Connection mit holder = Class.
-    - Kein Class oder ein fremdes Class: kein Aufruf bzw. keine Wirkung;
+    Nachdem der Pufferleser die radacct-Zeile der Start-Meldung
+    geschrieben hat, im selben Verarbeitungsschritt: Aufruf der Routine
+    "Sperre freigeben" (Arbeitsname l2tp_admission_release; BASE-070)
+    mit Anmeldename und dem Class der Meldung. Die Routine loescht NUR
+    die Sperre L2TP_ADMISSION dieser Connection mit holder = Class.
+    - Kein Class oder ein fremdes Class: keine Wirkung; die Sperre
+      laeuft ab.
+    - Kommt der Eintrag erst nach der TTL an die Reihe (Rueckstand nach
+      einer Stoerung), ist die Sperre schon abgelaufen; die Freigabe
+      bleibt ohne Wirkung. Eine neuere Sperre traegt einen anderen
+      Halter und bleibt unberuehrt. In der Zeit zwischen Ablauf und
+      Zeile tragen Sonde und Schlussriegel (BASE-070 DEC-SC-06).
+    - Scheitert die Freigabe, gilt der Eintrag trotzdem als erledigt;
       die Sperre laeuft ab.
-    - Ging die Start-Meldung in den Puffer: keine Freigabe; die Sperre
-      laeuft nach ihrer TTL ab, lange bevor nachgespielt wird. Beim
-      Nachspielen wird nie freigegeben.
-    - Scheitert die Freigabe, bleibt die Antwort an den Daemon davon
-      unberuehrt (die Zeile steht); die Sperre laeuft ab.
 
   ACCOUNTING-ON UND -OFF: beantwortet und protokolliert; KEINE Aenderung
   an radacct. Offene Zeilen nach einem Neustart des Daemons schliesst
@@ -232,6 +260,9 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
     callingstationid  die Gegenstelle (Quelladresse des Clients laut
                       Daemon), hoechstens 50 Zeichen
     authdate          Zeitpunkt der Entscheidung (Weltzeit, VR-1)
+  Der Eintrag liegt vor der Antwort und hat ein Zeitlimit von 1 s
+  (Abschnitt 6); scheitert er, bleibt die Entscheidung gleich, und das
+  Journal traegt sie.
   Die Spalte pass wird NIE genannt (Spaltenrecht; ANF-SQL-03 e): Eine
   Abfrage, die sie nennt, scheitert. Kein Halter, kein Hash, keine
   Challenge.
@@ -256,20 +287,57 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
   Details stehen im Journal und im Statusweg der Plattform, nie in der
   Reply-Message (RM-2). Kein Backend-Grund loest eine Sperre aus.
 
-  ANTWORTBUDGET je Access-Request: hoechstens 5 s bis zur Antwort.
-    Anmeldelesung (A2)      Zeitlimit 1 s
-    Sonde (P1)              Aufrufgrenze 3 s
-    Routine (P3 bis P5)     Zeitlimit 1 s
-  Erreicht wird das ueber die Sitzungswerte der Verbindung: Zeitlimit
-  fuer Verbindungsaufbau und Lesen von 1 s, innodb_lock_wait_timeout =
-  1 und ein Hoechstwert der Laufzeit je Anweisung von 1 s. Ein
-  ueberschrittenes Zeitlimit ist ein Backend-Fehler, nie eine Zusage.
-  Damit eine Antwort nicht verfaellt, wartet accel-ppp laenger als das
-  Budget (ANF-AAA-04 a).
+  ANTWORTBUDGET je Access-Request (v1.2; F-G016-02): hoechstens 7 s
+  vom Beginn der Bearbeitung bis zur Antwort - die Summe der Grenzen
+  aller Schritte auf dem Weg bis zur Antwort:
+    Verbindungsaufbau        1 s (nur wenn keine Verbindung des Pools
+                             frei ist)
+    Anmeldelesung (A2)       1 s
+    Sonde (P1)               3 s (Aufrufgrenze)
+    Routine (P3 bis P5)      1 s
+    Postauth (Abschnitt 5)   1 s
+  Erreicht wird das ueber die Werte der Verbindung (Zeitlimit fuer
+  Verbindungsaufbau und Lesen 1 s, innodb_lock_wait_timeout = 1,
+  Hoechstlaufzeit je Anweisung 1 s; E-AAA-06) und die Aufrufgrenze der
+  Sonde. Ein ueberschrittenes Zeitlimit ist ein Backend-Fehler, nie eine
+  Zusage.
+  LETZTE GRENZE: FreeRADIUS beendet eine Anfrage, die laenger als 10 s
+  besteht (Wartezeit eingeschlossen), mit einer Ablehnung
+  (max_request_time; E-AAA-06). Diese Ablehnung traegt keinen Grund
+  (Ausnahme von RM-1); das Protokoll von FreeRADIUS nennt den Abbruch.
+  RESERVE: accel-ppp wartet 12 s auf die Antwort, ohne Wiederholung
+  (ANF-AAA-04 a) - laenger als die letzte Grenze.
+  LAST (Annahme): Nach einem Neustart von accel-ppp melden sich bis zu
+  1.000 Clients binnen etwa einer Minute neu an. Eine Anmeldung kostet
+  im Regelfall unter 50 ms (eine Lesung, ein Programmaufruf, ein Aufruf
+  der Routine, ein Eintrag); 64 Bearbeiter schaffen das mit grossem
+  Abstand. Haengt die Sonde (3 s je Anmeldung), sinkt die Leistung auf
+  etwa 21 Anmeldungen je Sekunde; Anfragen, die laenger als 10 s
+  warten, enden mit Ablehnung, und der Client waehlt neu - fail-closed,
+  ohne Zusage nach Ablauf (T-AAA-65).
+
+  START OHNE DATENBANK (v1.2; F-G016-07): Die Startpruefung
+  (ExecStartPre; BASE-020_INDEX Abschnitt 5 n) unterscheidet:
+    Stand gleich dem Soll              Start
+    Stand bestimmt und ungleich, oder  KEIN Start (SCHEMA_MISMATCH)
+    unbestimmt (etwa eine laufende
+    Migration)
+    Datenbank nicht erreichbar         Start im PUFFERBETRIEB:
+                                       Anmeldungen enden mit
+                                       R_AUTH_BACKEND_SQL_DOWN,
+                                       Abrechnung geht in den Puffer,
+                                       der Pufferleser wartet
+                                       (Fehlerklasse wiederholbar)
+  So nimmt ein Dienst, der waehrend einer Datenbankstoerung neu startet
+  (Absturz, Neustart von Hand), weiter Abrechnungsmeldungen an. Die
+  Pruefung je Anfrage (A3, AR-7) bleibt: Ist die Datenbank zurueck, aber
+  im falschen Stand, wird nichts geschrieben. Beim Start der Plattform
+  aendert sich nichts: Sie startet den Dienst erst nach bestandenem
+  PRUEFEN (BASE-005_080 S-4).
 
   Recovery: Ist die Datenbank wieder erreichbar und im Soll-Stand,
-  gelingt die naechste Anmeldung ohne weiteres Zutun. Der Puffer wird
-  nachgespielt (BASE-020_050 Abschnitt 4).
+  gelingt die naechste Anmeldung ohne weiteres Zutun, und der
+  Pufferleser holt den Rueckstand auf (BASE-020_050 Abschnitt 4).
 
 ================================================================================
 7) RECHTE DES KONTOS radius (Bestaetigung von BASE-000_010 2.2;
@@ -329,7 +397,9 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
   b) CLIENTS: genau ein Client 127.0.0.1 (accel-ppp) mit dem Shared
      Secret C-1; keine Clients aus der Datenbank.
   c) MODULE: sql (Anmeldelesung, Abfrageregeln, Postauth), mschap, exec
-     (Sonde), detail (Puffer), linelog (Journal). ABGESCHALTET: files,
+     (Sonde), detail (Puffer: Schreiber), linelog (Journal); dazu der
+     Pufferleser als zweiter virtueller Server, der allein die
+     abgelegten Meldungen liest (Abschnitt 4). ABGESCHALTET: files,
      pap, chap, eap, unix, expiration, logintime, radutmp, sradutmp,
      preprocess mit hints und huntgroups.
   d) VERFAHREN: nur MS-CHAP v2 (A7).
@@ -345,13 +415,16 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
   h) PARALLELITAET: hoechstens 64 Bearbeiter und 64 Verbindungen zur
      Datenbank (Budget BASE-005_020 Abschnitt 8); Verbindungen
      mit den Sitzungswerten VR-1 bis VR-4 und den Zeitlimits aus
-     Abschnitt 6.
-  i) PROTOKOLL: je Entscheidung eine Zeile ins Journal (Ergebnis, Grund,
-     Detail, Name nur nach bestandenem A1, Gegenstelle; nie Kennwort,
-     Hash, Challenge oder Halter). Das Protokollieren von Kennwoertern
-     (auth_badpass, auth_goodpass) ist aus. Dateien unter
-     /var/log/freeradius/ nur nach der Registry von BASE-005.
-  j) ABLAUFSPRACHE: keine Entscheidungslogik in unlang (AAA-27).
+     Abschnitt 6; max_request_time 10 s.
+  i) PROTOKOLL: je Entscheidung eine Zeile ins Journal mit den Feldern
+     Ergebnis, Grund, Fehlversuch (ja/nein nach BASE-020_070 Abschnitt
+     1 - eine feste Zuordnung je Grund), Detail, Name nur nach
+     bestandenem A1, Gegenstelle; nie Kennwort, Hash, Challenge oder
+     Halter. Das Protokollieren von Kennwoertern (auth_badpass,
+     auth_goodpass) ist aus. Dateien unter /var/log/freeradius/ nur
+     nach der Registry von BASE-005.
+  j) ABLAUFSPRACHE: vergleichen und verzweigen ja; kein Zustand, kein
+     Zaehler, keine Zeitrechnung (AAA-27; Abschnitt 3 Ende).
   k) ABGRENZUNG: Der IPsec-PSK gehoert BASE-030, nicht zur Anmeldung.
 
   NEBENPFADE (MUST abgeschaltet oder leer): radgroupcheck,

@@ -2,7 +2,7 @@
 BASE-020 - ACCOUNTING: ROLLE, SCHEMA, PUFFER, AUFBEWAHRUNG
 ================================================================================
 DATEI: BASE-020_050_ACCOUNTING_ABGRENZUNG.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
         Abschnitt 6)
@@ -39,8 +39,9 @@ ZWECK:
   WireGuard erzeugt KEINE radacct-Zeilen; FreeRADIUS ist an WireGuard
   nicht beteiligt.
 
-  Die Zeile in radacct wird geschrieben vom AAA-Dienst (Konto radius,
-  Abschnitt 3), geschlossen als Geist allein vom Konto system nach den
+  Die Zeile in radacct wird geschrieben vom Pufferleser des AAA-Dienstes
+  (Konto radius, Abschnitt 3), geschlossen als Geist allein vom Konto
+  system nach den
   Regeln von BASE-070_040 (nur acctstoptime, acctsessiontime,
   acctterminatecause; ANF-SC-05 bestaetigt) und geloescht allein vom
   Aufbewahrungslauf (Abschnitt 5).
@@ -66,9 +67,9 @@ ZWECK:
   nasipaddress        VARCHAR(15), NOT NULL (eigener NAS: 127.0.0.1)
   nasportid           VARCHAR(32), NULL (Interface des Daemons; nur
                       Diagnose)
-  acctstarttime       DATETIME, NULL  \
-  acctupdatetime      DATETIME, NULL   > Weltzeit (VR-1), Zeit der
-  acctstoptime        DATETIME, NULL  /  Annahme (BASE-020_030 M2)
+  acctstarttime       DATETIME, NOT NULL \  Weltzeit (VR-1), Zeit
+  acctupdatetime      DATETIME, NULL      > der Annahme
+  acctstoptime        DATETIME, NULL     /  (BASE-020_030 M2; AR-1)
   acctsessiontime     INT UNSIGNED, NULL
   acctinputoctets     BIGINT UNSIGNED, NULL (vom Client empfangen;
                       64 Bit, AR-4)
@@ -76,8 +77,8 @@ ZWECK:
   callingstationid    VARCHAR(50), NOT NULL DEFAULT '' (Gegenstelle)
   acctterminatecause  VARCHAR(32), NOT NULL DEFAULT ''
   framedipaddress     VARCHAR(15), NOT NULL DEFAULT '' (aus der Meldung)
-  class               bleibt NULL: Der Halter wird nicht gespeichert
-                      (AAA-35)
+  class               bleibt NULL: Der Halter wird in radacct nicht
+                      gespeichert (AAA-35)
   Indizes: UNIQUE(acctuniqueid); INDEX(username, acctstoptime);
   INDEX(framedipaddress, acctstoptime); INDEX(acctstoptime). Die ersten
   beiden tragen P3 und P5 a, der dritte den Abgleich und die
@@ -109,6 +110,15 @@ ZWECK:
   AR-1  START legt die Zeile an. Existiert sie schon (eine Interim- oder
        Stop-Meldung kam zuerst), werden nur fehlende Startangaben
        ergaenzt; Zaehler nach AR-4.
+       acctstarttime (neu in v1.2; F-G016-06) wird EINMAL gesetzt, beim
+       Anlegen der Zeile, und danach nie geaendert - auch nicht durch
+       eine spaetere oder wiederholte Start-Meldung. Aus einer
+       Start-Meldung ist es deren Annahmezeit; legt eine Interim- oder
+       Stop-Meldung die Zeile an, ist es deren Annahmezeit minus
+       Acct-Session-Time (ohne diesen Wert: die Annahmezeit). Es ist nie
+       NULL und nie spaeter als die Annahmezeit. So gilt started_at des
+       Buchungsstands und das Mindestalter der Bereinigung fuer jede
+       Zeile (BASE-070_050 Abschnitt 3; BASE-070_040 G-2).
   AR-2  INTERIM legt eine fehlende Zeile an. An einer offenen Zeile:
        Zaehler nach AR-4, acctupdatetime und acctsessiontime nie kleiner
        als bisher. An einer geschlossenen Zeile: NUR die Zaehler, und nur
@@ -131,58 +141,103 @@ ZWECK:
        prueft der Dienst den Stand (SS-5) - in der Anweisung selbst oder
        unmittelbar davor auf derselben Verbindung (Migrationen laufen
        nur bei angehaltenen Diensten, SS-5 FOLGEN). Ungleich oder
-       unbestimmt: kein Schreiben; eine Abrechnungsmeldung geht in den
-       Puffer, Postauth entfaellt.
+       unbestimmt: kein Schreiben; der Eintrag bleibt im Puffer
+       (Fehlerklasse wiederholbar, Abschnitt 4), Postauth entfaellt.
+  Geschrieben werden AR-1 bis AR-7 allein vom Pufferleser
+  (BASE-020_030 Abschnitt 4).
 
 ================================================================================
 4) PUFFER BEI DATENBANKSTOERUNG (BASE-070_050 Abschnitt 8, P-a bis P-h;
    ANF-SC-04 c)
 ================================================================================
 
-  Schreiber und Leser ist FreeRADIUS selbst (Konto freerad; BASE-005
-  ANF-PF-01 d bestaetigt). Umsetzung: das Ablagemodul von FreeRADIUS
-  (detail) als Schreiber und ein Leser im selben Dienst, der in
-  Eingangsreihenfolge nachspielt.
+  AUFBAU (v1.2; F-G016-01, -04): JEDE Abrechnungsmeldung wird zuerst
+  hier abgelegt (BASE-020_030 Abschnitt 4, entkoppelt). Drei Traeger:
+    SCHREIBER    FreeRADIUS, Ablagemodul detail (Konto freerad; BASE-005
+                 ANF-PF-01 d bestaetigt); eine Datei je Stunde.
+    LESER        FreeRADIUS, ein zweiter virtueller Server
+                 ("Pufferleser"): liest die abgeschlossenen und die
+                 laufende Datei in Eingangsreihenfolge und schreibt nach
+                 AR-1 bis AR-7; ein Leser.
+    PRUEFLAUF    vpn-acct-buffer-check (Zeitgeber, alle 60 s, Konto
+                 freerad; BASE-020_INDEX Abschnitt 5): misst, verdichtet,
+                 verwirft nach den Grenzen, schreibt die Statusdatei. Er
+                 beruehrt nur Dateien, die weder geschrieben noch gelesen
+                 werden.
 
   P-a  ORT /var/lib/vpn-accounting/l2tp-acct-buffer/ (freerad:freerad
-       0700; BASE-005_040 Abschnitt 5). GRENZEN: weich 768 MiB, hart
-       1 GiB (die Haelfte von SPOOL_HARD_MAX_BYTES; die andere Haelfte
-       gehoert dem Snapshot-Spool von WireGuard), Alter 72 h.
-  P-b  Geantwortet wird erst, wenn die Meldung dauerhaft (auf der Platte
-       festgeschrieben) in der Datenbank ODER im Puffer steht.
-  P-c  REIHENFOLGE: Solange der Puffer nicht leer ist, geht JEDE neue
-       Meldung durch ihn (strenger als "je Sitzung", ohne Buchfuehrung
-       ueber Sitzungen). Ein Leser spielt in Eingangsreihenfolge nach.
-  P-d  GRENZEN:
-       - Ab der weichen Grenze werden neue Interim-Meldungen nicht mehr
-         abgelegt, aber beantwortet (eine spaetere Meldung derselben
-         Sitzung traegt die vollstaendigen Zaehler).
-       - An der harten Grenze werden auch Start- und Stop-Meldungen
-         nicht mehr angenommen und nicht beantwortet; der Daemon
-         wiederholt sie nach seinem Zeitlimit.
-       - Beim Nachspielen werden Eintraege, die aelter als 72 h sind,
-         verworfen; die Bereinigung schliesst die Zeile dann nach ihren
-         Regeln (BASE-070_040).
-       Jeder Verwurf wird gezaehlt und gemeldet, ebenso Fuellstand, Alter
-       des aeltesten Eintrags und erreichte Grenze (Meldecodes
-       ACCT_BUFFER_NOT_EMPTY, ACCT_BUFFER_INTERIM_DROPPED,
-       ACCT_BUFFER_FULL, ACCT_BUFFER_AGED_OUT) - ueber Journal und
-       Statusweg der Plattform, ohne Datenbank.
+       0700; BASE-005_040 Abschnitt 5), darin beiseite/ fuer
+       beiseitegelegte Eintraege. GRENZEN (Puffer und beiseite/
+       zusammen): weich 768 MiB, hart 1 GiB (die Haelfte von
+       SPOOL_HARD_MAX_BYTES; die andere Haelfte gehoert dem
+       Snapshot-Spool von WireGuard), Alter 72 h.
+  P-b  Geantwortet wird erst, wenn die Meldung im Puffer geschrieben ist
+       (die Datei ist geschrieben und geschlossen). Gegen einen
+       Stromausfall sichert das das Dateisystem; die letzten Sekunden
+       vor einem Ausfall koennen fehlen (E-AAA-08, mit Ausweichweg).
+  P-c  REIHENFOLGE: Ein Leser spielt alle Meldungen in Eingangsreihenfolge
+       nach - damit auch je Sitzung (BASE-070_050 P-c). Einen Direktweg
+       gibt es nicht.
+  FEHLERKLASSEN BEIM NACHSPIELEN (neu in v1.2; F-G016-01):
+       WIEDERHOLBAR: keine Verbindung, Zeitlimit, Sperrwartezeit,
+         Verklemmung, Schema-Stand ungleich oder unbestimmt. Der Eintrag
+         bleibt vorn; Pause 5 s, je Fehlschlag verdoppelt bis 60 s. Die
+         folgenden Eintraege warten - sie scheiterten genauso.
+       DAUERHAFT: jeder andere Fehler dieses Eintrags, wenn unmittelbar
+         danach Verbindung und Schema-Stand in Ordnung sind (eine kurze
+         Pruefanweisung auf derselben Verbindung). Nach drei solchen
+         Fehlschlaegen wird der Eintrag BEISEITEGELEGT (Datei in
+         beiseite/, Meldecode ACCT_BUFFER_SET_ASIDE, Zaehler), und der
+         Leser macht mit dem naechsten weiter. Ein beiseitegelegter
+         Eintrag zaehlt auf die Grenzen und das Alter und wird nach 72 h
+         verworfen. BETREIBERWEG: Ist die Ursache behoben, legt root die
+         Datei in den Puffer zurueck (Betriebsanleitung); sie wird wie
+         jeder Eintrag nachgespielt.
+       So haelt kein einzelner Eintrag die uebrigen auf. Der Reihenfolge
+       seiner Sitzung fehlt ein beiseitegelegter Eintrag; AR-1 bis AR-4
+       vertragen das (Zaehler nur nach oben, Abschluss nach AR-3).
+  P-d  GRENZEN (der Prueflauf, nicht der Schreiber):
+       - Ueber der weichen Grenze entfernt er Interim-Meldungen, die eine
+         spaetere Meldung derselben Sitzung ersetzt (sie traegt die
+         vollstaendigen Zaehler; VERDICHTUNG, verlustfrei fuer die
+         Buchung; ACCT_BUFFER_INTERIM_DROPPED).
+       - Bleibt die harte Grenze ueberschritten, entfernt er die
+         aeltesten Eintraege, Interim-Meldungen vor Start- und
+         Stop-Meldungen (ACCT_BUFFER_FULL).
+       - Eintraege, die aelter als 72 h sind, entfernt er
+         (ACCT_BUFFER_AGED_OUT); die Bereinigung schliesst die Zeile dann
+         nach ihren Regeln (BASE-070_040).
+       Zwischen zwei Laeufen kann der Puffer eine Grenze um hoechstens
+       die Meldungen eines Takts ueberschreiten; SPOOL_HARD_MAX_BYTES
+       (2 GiB) liegt weit darueber. Jeder Verwurf wird gezaehlt und
+       gemeldet, ebenso Fuellstand, Alter des aeltesten Eintrags und
+       erreichte Grenze (Meldecode ACCT_BUFFER_NOT_EMPTY, wenn ein
+       Eintrag aelter als 60 s ist) - ueber die Statusdatei und das
+       Journal, ohne Datenbank.
   P-e  Der Puffer enthaelt keine Kennwoerter (Abrechnungsmeldungen
-       tragen keine) und keinen Halter: Class wird vor dem Ablegen
-       entfernt.
+       tragen keine). Er enthaelt Class (den Halter), weil der Leser mit
+       ihm die Sperre freigibt; der Ordner ist nur fuer freerad und root
+       lesbar, und der Halter erscheint in keiner Ausgabe des Prueflaufs
+       (AAA-35).
   P-f  Nachgespielt wird mit den Regeln aus Abschnitt 3 (AR-4).
   P-g  PUFFERAUSKUNFT ohne Datenbank: Das Verzeichnis (Dateien, Groesse,
        Zeitstempel) und in jedem Eintrag die Abrechnungskennung
-       (acctuniqueid) sind fuer root lesbar. Der L2TP-Abgleich bildet
+       (acctuniqueid) sind fuer root lesbar; der L2TP-Abgleich bildet
        daraus /run/retrotunnel/session/buffer-index (BASE-070_040 G-8 a).
+       Fuellstand, Alter, Zaehler und die Zahl beiseitegelegter Eintraege
+       stehen in der Statusdatei /run/retrotunnel/aaa/buffer-status
+       (fuer alle lesbar, ohne Kennungen und ohne Halter).
   P-h  Die Zeitspalten tragen die Annahmezeit (BASE-020_030 M2), nicht
        die Zeit des Nachspielens.
-  NACHSPIELEN: mit Pruefung des Schema-Stands (AR-7); scheitert ein
-  Eintrag, bleibt er im Puffer und wird nach einer Pause wiederholt. Beim
-  Nachspielen wird nie eine Sperre freigegeben (BASE-020_030
-  Abschnitt 4). Ein Anhalten des Dienstes laesst den Puffer auf der
-  Platte; nach dem Start geht es weiter.
+  Ein Anhalten des Dienstes laesst den Puffer auf der Platte; nach dem
+  Start geht es weiter - auch ohne Datenbank (Pufferbetrieb,
+  BASE-020_030 Abschnitt 6).
+  LAST (Annahme): 1.000 Sitzungen mit Interim 60 s ergeben etwa 17
+  Meldungen je Sekunde, ein Eintrag etwa 1 KiB. Ohne Verdichtung waechst
+  der Puffer in einer Stoerung um etwa 1,4 GiB je Tag; die Verdichtung
+  haelt je Sitzung hoechstens die letzte Interim-Meldung samt Start und
+  Stop, sodass der Puffer selbst nach 72 h im Bereich weniger MiB bleibt,
+  solange nicht sehr viele Sitzungen wechseln.
   LAENGSTE VERWEILDAUER: 72 h. Sie ist kleiner als die kleinste
   zulaessige vpn_l2tp_late_acct_window_days (7 Tage; Regel K-e von
   BASE-090).
@@ -199,10 +254,20 @@ ZWECK:
                gesetzt; BASE-070_050 A-5). Eine offene Zeile wird nie
                geloescht. Der Buchungsstand wird nur zusammen mit seiner
                Zeile oder nach ihr geloescht.
+  MENGE (neu in v1.2; F-G016-21): Jeder Versuch ist ein Eintrag; wer
+  den gemeinsamen IPsec-PSK kennt, kann viele Versuche erzeugen.
+  Deshalb loescht der Aufbewahrungslauf radpostauth zusaetzlich nach
+  Menge: Ueber 2.000.000 Zeilen gehen die aeltesten zuerst (Vorschlag;
+  ANF-AAA-05). Die Rate begrenzen MOD-005 (Sperren) und die Firewall
+  (BASE-050); BASE-020 begrenzt sie nicht selbst.
   Die Werte werden als Keys angemeldet (ANF-AAA-06); bis dahin gelten
   die Vorschlaege. Grund der Dauer: radpostauth traegt Quelladressen
-  (personenbezogen) und dient der kurzfristigen Fehlersuche und den
-  Sperren; radacct belegt Verbrauch.
+  (personenbezogen) jedes Versuchs und dient der kurzfristigen
+  Fehlersuche und den Sperren. radacct belegt Verbrauch; seine
+  Gegenstelle (callingstationid) ist die Gegenstelle der Episode
+  (BASE-070_020) und der Nachweis einer Verbindung bei einer
+  Missbrauchsmeldung - deshalb haelt radacct sie 180 Tage, aber nur fuer
+  zustande gekommene Sitzungen.
   KONSISTENZ: Die Aufbewahrung von radacct ist GROESSER als
   vpn_l2tp_late_acct_window_days (Vorschlag 35, Grenzen 7..400). Sonst
   legte eine spaete Meldung zu einer schon geloeschten Zeile diese neu

@@ -2,7 +2,7 @@
 BASE-020 - WIREGUARD-ADMISSION (abweichendes Zugangsmodell)
 ================================================================================
 DATEI: BASE-020_040_WIREGUARD_ADMISSION.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
         Abschnitt 6)
@@ -44,8 +44,13 @@ ZWECK:
     op_status ACTIVE oder RESTRICTED ist, revoked_at NULL ist und die
     Auth-Zeile genau diesen Schluessel traegt. Geprueft wird VOR dem
     Eintragen (vpn-policy-apply mit der Gate-Sequenz, BASE-040_030
-    Abschnitt 3) und in JEDEM Zyklus des Controllers (Admission-
-    Waechter C3). Das System entscheidet vorab, nicht beim Handshake.
+    Abschnitt 3), bei JEDEM Zustandswechsel der Connection (BASE-080
+    ruft den WG-Treiber bei jedem Uebergang; BASE-040_030 Abschnitt 5,
+    DEC-WT-01), zu Beginn jeder Episode (Admission-Waechter B2,
+    BASE-040_050 Abschnitt 3) und im Abgleich (BASE-040_030 Abschnitt
+    6). Einen eigenen Pruefschritt je Zyklus hat der Controller nicht
+    (F-G016-09); ein Wechsel ohne Auftrag faellt spaetestens im
+    Abgleich auf. Das System entscheidet vorab, nicht beim Handshake.
 
   Schritt 3 NACHWEIS: der kryptographische Handshake; er gelingt nur mit
     dem Schluessel eines eingetragenen Peers.
@@ -53,7 +58,11 @@ ZWECK:
   Schritt 4 SIMUSE: WireGuard laesst je Peer technisch nur einen
     Endpunkt zu (BASE-070 DEC-SC-06, Schicht 4). Ein Endpunktwechsel
     (Fall A) ist kein neuer Beginn und kein Ablehnungsfall; er wird nach
-    SV-3 gemeldet.
+    SV-3 gemeldet. VORBEHALT (F-G016-08): Teilen zwei Geraete denselben
+    Schluessel, ist das von einem Endpunktwechsel nicht zu
+    unterscheiden; das juengere verdraengt den Endpunkt des aelteren
+    (D004 R3). "Keine Uebernahme" (AAA-04) gilt fuer WireGuard deshalb
+    nur im Sinn von "hoechstens ein Endpunkt".
 
   Schritt 5 SPERRE: fuer die Zulassung keine. Den Mutex
     WG_ACTIVITY_START nimmt der Controller nur fuer die Meldung des
@@ -63,7 +72,7 @@ ZWECK:
   Schritt 6 ZUSAGE: Der Peer ist eingetragen.
 
   DATENBANK NICHT ERREICHBAR BEIM EINTRAGEN: Es wird nichts eingetragen
-  (vpn-policy-apply endet mit TEMPFAIL ohne Kernel-Aenderung).
+  (vpn-policy-apply endet mit TEMPFAIL_DB ohne Kernel-Aenderung).
 
   SPERRUNG BEI EINGETRAGENEM PEER: Wechselt op_status nach DISABLED
   (T-04, T-07 u. a.), entfernt vpn-policy-apply den Peer (Hard-Cut =
@@ -80,23 +89,25 @@ ZWECK:
   deshalb auf Dienstebene hergestellt:
     - Bei Datenbankstoerung bleiben die Peers zunaechst eingetragen.
     - Es wird nichts hinzugefuegt, entfernt oder umgepolict.
-    - Dauert die Stoerung KUMULIERT laenger als
-      wg_failclosed_grace_seconds, wird awg0 gestoppt
+    - ERREICHT die kumulierte Stoerzeit wg_failclosed_grace_seconds
+      (g >= Grenze, BASE-040_060 Abschnitt 3), wird awg0 gestoppt
       (awg-quick@awg0): Alle WireGuard-Verbindungen enden.
     - Nach stabiler Rueckkehr der Datenbank wird awg0 gestartet und aus
       SQL neu abgeglichen; die Clients verbinden sich von selbst neu.
   Stop und Start betreffen nur WireGuard; L2TP arbeitet unveraendert
   (BASE-005_080 Abschnitt 8). Die Pruefung der Datenbank und den
   Automaten fuehrt der Controller (BASE-040_050 C5; BASE-040_060
-  Abschnitte 2 und 3). Diese Kulanzzeit ist die einzige benannte
-  Ausnahme vom sofortigen Fail-Closed (BASE-020_020 Abschnitt 4).
+  Abschnitte 2 und 3). Diese Kulanzzeit ist eine der zwei benannten
+  Ausnahmen vom sofortigen Fail-Closed; die andere ist der Fortbestand
+  laufender L2TP-Sitzungen (BASE-020_020 Abschnitt 4).
 
   VERTRAG (Klauseln WG-GRACE-01..05; Wortlaut der v1.0 im Changelog
   v2.1.3, hier nachgezogen und an D004 angepasst):
   WG-GRACE-01  VERBRAUCH GEHT NICHT VERLOREN. Die Zaehler des Kernels
-               laufen weiter; vor einem Stop legt der Controller einen
-               Schnappschuss im Spool ab
-               (/var/lib/vpn-accounting/wg-snapshot/); nach der Rueckkehr
+               laufen weiter; bei jedem Entfernen des Interfaces legt
+               der PreDown-Hook vpn-wg-snapshot einen Schnappschuss im
+               Spool ab (/var/lib/vpn-accounting/wg-snapshot/, mit
+               fsync; BASE-040_060 Abschnitt 5); nach der Rueckkehr
                bucht ein Buchungslauf alles nach, Schnappschuesse zuerst
                (D004 P-02; BASE-040_060 Abschnitt 5). ERSETZT den
                RAM-Puffer der v1.0 und den Key
@@ -104,7 +115,7 @@ ZWECK:
                P-02).
   WG-GRACE-02  KEIN POLICY-WECHSEL WAEHREND DER STOERUNG. Das Peer-Set
                ist eingefroren; vpn-policy-apply endet ohne Datenbank
-               mit TEMPFAIL ohne Kernel-Aenderung (kein "Apply aus
+               mit TEMPFAIL_DB ohne Kernel-Aenderung (kein "Apply aus
                Zwischenspeicher"). Aktionen im Panel scheitern mit
                eindeutiger Meldung und werden NICHT vorgemerkt.
                Zeitgesteuerte Entscheidungen (Ablauf, Quota, Fristen)
@@ -115,8 +126,8 @@ ZWECK:
                Datenbank. Gestartet wird awg0 nach einem Stop erst nach
                wg_recovery_min_stable_seconds Stabilitaet. Das schliesst
                das Umgehen durch eine flatternde Datenbank.
-  WG-GRACE-04  WARNUNG IN DREI STUFEN, OHNE DATENBANK: Stufe 1 nach
-               wg_grace_warn_seconds, Stufe 2 nach
+  WG-GRACE-04  WARNUNG IN DREI STUFEN, OHNE DATENBANK: Stufe 1 ab
+               wg_grace_warn_seconds, Stufe 2 ab
                wg_grace_alert_seconds, Stufe 3 beim Stop; Entwarnung bei
                Rueckkehr. Der Weg haengt nicht an der Datenbank
                (BASE-040_060 Abschnitt 6).
@@ -129,13 +140,18 @@ ZWECK:
                Verwaltung. Der Stop ist keine Policy-Aktion und
                widerspricht WG-GRACE-02 nicht.
 
-  KEYS (Heimat BASE-090_060; Vorschlag | Grenzen):
+  KEYS (Heimat BASE-090_060; Vorschlag | Grenzen heute):
     wg_failclosed_grace_seconds     300 | 60..900
     wg_grace_warn_seconds            30 | 10..899
     wg_grace_alert_seconds          240 | 11..899
     wg_grace_reset_stable_seconds   600 | 120..3600
     wg_recovery_min_stable_seconds   30 | 10..600
   Reihenfolge: warn < alert < failclosed (BASE-090 WK-d, WK-e).
+  OBERGRENZE BIS ZUR ENTSCHEIDUNG DES BETREIBERS (OPEN-AAA-01): 300 s
+  fuer wg_failclosed_grace_seconds, also 60..300 (und warn, alert
+  darunter); beantragt bei BASE-090 (ANF-AAA-06). Der Key ist LIVE und
+  von der Verwaltung zur Laufzeit einstellbar; die Obergrenze des
+  Katalogs ist die Grenze dessen, was sie einstellen kann.
 
   RESTRISIKO UND SEINE BEWERTUNG (BF-0061, Anteil BASE-020):
     Ein Peer KANN waehrend der Kulanzzeit:
@@ -154,18 +170,31 @@ ZWECK:
     (Sperrung durch die Verwaltung, faellige Frist, erschoepfte Quota),
     oder eine kurz vor dem Ausfall festgeschriebene Sperrung, deren
     Herstellung noch aussteht (der Auftrag bleibt im Auftragsbuch und
-    wirkt nach der Rueckkehr). OBERGRENZE: wg_failclosed_grace_seconds
-    (Vorschlag 300 s, hoechstens 900 s). SOFORTMITTEL: Stop von Hand
-    (WG-GRACE-05).
+    wirkt nach der Rueckkehr).
+    OBERGRENZE (praezisiert in v1.2; F-G016-23): wg_failclosed_grace_
+    seconds bei laufendem Controller, gemessen in seinem Takt; der
+    Vorschlag und bis zur Entscheidung des Betreibers die Obergrenze
+    sind 300 s. Faellt der Controller aus, gilt BASE-040_060 Abschnitt
+    7: hoechstens etwa fuenf Neustarts (je hoechstens Watchdog 30 s und
+    RestartSec), danach stoppt vpn-wg-failclosed awg0. Startet der
+    Controller waehrend der Stoerung neu, gilt der Notwert des Katalogs
+    (300 s; BASE-090 DEC-ST-06) - ein hoeherer Wert gilt also nur,
+    solange der Controller ununterbrochen laeuft.
+    SOFORTMITTEL: der Stop von Hand fuer alle (WG-GRACE-05) oder, fuer
+    einen einzelnen Peer, sein Entfernen von Hand ueber den Notzugang
+    rtmgmt0 (awg set awg0 peer <Schluessel> remove). Nach der Rueckkehr
+    traegt der Abgleich einen solchen Peer wieder ein, solange SQL ihn
+    verlangt; die Verwaltung sperrt die Connection dann regulaer.
     BEWERTUNG DES HAUPTARCHITEKTEN (zur unabhaengigen Pruefung
-    vorgelegt): Die Ausnahme ist benannt (Abschnitt 3 und BASE-020_020
+    vorgelegt; vom Pruefer der Runde 1 fuer 300 s bestaetigt, Restkern
+    MINOR): Die Ausnahme ist benannt (Abschnitt 3 und BASE-020_020
     Abschnitt 4), begrenzt, gemeldet und jederzeit von Hand beendbar.
     Gedeckt ist sie von der Betreiberentscheidung vom 2026-04-18 (fuenf
-    Minuten Kulanz, dann Dienst-Stop) fuer den Vorschlag von 300 s.
-    Werte ueber 300 s erweitern das Fenster ueber das Entschiedene
-    hinaus; die Obergrenze 900 s stammt aus BASE-090, nicht aus der
-    Betreiberentscheidung. Ob sie dort bleibt, ist eine Frage an den
-    Betreiber (Abschnitt 9 des INDEX, OPEN-AAA-01).
+    Minuten Kulanz, dann Dienst-Stop) fuer 300 s. Werte darueber
+    erweiterten das Fenster ueber das Entschiedene hinaus; die
+    Obergrenze 900 s stammt aus BASE-090, nicht aus der
+    Betreiberentscheidung. Die Frage an den Betreiber steht als
+    OPEN-AAA-01 im INDEX Abschnitt 9; bis zu seiner Antwort gilt 300 s.
 
   ERFUELLUNG (Zuordnung zur Mechanik): BASE-040_060 Abschnitt 8.
 
@@ -193,8 +222,9 @@ ZWECK:
       KEY_ROTATED und einem Auftrag an vpn-policy-apply.
     - vpn-policy-apply entfernt den alten Peer (Hard-Cut, Grund
       AUTH_KEY_ROTATED) und traegt den neuen ueber die Gate-Sequenz ein.
-      Das Ende der laufenden Episode meldet der Controller nach SV-2 mit
-      dem Grund AUTH_KEY_ROTATED (BASE-070_020 Abschnitt 6).
+      Das Ende der laufenden Episode meldet dabei der WG-Treiber nach
+      SV-2 mit dem Grund AUTH_KEY_ROTATED (BASE-040_050 Abschnitt 3;
+      BASE-070_020 Abschnitt 6).
     - Der Client erhaelt das neue Profil (BASE-110); der naechste
       Handshake mit dem neuen Schluessel beginnt eine neue Episode.
   NICHT ERLAUBT: Wechsel in derselben Episode, Ueberlappung zweier

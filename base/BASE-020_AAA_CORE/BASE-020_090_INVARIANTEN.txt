@@ -2,7 +2,7 @@
 BASE-020 - INVARIANTEN (MUST)
 ================================================================================
 DATEI: BASE-020_090_INVARIANTEN.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
         Abschnitt 6)
@@ -26,13 +26,17 @@ AAA-32 bis AAA-42 sind neu in v1.1.
   AAA-03  Fail-Closed: keine Zusage ohne lesbare Datenbank im
           Soll-Schema-Stand. Jeder Fehler und jedes Zeitlimit eines
           Schrittes fuehrt zur Ablehnung mit Backend-Grund, nie zur
-          Zusage. Einzige benannte Ausnahme ist die WireGuard-Kulanzzeit
-          (AAA-29).
+          Zusage. Fuer BESTEHENDE Verbindungen gibt es genau zwei
+          benannte Ausnahmen: die Kulanzzeit bei WireGuard (befristet,
+          AAA-29) und den Fortbestand laufender L2TP-Sitzungen
+          (unbefristet, LT-39; BASE-020_020 Abschnitt 4).
   AAA-04  SimUse=1 je Connection: hoechstens eine Laufzeitsitzung, keine
           Uebernahme - im Regelpfad durch Ablehnung (R_SIMUSE_ACTIVE,
           R_SIMUSE_GUARD_BUSY), im Ausnahmefall durch den Schlussriegel
           im Daemon (single-session=deny; BASE-070 DEC-SC-06,
-          ANF-AAA-04 b).
+          ANF-AAA-04 b). Fuer WireGuard heisst das "hoechstens ein
+          Endpunkt je Peer"; zwei Geraete mit demselben Schluessel sind
+          von einem Endpunktwechsel nicht zu unterscheiden (D004 R3).
   AAA-05  Keine SimUse-Ablehnung ohne vorherige Sonde (P1 vor P3).
           UNKNOWN schliesst nichts und entbindet nicht von P3 bis P5.
   AAA-06  (neu gefasst; ersetzt "kein ACCEPT ohne INSERT in
@@ -70,18 +74,20 @@ AAA-32 bis AAA-42 sind neu in v1.1.
           Anmeldelesung, Class = Halter und die Werte von MSCHAPv2 -
           sonst nichts (kein Adressvorrat, kein DNS, kein Interim-
           Abstand, keine Zeitlimits).
-  AAA-13  Die Sperre wird bei Accounting-Start freigegeben, nachdem die
-          radacct-Zeile auf dem Direktweg dauerhaft geschrieben ist -
-          ueber die Routine und nur mit holder = Class der Meldung. Ohne
-          Class, mit fremdem Class und beim Nachspielen aus dem Puffer:
-          keine Freigabe.
+  AAA-13  Die Sperre gibt der Pufferleser frei, nachdem er die radacct-
+          Zeile der Start-Meldung geschrieben hat - ueber die Routine und
+          nur mit holder = Class der Meldung. Ohne Class oder mit fremdem
+          Class: keine Freigabe. Eine Freigabe nach Ablauf der TTL bleibt
+          ohne Wirkung; eine neuere Sperre bleibt unberuehrt.
   AAA-14  Bleibt Accounting-Start aus oder scheitert die Freigabe, laeuft
           die Sperre nach ihrer TTL ab. Kein dauerhaftes Aussperren, keine
           Verwaltungshandlung "Sperre loeschen" (SC-20).
   AAA-15  radpostauth erhaelt je Zugangsversuch (ACCEPT und REJECT) eine
-          Zeile. Die Spalte pass wird nie genannt; ein formwidriger Name
-          wird als '-' abgelegt. Kein Kennwort, Hash, Halter oder keine
-          Challenge in einem Protokoll.
+          Zeile, solange die Datenbank im Soll-Stand erreichbar ist und
+          der Eintrag in seinem Zeitlimit gelingt; sonst steht die
+          Entscheidung im Journal. Die Spalte pass wird nie genannt; ein
+          formwidriger Name wird als '-' abgelegt. Kein Kennwort, Hash,
+          Halter oder keine Challenge in einem Protokoll.
   AAA-16  Eine gefundene Connection mit tunnel_type <> L2TP_IPSEC wird mit
           R_AUTH_TUNNEL_TYPE_MISMATCH abgewiesen.
 
@@ -95,7 +101,9 @@ AAA-32 bis AAA-42 sind neu in v1.1.
           wird allein durch das System (vpn-policy-apply mit
           Gate-Sequenz); eingetragen nur bei lesbarer Datenbank und
           erfuelltem Status (ACTIVE oder RESTRICTED, nicht widerrufen,
-          Auth-Zeile mit genau diesem Schluessel).
+          Auth-Zeile mit genau diesem Schluessel). Geprueft wird vor dem
+          Eintragen, bei jedem Zustandswechsel, zu Beginn jeder Episode
+          und im Abgleich.
   AAA-19  Ein Handshake ist kein Zugangsversuch. Der erste nach
           Inaktivitaet beginnt eine Episode, die der Controller nach SV-1
           meldet.
@@ -115,10 +123,12 @@ AAA-32 bis AAA-42 sind neu in v1.1.
           Eine offene Zeile mit dem Namen ODER der Adresse der Connection
           fuehrt zur Ablehnung (P3, P5 a). Das Fehlen einer Zeile allein
           belegt nie "keine Nutzung" (dafuer Sonde und Schlussriegel).
-  AAA-24  (neu gefasst) Eine Abrechnungsmeldung wird erst beantwortet,
-          wenn sie dauerhaft in der Datenbank oder im Puffer steht (P-b).
-          Verworfen wird nur an den Grenzen aus BASE-020_050 Abschnitt 4,
-          gezaehlt und gemeldet.
+  AAA-24  Jede Abrechnungsmeldung wird erst beantwortet, wenn sie im
+          Puffer geschrieben ist (P-b; Haltbarkeit E-AAA-08). Verworfen
+          wird nur an den Grenzen und nach dem Alter aus BASE-020_050
+          Abschnitt 4 - gezaehlt und gemeldet; beiseitegelegt wird nur
+          ein dauerhaft scheiternder Eintrag, ebenfalls gezaehlt und
+          gemeldet.
 
 ================================================================================
 5) OWNER-GRENZEN
@@ -130,21 +140,23 @@ AAA-32 bis AAA-42 sind neu in v1.1.
           auf Gruende ab.
   AAA-26  BASE-020 beschreibt WireGuard nur als Vertrag; die Realisierung
           lebt in BASE-040.
-  AAA-27  Keine Entscheidungslogik in der Ablaufsprache von FreeRADIUS:
-          Sie ordnet die Schritte und bildet Rueckgaben nach Tabelle auf
-          Gruende ab. Entscheidungen mit Datenbezug treffen
-          Anmeldelesung, Routine und Sonde; kein Zeitvergleich, kein
-          Zaehler, kein Zustand in der Ablaufsprache.
+  AAA-27  Die Ablaufsprache von FreeRADIUS ordnet die Schritte,
+          vergleicht und verzweigt (Muster, Stand gegen Soll, Status,
+          Rueckgaben und Fehlerklassen nach fester Tabelle). Sie fuehrt
+          keinen Zustand, keinen Zaehler und keine Zeitrechnung; diese
+          liegen bei Routine, Sonde, Pufferleser und Prueflauf.
   AAA-28  Die Standard-Nebenpfade sind abgeschaltet oder leer:
           Gruppentabellen, huntgroups, das Simultaneous-Use von
           FreeRADIUS, checkrad, radutmp, die Abfragen zu Accounting-On
           und -Off, Clients aus der Datenbank.
-  AAA-29  WireGuard-Kulanzzeit: einzige benannte Ausnahme vom sofortigen
-          Fail-Closed. Waehrend der Stoerung keine Peer- und keine
-          Policy-Aenderung; nach kumuliert wg_failclosed_grace_seconds
-          wird awg0 gestoppt; Ruecksetzen nur nach Stabilitaet; Warnung
-          in drei Stufen ohne Datenbank; Stop von Hand jederzeit. Das
-          Restrisiko ist benannt (BASE-020_040 Abschnitt 3).
+  AAA-29  WireGuard-Kulanzzeit, befristete Ausnahme fuer bestehende
+          Peers: waehrend der Stoerung keine Peer- und keine
+          Policy-Aenderung; erreicht die kumulierte Stoerzeit
+          wg_failclosed_grace_seconds (bis zur Entscheidung des
+          Betreibers hoechstens 300 s), wird awg0 gestoppt; Ruecksetzen
+          nur nach Stabilitaet; Warnung in drei Stufen ohne Datenbank;
+          Stop von Hand jederzeit. Restrisiko und Obergrenze bei Ausfall
+          des Controllers sind benannt (BASE-020_040 Abschnitt 3).
   AAA-30  Ein WireGuard-Schluesselwechsel erzwingt eine neue
           Episodengrenze: kein Wechsel in der Episode, keine zwei Peers
           zugleich, runtime_ref je Episode stabil, Ende-Grund
@@ -164,9 +176,11 @@ AAA-32 bis AAA-42 sind neu in v1.1.
 7) NEU IN v1.1
 ================================================================================
 
-  AAA-32  Der Anmeldename wird vor jeder Suche gegen das Format
-          vpn_[a-z2-7]{16} geprueft, ohne Kuerzen und ohne Umwandlung.
-          Formwidrig -> R_AUTH_UNKNOWN_IDENTITY ohne Datenbankzugriff
+  AAA-32  Der Anmeldename wird vor jeder Suche gegen das Format geprueft:
+          das ganze Feld genau vpn_ und 16 Zeichen aus a-z und 2-7, kein
+          weiteres Byte; ohne Kuerzen und ohne Umwandlung. Formwidrig ->
+          R_AUTH_UNKNOWN_IDENTITY ohne Lesen der Zugangstabellen;
+          geschrieben wird allein die Protokollzeile mit dem Platzhalter
           (ANF-SC-16 a).
   AAA-33  EINE LESUNG: NT-Hash, Zulassungsstand (op_status, revoked_at,
           fixed_ip, credential_version) und Schema-Stand stammen aus
@@ -174,27 +188,39 @@ AAA-32 bis AAA-42 sind neu in v1.1.
           festgehaltenen Stand (ANF-SC-04 a).
   AAA-34  Schema-Stand in jeder Abfrageart: ungleich oder unbestimmt ->
           Anmeldung R_AUTH_BACKEND_SQL_FAIL (Detail SCHEMA_MISMATCH), nie
-          R_AUTH_UNKNOWN_IDENTITY; Accounting schreibt nicht in die
-          Datenbank (Puffer), Postauth schreibt nicht. Der Dienst startet
-          nur bei gleichem Stand (ExecStartPre).
+          R_AUTH_UNKNOWN_IDENTITY; der Pufferleser schreibt nicht
+          (Eintrag bleibt), Postauth schreibt nicht. Beim Start: Stand
+          gleich -> Start; bestimmt und ungleich oder unbestimmt -> kein
+          Start; Datenbank nicht erreichbar -> Start im Pufferbetrieb.
   AAA-35  Der Halter ist je Versuch ein frischer Wert von mindestens 96 Bit
-          aus einem kryptographischen Zufallsgenerator. Er steht nur in
-          der Sperre, im Class der Zusage und in der Start-Meldung - nie
-          in einem Protokoll, im Puffer oder in radacct.
+          aus einem kryptographischen Zufallsgenerator, als 24 bis 32
+          Zeichen [0-9a-f]. Er steht nur in der Sperre, in Class der
+          Zusage, in den Abrechnungsmeldungen und bis zum Nachspielen im
+          Puffer - nie in einem Protokoll, in der Statusdatei, im
+          Puffer-Index, in radacct oder radpostauth.
   AAA-36  Abrechnungsabfragen senken nie einen Zaehler; Zaehler haben
           64 Bit. Eine Interim-Meldung legt eine fehlende Zeile an und
           oeffnet keine geschlossene. An einer geschlossenen Zeile aendern
           sich nur die Zaehler nach oben - ausser eine echte Stop-Meldung
-          ersetzt den Abschluss der Bereinigung (AR-1 bis AR-4).
-  AAA-37  Puffer: Solange er nicht leer ist, geht jede Meldung durch ihn;
-          Nachspielen in Eingangsreihenfolge; Zeitspalten mit der
-          Annahmezeit; keine Kennwoerter, kein Halter; Auskunft ohne
-          Datenbank; laengste Verweildauer 72 h (P-a bis P-h).
+          ersetzt den Abschluss der Bereinigung. acctstarttime wird beim
+          Anlegen einmal gesetzt, ist nie NULL und aendert sich danach
+          nicht (AR-1 bis AR-4).
+  AAA-37  Puffer: Jede Abrechnungsmeldung geht zuerst in den Puffer; ein
+          Pufferleser spielt in Eingangsreihenfolge nach. Ein dauerhaft
+          scheiternder Eintrag wird nach drei Fehlschlaegen
+          beiseitegelegt und haelt die uebrigen nicht auf; ein
+          wiederholbarer Fehler haelt alle an. Die Grenzen setzt der
+          Prueflauf durch (Verdichtung, dann aelteste zuerst, Alter
+          72 h). Zeitspalten mit der Annahmezeit; keine Kennwoerter;
+          Auskunft ohne Datenbank (P-a bis P-h).
   AAA-38  Jede Datenbankverbindung des AAA-Dienstes laeuft mit Weltzeit,
           READ-COMMITTED, strengem Modus und utf8mb4 (VR-1 bis VR-4) und
           mit den Zeitlimits des Antwortbudgets.
-  AAA-39  Jede Access-Request erhaelt eine Antwort innerhalb des
-          Antwortbudgets (5 s); kein Schritt wartet unbegrenzt.
+  AAA-39  Jeder Schritt des Anmeldepfads hat ein Zeitlimit; ihre Summe
+          (Antwortbudget 7 s, mit Verbindungsaufbau und Postauth) liegt
+          unter der letzten Grenze von FreeRADIUS (10 s, Ablehnung) und
+          diese unter dem Zeitlimit von accel-ppp (12 s). Kein Schritt
+          wartet unbegrenzt.
   AAA-40  FreeRADIUS lauscht nur auf 127.0.0.1:1812 und 1813 und kennt
           genau einen Client (127.0.0.1, accel-ppp). Shared Secret und
           Zugangsdatei des Kontos radius liegen mit den Rechten des
@@ -203,7 +229,8 @@ AAA-32 bis AAA-42 sind neu in v1.1.
           Notfall-Konten im AAA; Notzugang (rtmgmt0, SSH) und Konsole
           funktionieren ohne FreeRADIUS und ohne Datenbank (BF-0011).
   AAA-42  radpostauth und radacct loescht allein der Aufbewahrungslauf
-          (MOD-007) nach den Fristen aus BASE-020_050 Abschnitt 5; eine
+          (MOD-007) nach den Fristen und der Mengengrenze aus
+          BASE-020_050 Abschnitt 5; eine
           offene radacct-Zeile und eine Zeile mit offenem Buchungsstand
           nie.
 
