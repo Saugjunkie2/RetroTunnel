@@ -2,7 +2,7 @@
 BASE-010 - WEB_CUSTOMERS (Panel-Account Schema)
 ================================================================================
 DATEI: BASE-010_010_WEB_CUSTOMERS.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
         Abschnitt 6)
@@ -78,12 +78,14 @@ VORGAENGER:
   CI-01  email ist eindeutig - in byteweisem Vergleich der Normalform
          (BASE-000_010 KO-2). -> INV-33
   CI-01a EMAIL-NORMALFORM: Die Anwendung bringt die Eingabe VOR dem
-         Speichern und vor jeder Suche in die Normalform:
-         Kleinbuchstaben, ohne fuehrenden und nachfolgenden Leerraum,
-         Domain in Punycode. Plus-Aliase (user+tag@example.com) bleiben
-         eigene Adressen. Keine Abfrage wandelt beim Vergleich um (kein
-         LOWER, kein COLLATE; BASE-000_010 KO-3). Einzelheiten der
-         Eingabe: BASE-110. -> INV-96
+         Speichern und vor jeder Suche in die Normalform: Unicode-
+         Normalform NFC, dann Kleinbuchstaben nach Unicode ohne
+         Sprachregeln, ohne fuehrenden und nachfolgenden Leerraum,
+         Domain in Punycode (NFC neu in v1.3; F-G014-18). Plus-Aliase
+         (user+tag@example.com) bleiben eigene Adressen. Keine Abfrage
+         wandelt beim Vergleich um (kein LOWER, kein COLLATE;
+         BASE-000_010 KO-3). Einzelheiten der Eingabe: BASE-110
+         (ANF-ID-05 f). -> INV-96
   CI-02  email_verified_at ist monoton: einmal gesetzt, nie zurueck auf
          NULL. "Unverify" gibt es nicht. -> INV-34
   CI-03  status=ACTIVE setzt email_verified_at IS NOT NULL voraus.
@@ -139,13 +141,28 @@ VORGAENGER:
   Bestaetigung der neuen Adresse (MOD-001); bis das entschieden ist,
   gibt es ihn nicht (OFFEN-ID-05).
 
-  SCHUTZ DER VERWALTUNG (neu in v1.2; INV-110): C-2, C-4 und C-5 lehnen
-  ab (LAST_ADMIN), wenn der Zielkunde die Rolle ADMIN traegt und danach
-  kein anderer Kunde der Rolle ADMIN im Status ACTIVE bliebe. Eine
-  Person der Rolle ADMIN wendet C-2, C-4 und C-5 nicht auf sich selbst
-  an (SELF_ACTION). Gezaehlt wird unter der Sperre der Zielzeile; zwei
-  gleichzeitige Herabstufungen verschiedener ADMIN sperren zusaetzlich
-  die Zeilen aller ADMIN aufsteigend nach id, bevor sie zaehlen.
+  SCHUTZ DER VERWALTUNG (neu in v1.2, in v1.3 gefasst; F-G014-09;
+  INV-110). Ist das Ziel von C-2, C-4 oder C-5 ein Kunde der Rolle
+  ADMIN, gilt:
+    (1) SPERREN: statt der Zielzeile allein die Zeilen ALLER Kunden der
+        Rolle ADMIN in einem Durchgang aufsteigend nach id - vor jeder
+        Connection-Zeile (BASE-010_070 AM-2, KA). Die Rolle des Ziels
+        liest der Ablauf vorab ohne Sperre und vergleicht sie nach dem
+        Sperren; hat sie sich geaendert, endet er ohne Aenderung und
+        wird wiederholt. Zwei gleichzeitige Herabstufungen laufen so
+        nacheinander, ohne sich zu verklemmen.
+    (2) PRUEFUNG in dieser Reihenfolge: Ist der Akteur das Ziel
+        (actor_customer_id = Ziel), lehnt die Routine ab (SELF_ACTION).
+        Bliebe danach kein ANDERER Kunde der Rolle ADMIN im Status
+        ACTIVE, lehnt sie ab (LAST_ADMIN). Gezaehlt wird am gesperrten
+        Stand ohne das Ziel.
+    (3) WANN LAST_ADMIN EINTRITT: Ein Akteur, der selbst ACTIVE-ADMIN
+        ist, bleibt uebrig; LAST_ADMIN greift deshalb vor allem bei
+        gleichzeitigen gegenseitigen Herabstufungen (die zweite findet
+        ihren Akteur schon gesperrt) und wenn der Akteur kein
+        ACTIVE-ADMIN mehr ist. Ob ein Akteur handeln darf, prueft der
+        privilegierte Auftragsweg (BASE-080 ANF-PA-03 a); LAST_ADMIN
+        gilt unabhaengig davon.
 
   JEDE ROUTINE C-0 bis C-7 ist ein Ablauf mit einer Schreibprozedur
   dieses Moduls (Definierer system_ident; BASE-010_070 Abschnitt 0,
@@ -154,7 +171,9 @@ VORGAENGER:
           Weltzeit.
     KS-2  Die Zeile des Kunden wird zuerst gesperrt (SELECT ... FOR
           UPDATE) - dieselbe Sperre wie Budget, Rollenwechsel und
-          Buchungskern (BASE-100_040 BP-1; MOD-010 ANF-PL-02 f).
+          Buchungskern (BASE-100_040 BP-1; MOD-010 ANF-PL-02 f). Ist das
+          Ziel von C-2, C-4 oder C-5 ein ADMIN: die Zeilen aller ADMIN
+          (SCHUTZ DER VERWALTUNG (1)).
     KS-3  Die Vorbedingung wird unter der Sperre geprueft; ist sie nicht
           erfuellt, endet der Ablauf ohne Aenderung mit einem Grund. Ist
           der Zielzustand schon erreicht, endet er ohne Aenderung und

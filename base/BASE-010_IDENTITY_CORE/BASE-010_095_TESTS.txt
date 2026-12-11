@@ -2,7 +2,7 @@
 BASE-010 - ACCEPTANCE TESTS
 ================================================================================
 DATEI: BASE-010_095_TESTS.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
         Abschnitt 6)
@@ -10,7 +10,7 @@ STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
 ZWECK:
   Messbare Tests fuer alle Invarianten und Uebergaenge dieses Moduls.
   Jeder Test nennt in eckigen Klammern die Invariante(n), die er prueft;
-  jede Invariante INV-01..INV-110 hat mindestens einen Test. Wo ein
+  jede Invariante INV-01..INV-111 hat mindestens einen Test. Wo ein
   Test einen Nachweis des Phasenplans traegt, steht "(Proof fuer
   RT-PHx-PROOF-nn)" (BF-0056).
 
@@ -113,6 +113,10 @@ WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
            quarantine_until gesetzt (> revoked_at), ATTRIBUTE_CHANGE; ein
            zweiter Aufruf aendert nichts; danach wird LO-R2 faellig.
            [INV-97, INV-21]
+  T-RV-13  H-9 an einer nicht gesperrten Connection -> ACTION_NOT_ALLOWED,
+           nichts widerrufen; an einer schon widerrufenen -> Ende ohne
+           Aenderung und ohne Fehler, kein zweites REVOCATION. [INV-18,
+           INV-111]
 
 ================================================================================
 5) MEHRERE GRUENDE
@@ -134,10 +138,10 @@ WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
   T-MR-07  Connection ohne Kunden mit erschoepftem Kontingent und nach
            dem Ende der Grace -> gespeichert RESTRICT_UNCLAIMED_OVERDUE,
            restrict_finalize_at = claim_deadline. [INV-91, INV-22]
-  T-MR-08  Kunde der Rolle VIP: RESTRICT_PLAN_MISSING schreiben ->
-           abgelehnt; USER: die SP lehnt RESTRICT_PLAN_EXPIRED ab, wenn die
-           Auskunft RESTRICT_PLAN_MISSING als aktiv meldet (nie beide).
-           [INV-92]
+  T-MR-08  Kunde der Rolle VIP bzw. ADMIN: Die SP lehnt
+           RESTRICT_PLAN_MISSING und RESTRICT_PLAN_EXPIRED ab; bei USER
+           nimmt sie beide an. "Nie beide zugleich" prueft der
+           Bewertungskern (ANF-ID-03 c). [INV-92]
   T-MR-09  Eintritt bei nicht lesbarer Auskunft (Kontingent unbekannt,
            Ablauf bekannt aktiv): RESTRICTED mit RESTRICT_EXPIRY_PASSED,
            dem hoechstrangigen BEKANNTEN Grund. [INV-22]
@@ -163,6 +167,18 @@ WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
            geloeschte Tatsache in metadata. [INV-28]
   T-SF-07  H-1 und H-2 an einer DISABLED Connection -> ACTION_NOT_ALLOWED,
            keine Tatsache gesetzt. [INV-25, INV-26]
+  T-SF-08  H-1 durch einen Kunden im Status SUSPENDED (Connection noch
+           RESTRICTED) -> ACTION_NOT_ALLOWED, customer_paused_at
+           unveraendert. [INV-25]
+  T-SF-09  H-3 und H-6 an einer widerrufenen Connection ->
+           ACTION_NOT_ALLOWED (Grund "widerrufen"), nichts geaendert;
+           H-6 an einer gesperrten, nicht widerrufenen -> display_name
+           geaendert, ATTRIBUTE_CHANGE. [INV-111]
+  T-SF-10  H-4 an einer Connection mit Kunden -> ACTION_NOT_ALLOWED;
+           claim_token_hash bleibt NULL. [INV-72]
+  T-SF-11  H-5 an einer Connection mit Kunden und an einer DISABLED ->
+           ACTION_NOT_ALLOWED; ohne Kunden an ACTIVE: verlaengert, nie
+           ueber claim_deadline hinaus. [INV-73, INV-74]
 
 ================================================================================
 7) UEBERGAENGE
@@ -186,9 +202,11 @@ WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
            danach restrict_finalize_at NULL. [INV-14]
   T-LC-06  T-08 ohne aktiven Grund: is_restoreable=1 und jetzt <
            restore_until -> ACTIVE, disabled_at und restore_until NULL,
-           Ereignis RESTORE, Auftrag; bei WireGuard profile_due_since
-           gesetzt. [INV-16, INV-17, INV-100] (Proof fuer
-           RT-PH8-PROOF-05)
+           Ereignis RESTORE, Auftrag; bei WireGuard setzt T-08 keinen
+           Vermerk: profile_due_since bleibt NULL bzw. ein vorhandener
+           Vermerk (aus T-09 oder H-10 waehrend der Sperrung) bleibt
+           unveraendert und wird nach der Herstellung zugestellt.
+           [INV-16, INV-17, INV-100] (Proof fuer RT-PH8-PROOF-05)
   T-LC-07  Vorbedingung von T-08: bei jetzt >= restore_until (Grenze:
            genau restore_until) abgelehnt, keine Aenderung; ebenso bei
            einem Grund mit is_restoreable=0, dessen restore_until NULL
@@ -240,6 +258,13 @@ WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
            widerrufen in derselben Transaktion, restore_until NULL,
            Ereignis mit beiden Gruenden; T-11 nach DISABLE_QUOTA_TIMEOUT
            -> abgelehnt. [INV-55, INV-19]
+  T-LC-24  T-11 an einer ACTIVE oder RESTRICTED Connection, an einer
+           widerrufenen und mit dem Zielgrund DISABLE_UNCLAIMED_TIMEOUT
+           -> je abgelehnt, nichts geaendert. [INV-55, INV-111]
+  T-LC-25  Anlage Weg U: customer_id gesetzt und claimed_at =
+           Anlagezeit; claim_token_hash, unclaimed_grace_until und
+           claim_deadline NULL; CONNECTION_CREATED mit customer_id.
+           [INV-01, INV-71, INV-104]
 
 ================================================================================
 8) IDENTITAET
@@ -271,12 +296,23 @@ WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
   T-ID-11  Der Generator liefert dreimal eine vorhandene connection_ref:
            IDENT_COLLISION, nichts angelegt; beim zweiten Zug frei:
            angelegt. [INV-37]
-  T-ID-12  Einziger ACTIVE-ADMIN: C-2, C-4 und C-5 an ihm -> LAST_ADMIN;
-           ein ADMIN an sich selbst -> SELF_ACTION; mit zweitem ACTIVE-
-           ADMIN erlaubt. [INV-110]
+  T-ID-12  ADMIN X handelt (C-2, C-4, C-5) an sich selbst ->
+           SELF_ACTION, auch als einziger ACTIVE-ADMIN (SELF_ACTION wird
+           vor LAST_ADMIN geprueft); X an ADMIN Y, X ACTIVE -> erlaubt
+           (X bleibt). Akteur ohne ADMIN-Status (Auftrag eines inzwischen
+           gesperrten ADMIN) an dem einzigen ACTIVE-ADMIN -> LAST_ADMIN.
+           [INV-110]
   T-ID-13  C-7 aendert display_name mit PROFILE_CHANGE; eine Aenderung
            der E-Mail hat keinen Weg (keine Routine). [INV-103]
-
+  T-ID-14  Zwei ACTIVE-ADMIN X und Y sperren einander gleichzeitig (C-2):
+           Die Ablaeufe laufen nacheinander (Sperre aller ADMIN-Zeilen
+           aufsteigend, keine Verklemmung); der erste gelingt, der zweite
+           endet mit LAST_ADMIN. Mit einem dritten ACTIVE-ADMIN gelingen
+           beide. [INV-110]
+  T-ID-15  Dieselbe sichtbare Adresse in NFD und in NFC (nicht-ASCII-
+           Lokalteil): gespeichert in NFC; die zweite Registrierung
+           scheitert an UNIQUE; die Suche mit NFD findet nach der
+           Normalisierung. [INV-33, INV-96]
 ================================================================================
 9) AUTH-SPLIT
 ================================================================================
@@ -297,8 +333,10 @@ WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
            abgelehnt. [INV-45]
   T-AS-08  connection_ref entspricht con_[a-z2-7]{12}. [INV-37]
   T-AS-09  WireGuard-Rotation: neuer PublicKey, neuer PSK-Chiffrat,
-           rotated_at, KEY_ROTATED in einer Transaktion; Abbruch -> alter
-           Stand vollstaendig. [INV-46]
+           rotated_at, KEY_ROTATED in einer Transaktion ueber die SP von
+           H-7; Abbruch -> alter Stand vollstaendig. Probe: Ein UPDATE an
+           wg_connection_auth mit dem Konto system scheitert am Recht.
+           [INV-46]
 
 ================================================================================
 10) SLOT UND ADRESSEN
@@ -314,6 +352,8 @@ WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
            UNIQUE verletzt. [INV-79]
   T-SI-05  Zwei Connections gleicher Rolle, verschiedener Tunneltyp:
            Adressen aus demselben Pool. [INV-31]
+  T-SI-06  H-10 an einer widerrufenen Connection -> ACTION_NOT_ALLOWED;
+           Slot und Adressen unveraendert. [INV-111]
 
 ================================================================================
 11) SCHREIBWEGE
@@ -354,6 +394,12 @@ WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
            wechselt: Ergebnis neue Rolle an der neuen Connection oder
            Abbruch mit Wiederholung, nie die alte Rolle. [INV-40,
            INV-93]
+  T-WP-14  Neun gleichzeitige Aufrufe der Werkzeuge: acht laufen, der
+           neunte endet sofort mit 75 und schreibt nichts; endet ein
+           Aufruf (auch durch Abbruch), ist sein Platz frei. [INV-54]
+  T-WP-15  Eine Zeile bleibt in drei Versuchen je laenger als 10 s
+           gesperrt: Der Ablauf endet nach dem dritten Versuch mit 75,
+           nichts geschrieben, Dauer unter 60 s. [INV-54]
 
 ================================================================================
 12) REGISTRY
@@ -385,10 +431,14 @@ WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
   T-CL-04  Zwei Connections, eine ACTIVE, eine RESTRICTED: Der Kunde
            entzieht die ACTIVE -> erlaubt. [INV-64]
   T-CL-05  Zwei nutzbare Connections A und B; T-10(A) durch den Kunden
-           laeuft gleichzeitig mit der Finalisierung von B durch den
-           Bewerter: In keiner Reihenfolge endet der Kunde ohne nutzbare
-           Connection (T-10 wartet auf B und lehnt dann ab, oder B
-           wartet). [INV-64]
+           laeuft gleichzeitig mit der Finalisierung von B (T-06) durch
+           den Bewerter. Das Ergebnis entspricht einer seriellen
+           Reihenfolge: Ist B zuerst finalisiert, lehnt T-10(A) ab
+           (INV-64); gewinnt T-10 die Sperre, wird A entzogen und B danach
+           finalisiert - dann hat der Kunde keine nutzbare Connection,
+           was zulaessig ist (INV-64 begrenzt nur den Entzug durch den
+           Kunden). Nie: A entzogen auf einem Stand, in dem B schon
+           gesperrt war. [INV-64]
 
 ================================================================================
 14) STATUS DES KUNDEN
@@ -434,6 +484,11 @@ WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
            [INV-78, INV-82]
   T-CS-16  LO-R2: Die Periode der Connection ist vor dem DELETE
            abgeschlossen (Zeile mit Kunde und Endstand). [INV-78]
+  T-CS-17  LO-R2 vor Fristende (quarantine_until > jetzt) und bei offener
+           Frist (NULL): keine Loeschung, die Zeile und die Sperre der
+           Adresse bleiben. [INV-82, INV-97]
+  T-CS-18  LO-W3 ohne erneute Anmeldung (Klasse C) -> abgelehnt, nichts
+           geloescht. [INV-108]
 
 ================================================================================
 15) CLAIM, TOKEN, FRISTEN
@@ -510,7 +565,8 @@ WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
   T-CR-04  1000 Anlagen: alle Kennwoerter mindestens 24 Zeichen, alle
            verschieden; keines vom Kunden gewaehlt. [INV-99]
   T-CR-05  Rotation setzt profile_due_since; zugestellt wird erst, wenn
-           kein Auftrag mehr offen ist; danach NULL. [INV-100]
+           kein Auftrag mehr offen ist; danach setzt die SP "Vermerk
+           loeschen" NULL. [INV-100]
   T-CR-06  H-7 an einer widerrufenen Connection -> ACTION_NOT_ALLOWED; an
            einer gesperrten, nicht widerrufenen -> erlaubt. [INV-43]
 
@@ -523,8 +579,8 @@ WEG DER ABLEHNUNG (neu in v1.2; F-G013-13): "-> abgelehnt (R+S)" an
   T-PC-03  Log-Viewer: Der Kunde sieht nur Ereignisse seiner
            Connections; die Verwaltung filtert nach Kunde, Connection,
            Zeitraum. [INV-108]
-  T-PC-04  Destruktive Aktionen (T-04, T-07, T-10, H-9) verlangen die
-           erneute Anmeldung (Klasse C). [INV-108]
+  T-PC-04  Destruktive Aktionen (T-04, T-07, T-10, T-11, H-9, LO-W3)
+           verlangen die erneute Anmeldung (Klasse C). [INV-108]
   T-PC-05  last_runtime_seen_at erscheint als "zuletzt gesehen", nie
            als "online". [INV-87, INV-108]
 

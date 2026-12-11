@@ -2,7 +2,7 @@
 BASE-010 - CONNECTION LIFECYCLE (Zwei-Ebenen-Modell)
 ================================================================================
 DATEI: BASE-010_070_CONNECTION_LIFECYCLE.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
         Abschnitt 6)
@@ -58,11 +58,18 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
   Quarantaene, Nachtragen der Frist, Adress-Reparatur). Das Panel ruft
   nie selbst: Eine Handlung einer Person kommt ueber den privilegierten
   Auftragsweg mit --actor (BASE-080 ANF-PA-03 a).
+  FREMDE ABLAEUFE, die eine SP dieses Moduls rufen (neu in v1.3;
+  F-G014-01): die Rotation von BASE-040 (H-7 WireGuard, SP
+  "WireGuard-Zugangsdaten wechseln") und der Zustellweg von BASE-110
+  (SP "Vermerk loeschen", AS-10). Sie arbeiten mit dem Konto system und
+  halten AM-1 bis AM-6 selbst ein (ANF-ID-08 b, ANF-ID-05 c).
 
   REGELN JEDES ABLAUFS:
     AM-1  Isolation READ COMMITTED, Sitzungszeitzone '+00:00'
           (BASE-000_010 VR-1, VR-2; BASE-100_040 BP-0; BASE-070_070
           U-6). "jetzt" ist die Zeit der Datenbank in der Transaktion.
+          Wartezeit auf eine Zeilensperre 10 s (SET SESSION
+          innodb_lock_wait_timeout = 10; Annahme E-ID-06).
     AM-2  SPERREN IN FESTER REIHENFOLGE: Pools (in der Reihenfolge
           BASE-070_060 V-2), dann die Zeile des Kunden, dann
           Connection-Zeilen aufsteigend nach id (BASE-100_040 BZ-3;
@@ -74,7 +81,12 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
           eines Kunden (Weg U/B), liest der Ablauf die Rolle vorab ohne
           Sperre, sperrt den Pool dieser Rolle, dann die Kundenzeile,
           und vergleicht die Rolle erneut; hat sie sich geaendert,
-          endet er ohne Aenderung und wird wiederholt (AM-5). INV-93
+          endet er ohne Aenderung und wird wiederholt (AM-5). Ist das
+          Ziel einer Kundenroutine C-2, C-4 oder C-5 ein ADMIN, nimmt der
+          Ablauf statt der Kundenzeile die Zeilen ALLER Kunden der Rolle
+          ADMIN in einem Durchgang aufsteigend nach id (KA; BASE-010_010
+          Abschnitt 4); die Rolle des Ziels liest er vorab ohne Sperre
+          und vergleicht sie nach dem Sperren wie bei Weg U. INV-93
     AM-3  ZULASSUNG: Anlage mit Kunden, Claim, Wiederherstellung einer
           Connection mit Kunden und Rollenwechsel rufen BA als PRUEFUNG
           in IHRER Transaktion und schreiben nur bei ALLOWED (BASE-100
@@ -84,16 +96,19 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
           aendert, traegt in DERSELBEN Transaktion den Auftrag ein - mit
           dem Konto system und der Anweisung aus BASE-080_050 AB-3 (dort
           AB-6: es schreibt nur system); die SP schreibt ihn nie: bei
-          Anlage, jedem Statuswechsel,
-          Widerruf, Tombstone, T-10, Rolle/Slot/Adressen und
-          Kennwortwechsel - nicht beim reinen Grundwechsel, nicht beim
-          Claim ohne Statuswechsel, nicht bei Hinweisfeldern und nicht
-          bei der Loeschung nach Quarantaene (BASE-080 ANF-PA-01 a).
+          Anlage, jedem Statuswechsel, jedem Widerruf (auch aus T-11),
+          Tombstone, T-10, Rolle/Slot/Adressen, Kennwortwechsel und
+          Rotation sowie bei der vorzeitigen Loeschung einer nicht
+          widerrufenen Connection (LO-W3) - nicht beim reinen
+          Grundwechsel ohne Widerruf, nicht beim Claim ohne
+          Statuswechsel, nicht bei Hinweisfeldern und nicht bei der
+          Loeschung nach Quarantaene (BASE-080 ANF-PA-01 a).
     AM-5  WIEDERHOLEN: Bricht die Datenbank die Transaktion wegen
           Verklemmung oder Wartezeit ab, wird der Ablauf als Ganzes
-          begrenzt wiederholt (BASE-000_010 VR-2); jeder Ablauf ist
-          dafuer wiederholbar gebaut (ist der Zielzustand erreicht,
-          endet er ohne Aenderung und ohne Fehler).
+          hoechstens dreimal versucht, dann endet er mit 75 (TEMPFAIL;
+          BASE-000_010 VR-2); jeder Ablauf ist dafuer wiederholbar gebaut
+          (ist der Zielzustand erreicht, endet er ohne Aenderung und ohne
+          Fehler).
     AM-6  NACH DEM COMMIT: Herstellung ueber den Auftrag (BASE-080),
           Zustellung von Zugangsdaten und Profilen (BASE-110), Anstoss
           des Bewerters nach einer Handlung (BASE-080 ANF-PA-01 f). Nie
@@ -102,8 +117,12 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
   ROUTINENVERZEICHNIS (je Vorgang der Aufrufer des Ablaufs, die Sperren
   in ihrer Reihenfolge, die fremden Bausteine und der Auftrag; die SP,
   ihr Ereignis und die Vorbedingung stehen in den Abschnitten 3 bis 6;
-  P = Pool, K = Kundenzeile, C = Connection-Zeile(n) aufsteigend nach
-  id; "Kern" = Bewertungskern; "Alloc" = Allokator):
+  P = Pool, K = Kundenzeile, KA = statt K die Zeilen aller ADMIN
+  aufsteigend nach id, wenn das Ziel ADMIN ist (AM-2), C = Connection-
+  Zeile(n) aufsteigend nach id; "Kern" = Bewertungskern; "Alloc" =
+  Allokator; "Widerruf" = Settings und Zeit fuer quarantine_until (WR-2)
+  und nach dem Commit das Loeschen der Profile (WR-1)). Die
+  Werkzeugtabelle in BASE-010_INDEX Abschnitt 5 ist ein Auszug davon.
 
   Vorgang   Aufrufer (Werkzeug)         Sperren   Fremde Bausteine  Auftrag
   --------- --------------------------- --------- ----------------- -------
@@ -113,38 +132,44 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
             --kunde
   T-01      vpn-connection claim        K, C      Buchungskern, BA, bei
             (fuer MOD-001)                        Kern              Wechsel
-  T-02,     vpn-policy-eval (BASE-080)  C         - (Bewerter)      bei
-  T-03,                                                             Wechsel
-  T-05,
-  T-06
-  T-04,     vpn-connection disable;     C         Settings, Zeit    ja
-  T-07      vpn-policy-eval (SYSTEM)              (Widerruf)
+  T-02,     vpn-policy-eval (BASE-080); C         - (Bewerter) bzw. ja
+  T-03      sonst der Ablauf der                  Kern
+            Handlung (H-1 bis H-5)
+  T-05      wie T-02, T-03              C         wie T-02, T-03    bei
+                                                                    Wechsel
+  T-06      vpn-policy-eval (BASE-080)  C         Widerruf (alle    ja
+                                                  Ziele IMMEDIATE)
+  T-04,     vpn-connection disable;     C         Widerruf (bei     ja
+  T-07      vpn-policy-eval (SYSTEM)              IMMEDIATE)
   T-08      vpn-connection restore      K, C      BA (mit Kunden),  ja
                                         (K nur    Kern
                                         mit
                                         Kunden)
-  T-09      vpn-role-change (BASE-080)  P, P', K, Alloc, BA,        ja
-                                        C         Buchungskern,
+  T-09      vpn-role-change (BASE-080)  P, P',    Alloc, BA,        ja
+                                        K/KA, C   Buchungskern,
                                                   Kern
-  T-10      vpn-connection delete       K, C*     Settings, Zeit,   ja
-                                                  Profil
-  T-11      vpn-connection disable      C         Settings, Zeit    bei
-            --grund                                                 Widerruf
-  Tombstone vpn-policy-eval (E2)        C         Settings, Zeit,   ja
-                                                  Profil
+  T-10      vpn-connection delete       K, C*     Widerruf          ja
+  T-11      vpn-connection disable      C         Widerruf (bei     bei
+            --grund                               IMMEDIATE)        Wider-
+                                                                    ruf
+  Tombstone vpn-policy-eval (E2)        C         Widerruf          ja
   H-1, H-2  vpn-connection pause,       C         Kern              bei
             restrict                                                Wechsel
   H-3, H-5  vpn-connection expiry,      C         Kern (in der TX   bei
             grace                                 oder danach)      Wechsel
   H-4, H-6  vpn-connection token,       C         -                 nein
             rename
-  H-7       vpn-connection password     C         Sperre            ja
-            (L2TP); WireGuard: BASE-040           KEY_ROTATION      (spaeter
-                                                                    faellig)
+  H-7 L2TP  vpn-connection password     C         Sperre            ja
+                                                  KEY_ROTATION      (spaeter
+                                                  (KW-1 bis KW-5)   faellig)
+  H-7 WG    Rotation von BASE-040       C         Sperre            ja (K4)
+            (BASE-040_040 5.2, K1 bis             KEY_ROTATION;
+            K7)                                   Schluessel und
+                                                  Profil (K2, K3)
   H-8       vpn-policy-eval             C         -                 nein
-  H-9       vpn-connection revoke       C         Settings, Zeit,   ja
-                                                  Profil
+  H-9       vpn-connection revoke       C         Widerruf          ja
   H-10      BASE-070 (AR1 bis AR3)      P, C      Alloc             ja
+  Vermerk   Zustellweg (BASE-110)       C         -                 nein
   LO (R2)   vpn-session-janitor         C         Periodenabschluss nein
             (BASE-070)
   LO (W3)   vpn-connection purge        P, C      Periodenabschluss ja, wenn
@@ -152,10 +177,12 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
                                                                     wider-
                                                                     rufen
   FN        vpn-session-janitor (R0)    C         Settings, Zeit    nein
-  C-0..C-7  vpn-customer (C-5 nur in    K         Buchungskern      nein
+  C-0..C-7  vpn-customer (C-5 nur in    K/KA      Buchungskern      nein
             vpn-role-change)                      (C-4)
   C* = die zu entziehende und alle uebrigen nicht widerrufenen
-  Connections des Kunden (T-10, INV-64). "Settings, Zeit" = der Ablauf
+  Connections des Kunden (T-10, INV-64). K/KA: KA statt K bei C-2, C-4
+  und C-5, wenn das Ziel ADMIN ist (INV-110). Vermerk = SP "Vermerk
+  loeschen" nach der Zustellung (AS-10). "Widerruf": Der Ablauf
   berechnet quarantine_until nach WR-2 und uebergibt es der SP.
 
 ================================================================================
@@ -302,7 +329,8 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
     DISABLED mit DISABLE_UNCLAIMED_TIMEOUT (BASE-010_050 FR-2). Sind
     beide zugleich faellig (ohne Kunden legt FR-1 c die Frist des
     Grundes auf claim_deadline), gilt Trigger B. Alle Ziele sind
-    IMMEDIATE: Widerruf in derselben Transaktion.
+    IMMEDIATE: Widerruf in derselben Transaktion (WR-1, WR-2); der
+    Auftrag steht immer.
 
   T-08 (WIEDERHERSTELLUNG):
     Vorbedingungen: nicht widerrufen, is_restoreable = 1 und jetzt <
@@ -320,8 +348,10 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
     Ereignis RESTORE - Auftrag - Commit. Die bei der Sperrung
     geloeschten Tatsachen kehren NICHT zurueck (INV-28); das Ereignis
     der Sperrung nennt sie, die Verwaltung setzt sie bei Bedarf neu
-    (Antwort auf ANF-PA-01 p). WireGuard: Die Schreibprozedur setzt
-    profile_due_since (AS-10; BASE-080_060 WH3).
+    (Antwort auf ANF-PA-01 p). WireGuard: T-08 setzt den Vermerk "Profil
+    faellig" NICHT; steht er (gesetzt von T-09 oder H-10 waehrend der
+    Sperrung), stellt der Zustellweg nach der Herstellung zu
+    (BASE-080_060 WH3; AS-10). [v1.2 setzte ihn hier; F-G014-02.]
 
   T-09 (ROLLENWECHSEL; Ablauf in vpn-role-change, BASE-080_060 RC1 bis
   RC7; dieses Modul liefert Routinen und Regeln):
@@ -379,7 +409,8 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
     ersetzt den Grund einer gesperrten, nicht widerrufenen Connection
     (Klasse C), etwa DISABLE_ADMIN_MANUAL durch DISABLE_ADMIN_ABUSE.
     Zulaessige Zielgruende: DISABLE_ADMIN_MANUAL, DISABLE_ADMIN_ABUSE,
-    DISABLE_SECURITY_COMPROMISE (die Fristgruende entstehen nur aus T-06,
+    DISABLE_SECURITY_COMPROMISE (die Fristgruende entstehen nur aus T-06
+    und - bei der harten Frist aus ACTIVE - aus T-04 (E3),
     DISABLE_CUSTOMER_* nur aus der Kaskade, DISABLE_CONNECTION_DELETED
     nur aus T-10). Wirkung nach dem neuen Grund: restore_until = jetzt +
     sein Fenster bei AFTER_RESTORE_WINDOW, sonst NULL; IMMEDIATE ->
@@ -397,8 +428,9 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
   VORBEDINGUNG: Jede Handlung prueft unter der Sperre der Connection den
   Zustand, den sie nennt; sonst endet sie ohne Aenderung mit
   ACTION_NOT_ALLOWED und dem Grund (Zustand, Rolle, Kunde, widerrufen).
-  An einer widerrufenen Connection ist ausser H-9 (nicht noetig) und
-  dem Nachtragen der Frist (FN) keine Handlung zulaessig.
+  An einer widerrufenen Connection ist keine Handlung zulaessig ausser
+  dem Nachtragen der Frist (FN) und der Loeschung (LO); H-9 endet dort
+  ohne Aenderung und ohne Fehler (schon erreicht). INV-111
 
   H-1  PAUSE setzen/aufheben (USER fuer eigene Connections): Tatsache
        customer_paused_at; Kern in der Transaktion. Nur an ACTIVE oder
@@ -427,8 +459,14 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
        ATTRIBUTE_CHANGE.
   H-7  ZUGANGSDATEN WECHSELN: nur an einer nicht widerrufenen Connection
        (sie hat eine Auth-Zeile); auch an einer gesperrten (Vorsorge
-       nach einem Vorfall). L2TP BASE-010_030 Abschnitt 6, WireGuard
-       BASE-040_040 Abschnitt 5.2. Ereignis KEY_ROTATED.
+       nach einem Vorfall). L2TP: BASE-010_030 Abschnitt 6. WireGuard:
+       Ablauf der Rotation von BASE-040 (BASE-040_040 Abschnitt 5.2, K1
+       bis K7); in K4 ruft er die SP "WireGuard-Zugangsdaten wechseln"
+       dieses Moduls. Sie prueft "nicht widerrufen" und schreibt
+       wg_public_key, wg_preshared_key_enc (Chiffrat aus K2 mit der id
+       in der AAD), rotated_at := jetzt, profile_due_since (AS-10) und
+       KEY_ROTATED (INV-46, INV-76); den Auftrag schreibt der Ablauf
+       (AM-4). Neu in v1.3 (F-G014-01; ANF-ID-08 b).
   H-8  RESTORE-FENSTER NEU BEGINNEN (SYSTEM; nur der Bewerter, BASE-080
        ANF-PA-01 r): fuer eine gesperrte, nicht widerrufene Connection
        mit einem Grund AFTER_RESTORE_WINDOW. Anlass "Auskunft nicht
@@ -499,14 +537,19 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
           IK-2); Weg A - Claim-Token (CT-1) und sein Hash.
     AN-6  Schreibprozedur "Connection anlegen": Zeile in vpn_connections
           (op_status ACTIVE; Slot und Adressen aus AN-4; Anfangswerte der
-          Gruppe D, VC-17; Fristen und Token-Hash bei Weg A), Ereignis
+          Gruppe D, VC-17; Weg A: Fristen und Token-Hash; Weg U/B:
+          customer_id und claimed_at := jetzt, INV-01, INV-71), Ereignis
           CONNECTION_CREATED mit customer_id bei Weg U/B (INV-104). Sie
           liefert die id zurueck.
     AN-7  Zugangsdaten im Speicher des Werkzeugs, gebunden an diese id:
           L2TP - Anmeldename, Kennwort (AS-08), NT-Hash, Chiffrat unter
-          der CEK; WireGuard - Schluesselpaar, PresharedKey, Chiffrat, und
-          das verschluesselte Profil wird jetzt abgelegt (vpn-wg-profile;
-          BASE-040_040 Abschnitte 2 und 4; ANF-ID-08).
+          der CEK; WireGuard - vpn-wg-profile erzeugt Schluesselpaar und
+          PresharedKey, bildet das Chiffrat, legt das verschluesselte
+          Profil ab und gibt Public Key und Chiffrat zurueck; es schreibt
+          keine Tabelle (BASE-040_040 Abschnitte 2 und 4; ANF-ID-08 a).
+          Die Profildatei liegt vor dem Commit; die Aufraeumregel von
+          BASE-040 laesst eine Datei ohne Auth-Zeile 15 min stehen
+          (ANF-ID-08 c).
     AN-8  Schreibprozedur "Auth-Zeile anlegen" (AS-02).
     AN-9  Der Ablauf schreibt den Auftrag "Provisionierung" (AM-4).
     AN-10 Weg U/B: Bewertungskern - der Kunde kann einen Grund mitbringen
@@ -624,7 +667,9 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
         NULL; die SP prueft nur INV-21 (F-G013-15). INV-97
   WR-3  Der Widerruf ist ENDGUELTIG: kein Restore-Fenster mehr (INV-19),
         keine Wiederherstellung, keine Auth-Zeile (AS-01). Die Zeile
-        haelt nur noch die Adresse.
+        haelt nur noch die Adresse. Keine Handlung und kein Uebergang
+        aendert eine widerrufene Connection ausser FN und LO (INV-111;
+        Abschnitt 3b).
   WR-4  [Neu in v1.1: Auch LR-01 bis LR-03 loeschen die Auth-Zeile -
         bisher nur der Tombstone. Eine widerrufene Connection kommt nie
         zurueck; ihre Zugangsdaten haben keinen Zweck mehr.]

@@ -2,7 +2,7 @@
 BASE-010 - CROSS-CUTTING INVARIANTEN
 ================================================================================
 DATEI: BASE-010_090_INVARIANTEN.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
         Abschnitt 6)
@@ -15,7 +15,7 @@ ZWECK:
 VORGAENGER: SM_CONNECTION 7, DOMAIN_MODEL, B055; Changelog v2.0
   (INV-83, INV-84), v2.1.5 (Abschnitt 24), v2.1.13 (AS-07, AS-08)
 
-NUMMERIERUNG: INV-01..INV-110 fortlaufend, nach Kategorie gruppiert;
+NUMMERIERUNG: INV-01..INV-111 fortlaufend, nach Kategorie gruppiert;
   Lebenszyklus-Regeln (zeitabhaengig) LR-01..LR-03. Jede Invariante hat
   mindestens einen Test in BASE-010_095.
 
@@ -30,7 +30,8 @@ DURCHSETZUNG: "Schreibprozedur" heisst: Die Schreibprozeduren
 ================================================================================
 
   INV-01  customer_id IS NOT NULL genau dann, wenn claimed_at IS NOT
-          NULL (der Claim setzt beide oder keines). Schema (CHECK).
+          NULL (der Claim bzw. bei Weg U/B die Anlage setzt beide oder
+          keines). Schema (CHECK).
   INV-02  customer_id wird nach dem Claim nie wieder NULL (monoton).
   INV-03  claimed_at wird nach dem Claim nie wieder NULL (monoton).
   INV-04  PREPROVISIONED = customer_id IS NULL (abgeleitet, kein Feld).
@@ -90,7 +91,8 @@ DURCHSETZUNG: "Schreibprozedur" heisst: Die Schreibprozeduren
 
   Erzwungen durch die Routinen und den Bewerter, nicht durch das Schema.
 
-  LR-01  revocation_mode=IMMEDIATE und Eintritt in DISABLED -> Widerruf
+  LR-01  revocation_mode=IMMEDIATE und Eintritt in DISABLED (oder Wechsel
+         auf einen solchen Grund in DISABLED, T-11) -> Widerruf
          (revoked_at, quarantine_until oder offene Frist, Loeschen der
          Auth-Zeile) in DERSELBEN Transaktion (BASE-010_070 WR-1).
   LR-02  revocation_mode=AFTER_RESTORE_WINDOW und DISABLED -> revoked_at
@@ -184,7 +186,8 @@ DURCHSETZUNG: "Schreibprozedur" heisst: Die Schreibprozeduren
           vpn_[a-z2-7]{16}, per CSPRNG erzeugt.
   INV-46  wg_public_key wechselt nur mit der Rotation: neues
           Schluesselpaar UND neuer PresharedKey, rotated_at, Ereignis
-          KEY_ROTATED in EINER Transaktion (BASE-040_040 K4).
+          KEY_ROTATED in EINER Transaktion - geschrieben von der SP von
+          H-7 WireGuard, die BASE-040_040 K4 ruft (Schreibprozedur).
   INV-47  wg_connection_name = "wg_" + Payload von connection_ref.
   INV-48  Das Konto radius hat kein Recht an wg_connection_auth.
 
@@ -295,7 +298,8 @@ DURCHSETZUNG: "Schreibprozedur" heisst: Die Schreibprozeduren
           und claim_deadline gesetzt, und claim_token_hash ist gesetzt,
           bis die Connection widerrufen wird (WR-1 setzt ihn NULL); H-4
           ersetzt ihn.
-  INV-71  Weg U/B: customer_id ab der Anlage gesetzt; claim_token_hash,
+  INV-71  Weg U/B: customer_id und claimed_at ab der Anlage gesetzt
+          (claimed_at = Anlagezeit); claim_token_hash,
           unclaimed_grace_until und claim_deadline sind NULL.
   INV-72  Nach dem Claim ist claim_token_hash NULL (Token verbraucht);
           ebenso nach jedem Widerruf.
@@ -423,7 +427,7 @@ DURCHSETZUNG: "Schreibprozedur" heisst: Die Schreibprozeduren
           Hinweise NULL.
 
 ================================================================================
-25) NEU IN v1.1 UND v1.2
+25) NEU IN v1.1 BIS v1.3
 ================================================================================
 
   INV-91  FRIST OHNE KUNDEN: Ist eine Connection ohne Kunden RESTRICTED
@@ -433,8 +437,10 @@ DURCHSETZUNG: "Schreibprozedur" heisst: Die Schreibprozeduren
           Claim-Frist (BF-0087). Sind Finalisierung und harte Frist
           zugleich faellig, gilt DISABLE_UNCLAIMED_TIMEOUT (FR-2).
   INV-92  RESTRICT_PLAN_MISSING und RESTRICT_PLAN_EXPIRED stehen nur an
-          Connections mit Kunden der Rolle USER (Schreibprozedur);
-          ein Kunde traegt nie beide zugleich.
+          Connections mit Kunden der Rolle USER (Schreibprozedur). Dass
+          ein Kunde nie beide zugleich traegt, setzt der Bewertungskern
+          durch, der den Plan-Zustand aus EINER Auskunft (AK-6) nimmt;
+          die SP kennt die Auskunft nicht (BASE-080; ANF-ID-03 c).
   INV-93  ZULASSUNG: Anlage mit Kunden, Claim, Wiederherstellung mit
           Kunden und Rollenwechsel pruefen das Budget mit BA in IHRER
           Transaktion (READ COMMITTED) und schreiben nur bei ALLOWED;
@@ -470,15 +476,16 @@ DURCHSETZUNG: "Schreibprozedur" heisst: Die Schreibprozeduren
           Connection verschieden; AS-08); jeder Wechsel erhoeht
           credential_version in derselben Transaktion (AS-09).
   INV-100  profile_due_since setzen Rotation, Rollenwechsel und Adress-
-          Reparatur in ihrer Transaktion; zugestellt wird erst ohne
-          offenen Auftrag; danach wird er geloescht (AS-10).
+          Reparatur in ihrer Transaktion, die Wiederherstellung (T-08)
+          nicht; zugestellt wird erst ohne offenen Auftrag; danach
+          loescht ihn die SP "Vermerk loeschen" (AS-10).
   INV-101  CLAIM nur durch einen Kunden im Status ACTIVE mit derselben
           Rolle wie die Connection, vor claim_deadline, an einer nicht
           gesperrten, nicht widerrufenen Connection ohne Kunden; sonst
           Ablehnung ohne Aenderung.
   INV-102  Der Rollenwechsel aendert keine widerrufene Connection; sie
           behaelt Rolle und Adresse bis zur Loeschung.
-  INV-103  Jede Routine C-0 bis C-6 schreibt ihr Ereignis in
+  INV-103  Jede Routine C-0 bis C-7 schreibt ihr Ereignis in
           log_customer_lifecycle in derselben Transaktion; das Protokoll
           ist INSERT-only und ohne Geheimnis (KP-1 bis KP-3).
   INV-104  Jede Anlage schreibt genau ein CONNECTION_CREATED, bei Weg U/B
@@ -502,9 +509,15 @@ DURCHSETZUNG: "Schreibprozedur" heisst: Die Schreibprozeduren
   INV-109  expiry_date: NULL = unbegrenzt; gesetzt und jetzt >
           expiry_date -> Grund RESTRICT_EXPIRY_PASSED aktiv. Schreiber
           SYSTEM und ADMIN ueber H-3; nie MOD-010.
-  INV-110  DER LETZTE ADMIN BLEIBT: C-2, C-4 und C-5 lehnen ab, wenn danach
-          kein Kunde der Rolle ADMIN im Status ACTIVE bliebe; niemand
-          wendet sie auf sich selbst an (BASE-010_010 Abschnitt 4).
+  INV-110  DER LETZTE ADMIN BLEIBT: C-2, C-4 und C-5 an einem ADMIN
+          lehnen ab, wenn danach kein ANDERER Kunde der Rolle ADMIN im
+          Status ACTIVE bliebe (LAST_ADMIN); niemand wendet sie auf sich
+          selbst an (SELF_ACTION, zuerst geprueft). Gezaehlt wird unter
+          der Sperre aller ADMIN-Zeilen (BASE-010_010 Abschnitt 4).
+  INV-111  WIDERRUFEN IST ENDGUELTIG: An einer widerrufenen Connection
+          aendert keine Handlung und kein Uebergang etwas ausser FN
+          (Frist nachtragen) und LO (Loeschung); H-9 endet dort ohne
+          Aenderung (BASE-010_070 Abschnitt 3b, WR-3). Schreibprozedur.
 
 ================================================================================
 ZUORDNUNG: SM_CONNECTION -> BASE-010
@@ -534,6 +547,7 @@ ZUORDNUNG: SM_CONNECTION -> BASE-010
   (Changelog)               INV-83 bis 90     v2.0, v2.1.5
   (neu v1.1)                INV-91 bis 109    Fassung v1.1
   (neu v1.2)                INV-110           Fassung v1.2
+  (neu v1.3)                INV-111           Fassung v1.3
 ================================================================================
 CHANGELOG
 ================================================================================
