@@ -60,10 +60,17 @@ ZWECK:
       schreibt BEGONNEN in die Aufzeichnung und fuehrt S-0b aus;
       vpn-platform-check erreicht SERVICE_WEB (.3) und liest ss -p;
       lo-service-ips setzt die Adressen; vpn-db-backup liest fremde
-      Dateien fuer das Archiv und signiert; vpn-schema-apply ruft
-      --unter-sperre samt S-0b; vpn-db-setup und vpn-cek laufen als
-      transiente Unit mit ihrem Profil. Gegenfall: Schreiben ausserhalb
-      der genannten Pfade scheitert.
+      Dateien fuer das Archiv (darunter /etc/ssh/authorized_keys/) und
+      signiert, und nach kill -9 liegt kein privater Schluessel ausserhalb
+      von /etc/retrotunnel/backup/; vpn-schema-apply ruft --unter-sperre
+      samt S-0b; jede Pruefung von vpn-platform-check (MariaDB ohne
+      Anmeldung, FreeRADIUS, PHP-FPM, awg0) laeuft unter ihrem Profil
+      durch. Je Werkzeug von Hand (vpn-schema-apply, vpn-db-setup,
+      vpn-cek, vpn-platform-stop, vpn-db-backup --jetzt, --abholen,
+      --abgeholt) der tatsaechliche Aufruf: Es laeuft als transiente Unit
+      mit seinem Profil, --abholen liefert das Paket unverfaelscht ueber
+      stdout. Gegenfall: Schreiben ausserhalb der genannten Pfade
+      scheitert.
 
   T-PF-05  Secret-File-Permissions. [PF-05]
   Alle Dateien aus BASE-005_050 Abschnitt 3 und die Lock-Dateien aus
@@ -109,7 +116,7 @@ ZWECK:
   Das entschluesselte Datei-Archiv enthaelt genau die Positivliste aus
   BASE-005_060 Abschnitt 3, darin /etc/network/interfaces,
   /etc/sysusers.d/, /etc/sudoers.d/, /etc/logrotate.d/ (je die Dateien
-  von RetroTunnel) und die authorized_keys der Verwaltungskonten.
+  von RetroTunnel), /etc/ssh/authorized_keys/ und /etc/ssl/openssl.cnf.
   Gegenfall: /var/lib/mysql/,
   /var/lib/retrotunnel/platform/, /var/lib/retrotunnel/backup/,
   /etc/retrotunnel/cek/, /etc/retrotunnel/db/, /etc/retrotunnel/backup/
@@ -142,8 +149,10 @@ ZWECK:
       vpn-platform-check meldet PLATFORM_HEALTH_FAILED mit der Unit, auch
       wenn der Neustart schon gelungen ist (NRestarts gestiegen), und
       status-check.json nennt sie. Gegenfall: ohne Ausfall keine
-      Meldung. Fuer jeden Dienst mit Kritisch=Ja in BASE-005_070 gibt es
-      eine Pruefung nach BASE-005_080 Abschnitt 5.
+      Meldung; eine Unit, die ein Ablauf angehalten hat, meldet er nicht,
+      erst nach 4 h (bei 3 h 59 min nicht). Fuer jeden Dienst mit
+      Kritisch=Ja in BASE-005_070 gibt es eine Pruefung nach BASE-005_080
+      Abschnitt 5.
   (b) StartLimit erreicht (wiederholtes Abstuerzen einer Unit mit Start
       PLATTFORM): Die Unit bleibt failed; "systemctl restart
       vpn-platform-start" startet sie nach PRUEFEN wieder.
@@ -185,17 +194,24 @@ ZWECK:
       Trigger und Ereignis endet der Lauf als system_backup mit 0
       (Annahme zu mariadb-dump, BASE-005_060 Abschnitt 3).
   (b) Restore-Drill auf einem leeren Server in der Reihenfolge NEUAUFBAU
-      (1) bis (7) (BASE-005_060 Abschnitt 3) mit der Offline-Kopie von
-      G-1: Entschluesselung, Import, Start der Plattform gelingen; nach
-      (3) zeigt SHOW GLOBAL VARIABLES die Werte aus BASE-005_020
-      Abschnitt 5; die CEK kommt aus ihrer getrennten Sicherung, und
-      "vpn-cek pruefen" meldet nach (6) keinen fehlenden Schluessel.
+      (1) bis (8) (BASE-005_060 Abschnitt 3) mit der Offline-Kopie von
+      G-1 und allein den abgeholten Paketen: Entschluesselung, Import,
+      Start der Plattform gelingen; nach (3) meldet sich der Betreiber
+      per SSH mit seinem Schluessel an, sudo verlangt sein Kennwort, und
+      SHOW GLOBAL VARIABLES zeigt die Werte aus BASE-005_020 Abschnitt
+      5; die CEK kommt aus ihrer getrennten Sicherung, und "vpn-cek
+      pruefen" meldet nach (6) keinen fehlenden Schluessel; vor (8)
+      entsteht keine Sicherung.
   (c) Gegenfaelle: falscher Schluessel; manipulierte Datei oder
       .meta.json (die Signatur scheitert, W1 nimmt sie nicht); fehlender
       oeffentlicher Teil des Signaturschluessels (W1 nimmt sie nicht).
-  (d) Eine Tabelle ist fuer system_backup nicht lesbar (Testsystem): Die
-      Sicherung bekommt keine Marke, .meta.json nennt die Tabelle,
-      Meldung BACKUP_INCOMPLETE.
+  (d) system_backup hat an einer Tabelle kein Recht (Testsystem): Der
+      Dump laeuft mit den uebrigen durch, die Sicherung bekommt keine
+      Marke, .meta.json nennt die Tabelle, Meldung BACKUP_INCOMPLETE. Nur
+      an einem Teil der Spalten ein Recht: BACKUP_FAILED mit der Tabelle.
+  (e) Sicherung unter Schreiblast, danach Wiederherstellung: PRUEFEN (4)
+      besteht (die Zeilenzahlen stammen aus dem Dumpstrom); die Marke in
+      der .meta.json nennt die SHA-256 der verschluesselten Datei.
 
   T-PF-19  Rotation invalidiert Altes. [PF-15]
   (a) Erneuern des Passworts von system: das alte wird abgewiesen, das
@@ -317,7 +333,10 @@ ZWECK:
       --unter-sperre" die Units, ohne die Sperre neu zu nehmen und ohne
       start.lock; status-start.json meldet OK mit dem Modus
       unter-sperre. Erneuern ohne Sperre: Danach startet "systemctl
-      restart vpn-platform-start" die Units des Kontos mit der Sperre.
+      restart vpn-platform-start" die Units des Kontos mit der Sperre,
+      und vpn-db-setup zeichnet das Ergebnis aus status-start.json auf.
+      "--unter-sperre" von Hand, ohne dass jemand die Sperre haelt: Exit
+      75 (WARTET_SPERRE), keine Unit startet.
   (f) Sperre beim Boot belegt (ein Ablauf haelt sie): Der Start endet
       nach 600 s mit WARTET_SPERRE (Exit 75), die Dienstverwaltung
       wiederholt; nach der Freigabe startet die Plattform.
@@ -346,7 +365,9 @@ ZWECK:
       Unseal, keine Zeitgeber, WARTET_DATENBANK (Exit 75).
   (m) "vpn-platform-start --unter-sperre" ohne Zeitsignal und ohne
       Bestaetigung: Exit 75 (WARTET_ZEIT), keine Unit startet; der
-      Aufrufer zeichnet das Ergebnis auf.
+      Aufrufer zeichnet das Ergebnis auf und ruft nach der Freigabe
+      seiner Sperre "systemctl restart vpn-platform-start"; mit dem
+      Zeitsignal starten die Units ohne weiteres Zutun.
   (n) Im selben Lauf wie (d): Der Start wartet in S-0; ein zweites
       --boot endet mit 75 (start.lock); "vpn-platform-start
       --zeit-bestaetigt --grund <Text>" endet mit 0, die Datei liegt
@@ -354,7 +375,9 @@ ZWECK:
   (o) Wiederaufruf bei laufenden Units und einer Drift wie in (a): S-5
       haelt sie an; danach laeuft keine Unit mit Start PLATTFORM.
       PLATFORM_START_NOT_READY erscheint, wenn status-start.json 15 min
-      nach dem Boot nicht OK zeigt (bei 14 min nicht).
+      nach dem Boot nicht OK zeigt (bei 14 min nicht). Wiederaufruf,
+      waehrend ein Lauf eines Zeitgebers arbeitet (etwa vpn-db-backup):
+      Der Lauf bleibt, keine Meldung PLATFORM_UNIT_STARTED_OUTSIDE.
 
   T-PF-24  Kein Werkzeug aus dem Webprozess. [PF-22]
   `sudo -l -U www-data` zeigt keinen Eintrag; ein Aufruf eines
@@ -390,8 +413,9 @@ ZWECK:
       Schritt von root traegt NACHGETRAGEN ein, wie der Zustand es zeigt.
   (c) Aufzeichnung nicht schreibbar (Testsystem): Der Schritt
       unterbleibt, das Werkzeug endet mit Meldung.
-  (d) Die Datei ist root 0600 und nur anhaengbar; ein Eintrag mit
-      --bestaetigt-von nennt Name und Grund.
+  (d) Die Datei ist root 0600 und nur anhaengbar (lsattr zeigt "a",
+      gesetzt bei der Einrichtung); ein Eintrag mit --bestaetigt-von
+      nennt Name und Grund.
   (e) Ein Ablauf von Hand, waehrend ein anderer die Sperre haelt: Er
       endet nach 120 s ohne Aenderung an Struktur, Rechten und Daten,
       mit Meldung (bei 119 s laeuft er noch).
@@ -405,8 +429,10 @@ ZWECK:
   (b) Nach vielen gescheiterten Laeufen und nach 5 Wochen (Uhr des
       Testsystems verstellt) stehen die Sicherungen der Stufen (48 h, 7
       Tage, 4 Wochen) und die zwei juengsten mit der Marke GEPRUEFT.
-  (c) "vpn-db-backup --abholen <Datei>" gibt die Datei aus und nennt ihre
-      SHA-256, vermerkt aber nichts; erst "--abgeholt <Datei> <SHA-256>"
+  (c) "vpn-db-backup --abholen <Datei>" gibt das Abholpaket aus (bei
+      einer Sicherung mit .meta.json und ihrer Signatur) und nennt die
+      SHA-256 der Datei, vermerkt aber nichts; erst "--abgeholt <Datei>
+      <SHA-256>"
       mit der richtigen Summe vermerkt die Abholung (falsche Summe:
       abgewiesen). Je Art: Ist die juengste bestaetigt abgeholte
       Sicherung mit Marke aelter als 3 Tage (gemessen an ihrer
@@ -427,6 +453,12 @@ ZWECK:
       h ist (bei 11 h nicht). Sperre belegt -> Exit 75, die
       Dienstverwaltung wiederholt nach 5 min; Exit 1 wiederholt sie nicht
       (RestartForceExitStatus=75, BASE-005_070 Abschnitt 4).
+  (f) Neuer Server ohne Bestaetigung der Offline-Kopie: Jeder Lauf und
+      "vpn-cek erzeugen" enden ohne Datei mit BACKUP_FAILED (Grund:
+      Schluessel nicht bestaetigt), nach 12 h BACKUP_STALE; nach
+      "vpn-db-setup --schluessel-abgeholt" sichert der naechste Lauf;
+      nach "--schluessel-erneuern G-2" wieder BACKUP_FAILED bis zur neuen
+      Bestaetigung.
 
   T-PF-29  CEK-Sicherung und Rotation. [PF-27]
   (a) Nach "vpn-cek erzeugen" und nach jeder Rotation liegt eine
@@ -452,7 +484,9 @@ ZWECK:
   (c) Gegenfall: ein Unterschied zum Soll nach der Aktualisierung fuehrt
       zu SCHEMA_MISMATCH.
   (d) Vor der Aktualisierung von mariadb-server liegt eine Sicherung mit
-      Marke vor; ohne sie bricht die Wartung vor (2) ab. Ein Update eines
+      Marke vor ("vpn-db-backup --jetzt", ohne Meldung
+      PLATFORM_UNIT_STARTED_OUTSIDE beim naechsten Start); ohne sie
+      bricht die Wartung vor (2) ab. Ein Update eines
       gehaltenen Pakets, das seit mehr als 7 Tagen aussteht (Uhr des
       Testsystems verstellt), meldet vpn-platform-check als
       PLATFORM_UPDATES_PENDING (nach 6 Tagen nicht). unattended-upgrades

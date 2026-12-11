@@ -154,7 +154,11 @@ KERNPUNKT:
          er sie angehalten hat (O_APPEND, eine Zeile je Unit; es gilt die
          letzte Zeile der Unit). Die Datei liegt unter /run und beginnt
          mit jedem Boot leer; so haelt ein Start nie an, was ein anderer
-         gleichzeitig startet. Annahme zu Debian: Paketskripte
+         gleichzeitig startet. Als von der Plattform gestartet gilt auch
+         der Lauf (.service) eines Zeitgebers, der in der Liste steht,
+         und ein Werkzeug, das als transiente Unit laeuft (BASE-005_050
+         Abschnitt 5): Beide stehen nicht in der Liste, und S-00 haelt
+         sie nicht an. Annahme zu Debian: Paketskripte
          aktivieren eine Unit bei der Neuinstallation und starten beim
          Upgrade nur eine laufende Unit neu; was dennoch aktiviert oder
          gestartet ist, raeumt S-00 auf.
@@ -236,19 +240,30 @@ KERNPUNKT:
                       Einspielablaufs, die Ruecknahme (SS-4 (6)) und das
                       Erneuern unter der Sperre (ROOT h). S-1, S-2 und
                       S-6 entfallen; S-00, S-0b und S-3 bis S-5 laufen.
+                      Zuerst prueft er, dass die Sperre gehalten wird
+                      (IS_USED_LOCK nennt eine Verbindung); sonst startet
+                      er nichts und endet mit WARTET_SPERRE (Exit 75).
                       S-0: Liegt weder das Signal noch eine Bestaetigung
                       vor, startet er nichts und endet mit WARTET_ZEIT
                       (Exit 75); die Dienste startet dann der Start der
                       Plattform (Unit), sobald die Zeit da ist. Das
                       Ergebnis geht als Exit-Code an den Aufrufer und in
                       status-start.json; der Aufrufer zeichnet es auf und
-                      meldet es. Bei 75, 78 oder 1 bleiben die nicht
-                      gestarteten Units angehalten, bis der Start der
-                      Plattform sie nach dem Beheben der Ursache startet.
+                      meldet es. Bei 75 ruft der Aufrufer nach der
+                      Freigabe seiner Sperre "systemctl restart
+                      vpn-platform-start"; der Start wiederholt dann alle
+                      30 s, bis die Ursache weg ist. Bei 78 und 1 bleiben
+                      die nicht gestarteten Units angehalten bis zum
+                      WIEDERAUFRUF (unten).
       --zeit-bestaetigt --grund <Text>   siehe S-0.
     Das ERNEUERN OHNE SPERRE (ein Konto haelt sie selbst, BASE-000_010
-    ROOT h) startet die Dienste des Kontos mit dem Modus --boot, also
-    mit der Sperre, wie BASE-000 es verlangt.
+    ROOT h) startet die Dienste des Kontos mit dem Modus --boot
+    ("systemctl restart vpn-platform-start"), also mit der Sperre, wie
+    BASE-000 es verlangt. Der Aufruf kehrt sofort zurueck; das Werkzeug
+    wartet, bis status-start.json ein Ergebnis mit einem Zeitpunkt nach
+    dem Aufruf zeigt, das OK, SCHEMA_MISMATCH oder TEILWEISE ist,
+    hoechstens 15 min, zeichnet es auf und meldet es (danach: das
+    zuletzt gelesene Ergebnis).
     Ein zweiter Start waehrend eines laufenden wird abgewiesen: --boot
     nimmt /run/retrotunnel/platform/start.lock (flock, ohne zu warten)
     von seinem Beginn an bis zu seinem Ende; ist sie belegt, endet er mit
@@ -274,7 +289,8 @@ KERNPUNKT:
     units_gestartet (von diesem Start), units_fehlen, zeit
     (SYNCHRONISIERT oder BESTAETIGT, mit Benutzer und Grund). Die Datei
     ist root 0644 und enthaelt kein Geheimnis (BASE-005_060 Abschnitt 2,
-    Transportregel).
+    Transportregel). Jeder Schreiber ersetzt sie atomar (temporaere
+    Datei, Umbenennen); es gilt die mit dem juengsten Zeitpunkt.
     MELDUNGEN DES STARTS (Alarmierung MOD-007, ANF-PF-10): jedes
     Ergebnis ausser OK und WARTET_ZEIT als PLATFORM_START_WAITING (75)
     bzw. PLATFORM_START_FAILED (78, 1), dazu PLATFORM_TIME_UNCONFIRMED
@@ -402,13 +418,23 @@ KERNPUNKT:
     solange es besteht, und schreibt es nach status-check.json. Ebenso
     meldet er jeden Neustart einer dieser Units durch die
     Dienstverwaltung seit seinem letzten Lauf (der Zaehler NRestarts der
-    Unit ist gestiegen), auch wenn die Pruefung wieder besteht. Die
-    Alarmierung uebernimmt MOD-007 (ANF-PF-10):
-    - MariaDB: Socket antwortet (mariadb-admin ping, ohne Anmeldung)
-    - FreeRADIUS: laeuft und beantwortet eine Anfrage Status-Server an
-      127.0.0.1:1812 (Voraussetzung bei BASE-020, ANF-PF-01 e)
+    Unit ist gestiegen), auch wenn die Pruefung wieder besteht. Eine
+    Unit, deren letzte Zeile in gestartet.list "angehalten" ist (ein
+    Ablauf oder die Wartung hat sie angehalten), gilt nicht als
+    ausgefallen: keine Meldung, ausser sie steht laenger als 4 h so
+    (Zeitlimit des laengsten Ablaufs). Jede Pruefung kommt ohne
+    Anmeldung und ohne Geheimnis aus und passt zum Profil von
+    vpn-platform-check (BASE-005_050 Abschnitt 5). Die Alarmierung
+    uebernimmt MOD-007 (ANF-PF-10):
+    - MariaDB: der Server antwortet am Socket ("mariadb-admin
+      --user=<Konto, das es nicht gibt> ping"; auch "Access denied"
+      heisst bereit - Annahme zu mariadb-admin; so meldet sich kein
+      Konto an)
+    - FreeRADIUS: laeuft, lauscht auf 127.0.0.1:1812 und 1813 und haelt
+      Verbindungen zur Datenbank (Socket oder 127.0.0.1:3306; ss -lunp,
+      ss -xp, ss -tnp)
     - OpenResty: SERVICE_WEB (.3) antwortet
-    - PHP-FPM: sein Socket antwortet
+    - PHP-FPM: sein Socket lauscht, gehalten von php-fpm (ss -xlp)
     - Tunnel: Interfaces existieren + Config geladen
     - nftables: FIREWALL_RULESET_READY (BASE-050_070 Abschnitt 8)
     - Notzugang: rtmgmt0 existiert
