@@ -2,7 +2,7 @@
 BASE-020 - INVARIANTEN (MUST)
 ================================================================================
 DATEI: BASE-020_090_INVARIANTEN.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
         Abschnitt 6)
@@ -26,10 +26,12 @@ AAA-32 bis AAA-42 sind neu in v1.1.
   AAA-03  Fail-Closed: keine Zusage ohne lesbare Datenbank im
           Soll-Schema-Stand. Jeder Fehler und jedes Zeitlimit eines
           Schrittes fuehrt zur Ablehnung mit Backend-Grund, nie zur
-          Zusage. Fuer BESTEHENDE Verbindungen gibt es genau zwei
-          benannte Ausnahmen: die Kulanzzeit bei WireGuard (befristet,
-          AAA-29) und den Fortbestand laufender L2TP-Sitzungen
-          (unbefristet, LT-39; BASE-020_020 Abschnitt 4).
+          Zusage; beendet FreeRADIUS eine Anfrage an seiner letzten
+          Zeitgrenze, ist es eine Ablehnung ohne Code (RM-1). Fuer
+          BESTEHENDE Verbindungen gibt es genau zwei benannte
+          Ausnahmen: die Kulanzzeit bei WireGuard (befristet, AAA-29)
+          und den Fortbestand laufender L2TP-Sitzungen (unbefristet,
+          LT-39; BASE-020_020 Abschnitt 4).
   AAA-04  SimUse=1 je Connection: hoechstens eine Laufzeitsitzung, keine
           Uebernahme - im Regelpfad durch Ablehnung (R_SIMUSE_ACTIVE,
           R_SIMUSE_GUARD_BUSY), im Ausnahmefall durch den Schlussriegel
@@ -85,9 +87,12 @@ AAA-32 bis AAA-42 sind neu in v1.1.
   AAA-15  radpostauth erhaelt je Zugangsversuch (ACCEPT und REJECT) eine
           Zeile, solange die Datenbank im Soll-Stand erreichbar ist und
           der Eintrag in seinem Zeitlimit gelingt; sonst steht die
-          Entscheidung im Journal. Die Spalte pass wird nie genannt; ein
-          formwidriger Name wird als '-' abgelegt. Kein Kennwort, Hash,
-          Halter oder keine Challenge in einem Protokoll.
+          Entscheidung im Journal. Eine Anfrage, die FreeRADIUS an seiner
+          letzten Zeitgrenze beendet, steht allein im Protokoll von
+          FreeRADIUS (ohne Namen; kein Fehlversuch, RM-1). Die Spalte
+          pass wird nie genannt; ein formwidriger Name wird als '-'
+          abgelegt. Kein Kennwort, Hash, Halter oder keine Challenge in
+          einem Protokoll.
   AAA-16  Eine gefundene Connection mit tunnel_type <> L2TP_IPSEC wird mit
           R_AUTH_TUNNEL_TYPE_MISMATCH abgewiesen.
 
@@ -142,9 +147,10 @@ AAA-32 bis AAA-42 sind neu in v1.1.
           lebt in BASE-040.
   AAA-27  Die Ablaufsprache von FreeRADIUS ordnet die Schritte,
           vergleicht und verzweigt (Muster, Stand gegen Soll, Status,
-          Rueckgaben und Fehlerklassen nach fester Tabelle). Sie fuehrt
-          keinen Zustand, keinen Zaehler und keine Zeitrechnung; diese
-          liegen bei Routine, Sonde, Pufferleser und Prueflauf.
+          Rueckgaben nach fester Tabelle). Sie fuehrt keinen Zustand,
+          keinen Zaehler und keine Zeitrechnung; diese liegen bei der
+          Routine, der Sonde und dem Pufferleser, einem eigenen Programm
+          (Reihenfolge, Fehlerklassen, Zaehler, Grenzen).
   AAA-28  Die Standard-Nebenpfade sind abgeschaltet oder leer:
           Gruppentabellen, huntgroups, das Simultaneous-Use von
           FreeRADIUS, checkrad, radutmp, die Abfragen zu Accounting-On
@@ -152,8 +158,9 @@ AAA-32 bis AAA-42 sind neu in v1.1.
   AAA-29  WireGuard-Kulanzzeit, befristete Ausnahme fuer bestehende
           Peers: waehrend der Stoerung keine Peer- und keine
           Policy-Aenderung; erreicht die kumulierte Stoerzeit
-          wg_failclosed_grace_seconds (bis zur Entscheidung des
-          Betreibers hoechstens 300 s), wird awg0 gestoppt; Ruecksetzen
+          wg_failclosed_grace_seconds (60..900 s, BM-0036) oder die
+          Grenze einer Notverlaengerung durch root (hoechstens 900 s, nur
+          fuer die laufende Stoerung), wird awg0 gestoppt; Ruecksetzen
           nur nach Stabilitaet; Warnung in drei Stufen ohne Datenbank;
           Stop von Hand jederzeit. Restrisiko und Obergrenze bei Ausfall
           des Controllers sind benannt (BASE-020_040 Abschnitt 3).
@@ -169,7 +176,9 @@ AAA-32 bis AAA-42 sind neu in v1.1.
 
   AAA-31  Reply-Message und radpostauth.reply enthalten bei REJECT genau
           einen Code aus BASE-020_070, unveraendert und ohne Detail; bei
-          ACCEPT ist reply NULL. Ein neuer Ablehnungsweg wird zuerst dort
+          ACCEPT ist reply NULL. Einzige Ausnahme: die Ablehnung an der
+          letzten Zeitgrenze traegt keinen Code und hinterlaesst keine
+          Zeile (RM-1). Ein neuer Ablehnungsweg wird zuerst dort
           eingetragen.
 
 ================================================================================
@@ -205,22 +214,27 @@ AAA-32 bis AAA-42 sind neu in v1.1.
           ersetzt den Abschluss der Bereinigung. acctstarttime wird beim
           Anlegen einmal gesetzt, ist nie NULL und aendert sich danach
           nicht (AR-1 bis AR-4).
-  AAA-37  Puffer: Jede Abrechnungsmeldung geht zuerst in den Puffer; ein
-          Pufferleser spielt in Eingangsreihenfolge nach. Ein dauerhaft
-          scheiternder Eintrag wird nach drei Fehlschlaegen
-          beiseitegelegt und haelt die uebrigen nicht auf; ein
-          wiederholbarer Fehler haelt alle an. Die Grenzen setzt der
-          Prueflauf durch (Verdichtung, dann aelteste zuerst, Alter
-          72 h). Zeitspalten mit der Annahmezeit; keine Kennwoerter;
-          Auskunft ohne Datenbank (P-a bis P-h).
+  AAA-37  Puffer: Jede Abrechnungsmeldung geht zuerst in den Puffer; der
+          Pufferleser (eigenes Programm) spielt in Eingangsreihenfolge
+          nach. Ein dauerhaft scheiternder Eintrag wird nach drei
+          Fehlschlaegen beiseitegelegt und haelt die uebrigen nicht auf;
+          ein wiederholbarer Fehler haelt alle an. Die Grenzen setzt der
+          Pufferleser durch (Verdichtung, dann aelteste zuerst, Alter
+          72 h). Ausser dem Schreiber und dem Betreiberweg aendert
+          allein er Dateien des Puffers, nur nach Uebernahme und nur
+          durch ganzes Ersetzen;
+          seine Stelle und seine Zaehler ueberstehen Abbruch und
+          Neustart, und ein unterbrochener Eintrag wirkt beim zweiten Mal
+          nicht doppelt. Zeitspalten mit der Annahmezeit; keine
+          Kennwoerter; Auskunft ohne Datenbank (P-a bis P-h).
   AAA-38  Jede Datenbankverbindung des AAA-Dienstes laeuft mit Weltzeit,
           READ-COMMITTED, strengem Modus und utf8mb4 (VR-1 bis VR-4) und
           mit den Zeitlimits des Antwortbudgets.
   AAA-39  Jeder Schritt des Anmeldepfads hat ein Zeitlimit; ihre Summe
           (Antwortbudget 7 s, mit Verbindungsaufbau und Postauth) liegt
           unter der letzten Grenze von FreeRADIUS (10 s, Ablehnung) und
-          diese unter dem Zeitlimit von accel-ppp (12 s). Kein Schritt
-          wartet unbegrenzt.
+          diese unter dem Zeitlimit von accel-ppp (12 s, eine
+          Wiederholung). Kein Schritt wartet unbegrenzt.
   AAA-40  FreeRADIUS lauscht nur auf 127.0.0.1:1812 und 1813 und kennt
           genau einen Client (127.0.0.1, accel-ppp). Shared Secret und
           Zugangsdatei des Kontos radius liegen mit den Rechten des

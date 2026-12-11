@@ -2,7 +2,7 @@
 BASE-020 - WIREGUARD-ADMISSION (abweichendes Zugangsmodell)
 ================================================================================
 DATEI: BASE-020_040_WIREGUARD_ADMISSION.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
         Abschnitt 6)
@@ -81,17 +81,18 @@ ZWECK:
   Datenbank, kein Ausfall.
 
 ================================================================================
-3) FAIL-CLOSED FUER WIREGUARD: KULANZZEIT (Betreiberentscheidung vom
-   2026-04-18; Mechanik BASE-040_060)
+3) FAIL-CLOSED FUER WIREGUARD: KULANZZEIT (Betreiberentscheidungen vom
+   2026-04-18 und vom 2026-12-11; Mechanik BASE-040_060)
 ================================================================================
 
   WireGuard kann einen Handshake nicht zurueckweisen. Fail-Closed wird
   deshalb auf Dienstebene hergestellt:
     - Bei Datenbankstoerung bleiben die Peers zunaechst eingetragen.
     - Es wird nichts hinzugefuegt, entfernt oder umgepolict.
-    - ERREICHT die kumulierte Stoerzeit wg_failclosed_grace_seconds
-      (g >= Grenze, BASE-040_060 Abschnitt 3), wird awg0 gestoppt
-      (awg-quick@awg0): Alle WireGuard-Verbindungen enden.
+    - ERREICHT die kumulierte Stoerzeit wg_failclosed_grace_seconds oder
+      die Grenze einer Notverlaengerung (g >= Grenze, BASE-040_060
+      Abschnitt 3), wird awg0 gestoppt (awg-quick@awg0): Alle
+      WireGuard-Verbindungen enden.
     - Nach stabiler Rueckkehr der Datenbank wird awg0 gestartet und aus
       SQL neu abgeglichen; die Clients verbinden sich von selbst neu.
   Stop und Start betreffen nur WireGuard; L2TP arbeitet unveraendert
@@ -147,11 +148,28 @@ ZWECK:
     wg_grace_reset_stable_seconds   600 | 120..3600
     wg_recovery_min_stable_seconds   30 | 10..600
   Reihenfolge: warn < alert < failclosed (BASE-090 WK-d, WK-e).
-  OBERGRENZE BIS ZUR ENTSCHEIDUNG DES BETREIBERS (OPEN-AAA-01): 300 s
-  fuer wg_failclosed_grace_seconds, also 60..300 (und warn, alert
-  darunter); beantragt bei BASE-090 (ANF-AAA-06). Der Key ist LIVE und
-  von der Verwaltung zur Laufzeit einstellbar; die Obergrenze des
-  Katalogs ist die Grenze dessen, was sie einstellen kann.
+  OBERGRENZE (Betreiberentscheidung BM-0036 vom 2026-12-11; OPEN-AAA-01
+  entschieden): wg_failclosed_grace_seconds bleibt variabel in 60..900 s
+  (bis 15 Minuten), Vorschlag und Notwert 300 s; warn und alert
+  darunter. Der Key ist LIVE: Die Verwaltung stellt den Wert zur
+  Laufzeit ein, etwa vorab fuer bekannte Lastphasen. Das laengere
+  Restrisiko traegt der Betreiber.
+  NOTVERLAENGERUNG (neu in v1.3; Wunsch des Betreibers, BM-0036):
+  Solange die Datenbank ausgefallen ist, laesst sich der Key nicht
+  aendern - er steht in der Datenbank (BASE-090 DEC-ST-06). Fuer eine
+  laufende Stoerung darf root deshalb ueber den Notzugang (rtmgmt0 oder
+  Konsole; BASE-020_020 Abschnitt 4) die Grenze lokal anheben,
+  hoechstens bis 900 s. Sie gilt, bis die Stoerzeit zurueckgesetzt wird
+  (WG-GRACE-03), danach wieder der Wert der Datenbank; sie steht im
+  Journal und wird nach der Rueckkehr der Datenbank im
+  Ereignisprotokoll nachgetragen. Beenden laesst sich
+  die Kulanzzeit jederzeit von Hand (WG-GRACE-05). Realisierung:
+  BASE-040 (Controller) und BASE-090 (Ausnahme zu DEC-ST-06); ANF-AAA-10
+  e, ANF-AAA-06.
+  PEAK-MODUS: Ob der Peak-Modus (MOD-009) die Kulanzzeit in Lastphasen
+  anhebt, prueft MOD-009 in seinem Block (Wunsch des Betreibers,
+  BM-0036; hoechstens 900 s). Bis dahin gibt es keine Kopplung
+  (ANF-AAA-11).
 
   RESTRISIKO UND SEINE BEWERTUNG (BF-0061, Anteil BASE-020):
     Ein Peer KANN waehrend der Kulanzzeit:
@@ -164,37 +182,43 @@ ZWECK:
       - neu zugelassen werden (kein Eintragen ohne Datenbank);
       - seinen Policy-Zustand wechseln, weder lockerer noch strenger;
       - einen zweiten Endpunkt erhalten;
-      - die Kulanzzeit verlaengern: Sie summiert sich (WG-GRACE-03).
+      - die Kulanzzeit verlaengern: Sie summiert sich (WG-GRACE-03);
+        anheben kann sie allein root (NOTVERLAENGERUNG, oben).
     Was ihm in dieser Zeit HAETTE entzogen werden sollen: eine
     Entscheidung, die ohne Datenbank nicht getroffen werden kann
     (Sperrung durch die Verwaltung, faellige Frist, erschoepfte Quota),
     oder eine kurz vor dem Ausfall festgeschriebene Sperrung, deren
     Herstellung noch aussteht (der Auftrag bleibt im Auftragsbuch und
-    wirkt nach der Rueckkehr).
-    OBERGRENZE (praezisiert in v1.2; F-G016-23): wg_failclosed_grace_
-    seconds bei laufendem Controller, gemessen in seinem Takt; der
-    Vorschlag und bis zur Entscheidung des Betreibers die Obergrenze
-    sind 300 s. Faellt der Controller aus, gilt BASE-040_060 Abschnitt
-    7: hoechstens etwa fuenf Neustarts (je hoechstens Watchdog 30 s und
-    RestartSec), danach stoppt vpn-wg-failclosed awg0. Startet der
-    Controller waehrend der Stoerung neu, gilt der Notwert des Katalogs
-    (300 s; BASE-090 DEC-ST-06) - ein hoeherer Wert gilt also nur,
-    solange der Controller ununterbrochen laeuft.
+    wirkt nach der Rueckkehr). Bei 900 s wirkt eine solche
+    Entscheidung bis zu 15 Minuten spaeter, mit Ausfall des Controllers
+    laenger (unten).
+    OBERGRENZE (praezisiert in v1.2, angepasst in v1.3): der Wert von
+    wg_failclosed_grace_seconds bei laufendem Controller, gemessen in
+    seinem Takt, oder die Grenze einer Notverlaengerung - hoechstens
+    900 s; der Vorschlag ist 300 s. Faellt der Controller aus, gilt
+    BASE-040_060 Abschnitt 7: hoechstens etwa fuenf Neustartversuche (je
+    hoechstens Watchdog und RestartSec), danach stoppt
+    vpn-wg-failclosed awg0. Die Dauer in Sekunden legt BASE-040 fest
+    (ANF-AAA-10 g); bei kleinem Wert (etwa 60 s) kann sie den Wert
+    uebersteigen (F-G017-10). Ein gueltig gelesener Wert und eine
+    laufende Notverlaengerung sollen einen Neustart des Controllers
+    ueberstehen (ANF-AAA-10 f); erst beim Kaltstart des Servers ohne
+    Datenbank gilt der Notwert 300 s (BASE-090 DEC-ST-06). Bis BASE-040
+    das umsetzt, faellt ein hoeherer Wert nach einem Neustart des
+    Controllers auf 300 s zurueck.
     SOFORTMITTEL: der Stop von Hand fuer alle (WG-GRACE-05) oder, fuer
     einen einzelnen Peer, sein Entfernen von Hand ueber den Notzugang
     rtmgmt0 (awg set awg0 peer <Schluessel> remove). Nach der Rueckkehr
     traegt der Abgleich einen solchen Peer wieder ein, solange SQL ihn
     verlangt; die Verwaltung sperrt die Connection dann regulaer.
-    BEWERTUNG DES HAUPTARCHITEKTEN (zur unabhaengigen Pruefung
-    vorgelegt; vom Pruefer der Runde 1 fuer 300 s bestaetigt, Restkern
-    MINOR): Die Ausnahme ist benannt (Abschnitt 3 und BASE-020_020
-    Abschnitt 4), begrenzt, gemeldet und jederzeit von Hand beendbar.
-    Gedeckt ist sie von der Betreiberentscheidung vom 2026-04-18 (fuenf
-    Minuten Kulanz, dann Dienst-Stop) fuer 300 s. Werte darueber
-    erweiterten das Fenster ueber das Entschiedene hinaus; die
-    Obergrenze 900 s stammt aus BASE-090, nicht aus der
-    Betreiberentscheidung. Die Frage an den Betreiber steht als
-    OPEN-AAA-01 im INDEX Abschnitt 9; bis zu seiner Antwort gilt 300 s.
+    BEWERTUNG (v1.3): Die Ausnahme ist benannt (Abschnitt 3 und
+    BASE-020_020 Abschnitt 4), begrenzt (hoechstens 900 s; bei Ausfall
+    des Controllers wie oben), gemeldet und jederzeit von Hand
+    beendbar - fuer alle oder fuer einen Peer. Gedeckt ist sie von den
+    Betreiberentscheidungen vom 2026-04-18 (Kulanz, dann Dienst-Stop)
+    und vom 2026-12-11 (BM-0036: variabel bis 15 Minuten; das laengere
+    Restrisiko traegt der Betreiber). Die Pruefer der Runden 1 und 2
+    haben den Restkern als MINOR eingestuft (BF-0061-P016, -P017).
 
   ERFUELLUNG (Zuordnung zur Mechanik): BASE-040_060 Abschnitt 8.
 

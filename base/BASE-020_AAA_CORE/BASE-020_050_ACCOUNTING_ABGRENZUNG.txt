@@ -2,7 +2,7 @@
 BASE-020 - ACCOUNTING: ROLLE, SCHEMA, PUFFER, AUFBEWAHRUNG
 ================================================================================
 DATEI: BASE-020_050_ACCOUNTING_ABGRENZUNG.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
         Abschnitt 6)
@@ -151,19 +151,37 @@ ZWECK:
    ANF-SC-04 c)
 ================================================================================
 
-  AUFBAU (v1.2; F-G016-01, -04): JEDE Abrechnungsmeldung wird zuerst
-  hier abgelegt (BASE-020_030 Abschnitt 4, entkoppelt). Drei Traeger:
+  AUFBAU (v1.2; Traeger neu in v1.3, F-G016-04, F-G017-05, -07): JEDE
+  Abrechnungsmeldung wird zuerst hier abgelegt (BASE-020_030 Abschnitt
+  4, entkoppelt). Zwei Traeger:
     SCHREIBER    FreeRADIUS, Ablagemodul detail (Konto freerad; BASE-005
-                 ANF-PF-01 d bestaetigt); eine Datei je Stunde.
-    LESER        FreeRADIUS, ein zweiter virtueller Server
-                 ("Pufferleser"): liest die abgeschlossenen und die
-                 laufende Datei in Eingangsreihenfolge und schreibt nach
-                 AR-1 bis AR-7; ein Leser.
-    PRUEFLAUF    vpn-acct-buffer-check (Zeitgeber, alle 60 s, Konto
-                 freerad; BASE-020_INDEX Abschnitt 5): misst, verdichtet,
-                 verwirft nach den Grenzen, schreibt die Statusdatei. Er
-                 beruehrt nur Dateien, die weder geschrieben noch gelesen
-                 werden.
+                 ANF-PF-01 d bestaetigt): eine Datei je Stunde, jede
+                 Meldung ein Eintrag; die Datei wird bei jedem Schreiben
+                 gesperrt (E-AAA-05).
+    LESER        der Pufferleser vpn-acct-buffer, ein eigenes Programm
+                 neben FreeRADIUS (Konto freerad, Datenbankkonto radius
+                 ueber db-radius.cnf; BASE-020_INDEX Abschnitt 5). Er
+                 spielt nach (BASE-020_030 M5 bis M7), ordnet Fehler nach
+                 Klassen, legt beiseite, haelt die Grenzen und schreibt
+                 die Statusdatei. Ausser dem Schreiber, der nur anhaengt,
+                 und root, der auf dem Betreiberweg eine Datei aus
+                 beiseite/ zuruecklegt, aendert allein er Dateien im
+                 Puffer; der Prueflauf der v1.2 entfaellt.
+  UEBERNAHME: Der Leser uebernimmt eine Datei - zum Nachspielen die
+  aelteste, zum Verdichten auch weitere -, indem er sie umbenennt und
+  danach die Sperre des Schreibers abwartet; neue Meldungen schreibt das
+  Ablagemodul in eine neue Datei (E-AAA-05). Nur uebernommene Dateien
+  liest, kuerzt oder verdichtet er.
+  FORTSCHRITT: Nach jedem erledigten Eintrag vermerkt der Leser die
+  Stelle dauerhaft in seiner Zustandsdatei im Puffer (M7); eine ganz
+  erledigte Datei loescht er. Nach einem Abbruch oder Neustart macht er
+  an der vermerkten Stelle weiter. Ein Eintrag, dessen Bearbeitung
+  unterbrochen wurde, wird noch einmal nachgespielt - ohne doppelte
+  Wirkung: Zeile und Buchung folgen AR-1 bis AR-4, und eine zweite
+  Freigabe der Sperre bleibt ohne Wirkung (BASE-020_030 Abschnitt 4).
+  ERSETZEN: Eine Datei - auch die Zustandsdatei - wird nur ganz ersetzt:
+  neue Datei schreiben, auf die Platte bringen, umbenennen. Ein Abbruch
+  hinterlaesst die alte oder die neue Datei, nie eine halbe.
 
   P-a  ORT /var/lib/vpn-accounting/l2tp-acct-buffer/ (freerad:freerad
        0700; BASE-005_040 Abschnitt 5), darin beiseite/ fuer
@@ -177,7 +195,11 @@ ZWECK:
        vor einem Ausfall koennen fehlen (E-AAA-08, mit Ausweichweg).
   P-c  REIHENFOLGE: Ein Leser spielt alle Meldungen in Eingangsreihenfolge
        nach - damit auch je Sitzung (BASE-070_050 P-c). Einen Direktweg
-       gibt es nicht.
+       gibt es nicht. Die Dateien folgen einander nach ihrem Namen (Zeit
+       der Anlage). Wird die Systemuhr zurueckgestellt, kann eine neuere
+       Datei vor eine aeltere geraten; AR-1 bis AR-4 vertragen jede
+       Reihenfolge ohne Zaehlerverlust, und eine geschlossene Zeile wird
+       nie wieder geoeffnet (AR-2).
   FEHLERKLASSEN BEIM NACHSPIELEN (neu in v1.2; F-G016-01):
        WIEDERHOLBAR: keine Verbindung, Zeitlimit, Sperrwartezeit,
          Verklemmung, Schema-Stand ungleich oder unbestimmt. Der Eintrag
@@ -185,7 +207,8 @@ ZWECK:
          folgenden Eintraege warten - sie scheiterten genauso.
        DAUERHAFT: jeder andere Fehler dieses Eintrags, wenn unmittelbar
          danach Verbindung und Schema-Stand in Ordnung sind (eine kurze
-         Pruefanweisung auf derselben Verbindung). Nach drei solchen
+         Pruefanweisung auf derselben Verbindung). Zwischen den
+         Versuchen gilt dieselbe Pause (5 s, dann 10 s). Nach drei solchen
          Fehlschlaegen wird der Eintrag BEISEITEGELEGT (Datei in
          beiseite/, Meldecode ACCT_BUFFER_SET_ASIDE, Zaehler), und der
          Leser macht mit dem naechsten weiter. Ein beiseitegelegter
@@ -196,42 +219,74 @@ ZWECK:
        So haelt kein einzelner Eintrag die uebrigen auf. Der Reihenfolge
        seiner Sitzung fehlt ein beiseitegelegter Eintrag; AR-1 bis AR-4
        vertragen das (Zaehler nur nach oben, Abschluss nach AR-3).
-  P-d  GRENZEN (der Prueflauf, nicht der Schreiber):
-       - Ueber der weichen Grenze entfernt er Interim-Meldungen, die eine
-         spaetere Meldung derselben Sitzung ersetzt (sie traegt die
-         vollstaendigen Zaehler; VERDICHTUNG, verlustfrei fuer die
-         Buchung; ACCT_BUFFER_INTERIM_DROPPED).
+  P-d  GRENZEN (der Pufferleser, nicht der Schreiber; geprueft vor jedem
+       Eintrag und waehrend einer Pause hoechstens alle 60 s):
+       - Ueber der weichen Grenze entfernt er jede Interim-Meldung, zu
+         der eine spaetere Interim- oder Stop-Meldung derselben
+         acctuniqueid mit mindestens gleichen Zaehlern vorliegt
+         (VERDICHTUNG, verlustfrei fuer die Buchung;
+         ACCT_BUFFER_INTERIM_DROPPED). Start- und Stop-Meldungen
+         entfernt die Verdichtung nie; eine Start-Meldung ersetzt keine
+         Interim-Meldung (F-G017-09).
        - Bleibt die harte Grenze ueberschritten, entfernt er die
          aeltesten Eintraege, Interim-Meldungen vor Start- und
          Stop-Meldungen (ACCT_BUFFER_FULL).
        - Eintraege, die aelter als 72 h sind, entfernt er
          (ACCT_BUFFER_AGED_OUT); die Bereinigung schliesst die Zeile dann
          nach ihren Regeln (BASE-070_040).
-       Zwischen zwei Laeufen kann der Puffer eine Grenze um hoechstens
-       die Meldungen eines Takts ueberschreiten; SPOOL_HARD_MAX_BYTES
-       (2 GiB) liegt weit darueber. Jeder Verwurf wird gezaehlt und
+       Am Kopf des Puffers entfernt er einen Eintrag, indem er die Stelle
+       weitersetzt; in den uebrigen uebernommenen Dateien durch Ersetzen.
+       Unter der weichen Grenze entfernt er nichts ausser Eintraegen, die
+       aelter als 72 h sind. Zwischen zwei Pruefungen kann der Puffer eine
+       Grenze um hoechstens die Meldungen von 60 s ueberschreiten;
+       SPOOL_HARD_MAX_BYTES (2 GiB) liegt weit darueber. Jeder Verwurf
+       wird gezaehlt (Zustandsdatei, ueber Neustarts hinweg) und
        gemeldet, ebenso Fuellstand, Alter des aeltesten Eintrags und
-       erreichte Grenze (Meldecode ACCT_BUFFER_NOT_EMPTY, wenn ein
-       Eintrag aelter als 60 s ist) - ueber die Statusdatei und das
-       Journal, ohne Datenbank.
+       erreichte Grenze - ueber die Statusdatei und das Journal, ohne
+       Datenbank. ACCT_BUFFER_NOT_EMPTY ist ein Hinweis, sobald ein
+       Eintrag aelter als 60 s ist; den Alarm nach
+       vpn_l2tp_buffer_drain_alert_seconds (Vorschlag 600 s) gibt BASE-070
+       aus der Statusdatei (BASE-070_070; ANF-AAA-07 e; F-G017-11).
+       LAEUFT DER LESER NICHT (Absturz in Folge, Watchdog), haelt
+       niemand die Grenzen: Der Puffer waechst ohne Verdichtung (etwa
+       1,4 GiB je Tag, siehe LAST); die Statusdatei veraltet, und die
+       Plattform meldet nach 120 s ACCT_BUFFER_READER_DOWN.
+       SPOOL_HARD_MAX_BYTES bleibt die Sicherheitsgrenze der Plattform
+       (BASE-005_040).
   P-e  Der Puffer enthaelt keine Kennwoerter (Abrechnungsmeldungen
        tragen keine). Er enthaelt Class (den Halter), weil der Leser mit
        ihm die Sperre freigibt; der Ordner ist nur fuer freerad und root
-       lesbar, und der Halter erscheint in keiner Ausgabe des Prueflaufs
-       (AAA-35).
+       lesbar, und der Halter erscheint in keiner Ausgabe des
+       Pufferlesers (AAA-35).
   P-f  Nachgespielt wird mit den Regeln aus Abschnitt 3 (AR-4).
-  P-g  PUFFERAUSKUNFT ohne Datenbank: Das Verzeichnis (Dateien, Groesse,
-       Zeitstempel) und in jedem Eintrag die Abrechnungskennung
-       (acctuniqueid) sind fuer root lesbar; der L2TP-Abgleich bildet
-       daraus /run/retrotunnel/session/buffer-index (BASE-070_040 G-8 a).
+  P-g  PUFFERAUSKUNFT ohne Datenbank: Das Verzeichnis (Dateien samt
+       beiseite/, Groesse, Zeitstempel) und in jedem Eintrag die
+       Abrechnungskennung (acctuniqueid) sind fuer root lesbar; der
+       L2TP-Abgleich bildet daraus /run/retrotunnel/session/buffer-index
+       (BASE-070_040 G-8 a). Ein beiseitegelegter Eintrag zaehlt dazu:
+       Die Sitzung gilt bis zur Wartegrenze von G-8 a als noch nicht
+       nachgespielt (F-G017-10).
        Fuellstand, Alter, Zaehler und die Zahl beiseitegelegter Eintraege
        stehen in der Statusdatei /run/retrotunnel/aaa/buffer-status
        (fuer alle lesbar, ohne Kennungen und ohne Halter).
   P-h  Die Zeitspalten tragen die Annahmezeit (BASE-020_030 M2), nicht
        die Zeit des Nachspielens.
-  Ein Anhalten des Dienstes laesst den Puffer auf der Platte; nach dem
+  Ein Anhalten der Dienste laesst den Puffer auf der Platte; nach dem
   Start geht es weiter - auch ohne Datenbank (Pufferbetrieb,
   BASE-020_030 Abschnitt 6).
+  VERLUSTGRENZEN (neu in v1.3; F-G017-01, F-G017-08 c): Verloren gehen
+  kann eine Meldung nur (1) an den Grenzen und am Alter des Puffers
+  (gezaehlt und gemeldet, P-d), (2) in den letzten Sekunden vor einem
+  Stromausfall (E-AAA-08), (3) wenn der AAA-Dienst sie auch nach der
+  Wiederholung durch accel-ppp nicht annimmt (Dienst laenger als etwa
+  24 s nicht bereit oder Puffer nicht beschreibbar; ANF-AAA-04 a,
+  E-AAA-10). Folgen im Fall (3): eine verlorene Start-Meldung - die
+  Zeile entsteht mit der naechsten Interim-Meldung (AR-1), oder
+  accel-ppp beendet die Sitzung (E-AAA-10); eine Interim-Meldung -
+  keine, die naechste traegt die vollen Zaehler; eine Stop-Meldung -
+  die Bereinigung schliesst die Zeile (BASE-070_040), und der Verbrauch
+  seit der letzten Interim-Meldung fehlt (hoechstens ein Abstand,
+  Vorschlag 60 s).
   LAST (Annahme): 1.000 Sitzungen mit Interim 60 s ergeben etwa 17
   Meldungen je Sekunde, ein Eintrag etwa 1 KiB. Ohne Verdichtung waechst
   der Puffer in einer Stoerung um etwa 1,4 GiB je Tag; die Verdichtung

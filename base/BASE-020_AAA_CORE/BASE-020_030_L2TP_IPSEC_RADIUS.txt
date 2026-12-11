@@ -2,7 +2,7 @@
 BASE-020 - L2TP/IPsec: FREERADIUS-REALISIERUNG
 ================================================================================
 DATEI: BASE-020_030_L2TP_IPSEC_RADIUS.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
         Abschnitt 6)
@@ -181,8 +181,8 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
   Routine nach der festen Tabelle oben. Sie fuehrt keinen Zustand,
   keinen Zaehler und keine Zeitrechnung; Sperre, Wahrheit laut radacct
   und Nachpruefung liegen in der Routine, die Laufzeit in der Sonde,
-  Reihenfolge und Grenzen des Puffers beim Pufferleser und beim
-  Prueflauf (BASE-020_050 Abschnitt 4).
+  Reihenfolge, Fehlerklassen und Grenzen des Puffers beim Pufferleser,
+  einem eigenen Programm (BASE-020_050 Abschnitt 4).
 
 ================================================================================
 4) ACCOUNTING-PFAD (radacct)
@@ -197,9 +197,9 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
   zuerst in den Puffer; geschrieben wird radacct allein vom Pufferleser.
   Einen Direktweg gibt es nicht mehr. So braucht der Annahmepfad weder
   die Datenbank noch einen Zustand "Puffer leer?", und alle Meldungen
-  laufen durch EINE Reihenfolge (Standardmuster von FreeRADIUS:
-  Ablagemodul detail als Schreiber, ein zweiter virtueller Server als
-  Leser im selben Dienst).
+  laufen durch EINE Reihenfolge. Schreiber ist das Ablagemodul detail
+  von FreeRADIUS, Leser der Pufferleser vpn-acct-buffer, ein eigenes
+  Programm neben FreeRADIUS (neu in v1.3; BASE-020_050 Abschnitt 4).
 
   ANNAHME JE MELDUNG (Start, Interim, Stop):
     M1  acctuniqueid bilden (Standardregel von FreeRADIUS: Hash ueber
@@ -212,14 +212,18 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
     M3  Die Meldung in den Puffer schreiben (BASE-020_050 Abschnitt 4).
     M4  Erst danach antwortet der AAA-Dienst dem Daemon (P-b;
         Haltbarkeit E-AAA-08). Scheitert das Schreiben (Platte voll,
-        Rechte), antwortet er nicht; accel-ppp wiederholt die Meldung.
+        Rechte), antwortet er nicht; accel-ppp wiederholt die Meldung
+        einmal nach 12 s (ANF-AAA-04 a). Bleibt sie auch dann
+        unbeantwortet, ist sie verloren (VERLUSTGRENZEN, BASE-020_050
+        Abschnitt 4).
 
   NACHSPIELEN JE EINTRAG (Pufferleser, Eingangsreihenfolge):
     M5  Schema-Stand pruefen und den Eintrag nach den Abfrageregeln
         AR-1 bis AR-7 in radacct schreiben (BASE-020_050 Abschnitt 3);
         Fehler nach den Fehlerklassen in BASE-020_050 Abschnitt 4.
     M6  War es eine Start-Meldung mit Class: Freigabe der Sperre (unten).
-    M7  Den Eintrag als erledigt aus dem Puffer nehmen.
+    M7  Die Stelle hinter dem Eintrag dauerhaft vermerken; er ist
+        erledigt (FORTSCHRITT, BASE-020_050 Abschnitt 4).
   Im Regelbetrieb liegt zwischen Annahme und Zeile weniger als eine
   Sekunde.
 
@@ -227,7 +231,9 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
     Nachdem der Pufferleser die radacct-Zeile der Start-Meldung
     geschrieben hat, im selben Verarbeitungsschritt: Aufruf der Routine
     "Sperre freigeben" (Arbeitsname l2tp_admission_release; BASE-070)
-    mit Anmeldename und dem Class der Meldung. Die Routine loescht NUR
+    mit Anmeldename und dem Class der Meldung (im Eintrag in der
+    Darstellung des Ablagemoduls; der Leser gibt dieselben Oktette
+    weiter, 24 bis 32 Zeichen [0-9a-f], HALTER oben). Die Routine loescht NUR
     die Sperre L2TP_ADMISSION dieser Connection mit holder = Class.
     - Kein Class oder ein fremdes Class: keine Wirkung; die Sperre
       laeuft ab.
@@ -304,9 +310,22 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
   LETZTE GRENZE: FreeRADIUS beendet eine Anfrage, die laenger als 10 s
   besteht (Wartezeit eingeschlossen), mit einer Ablehnung
   (max_request_time; E-AAA-06). Diese Ablehnung traegt keinen Grund
-  (Ausnahme von RM-1); das Protokoll von FreeRADIUS nennt den Abbruch.
-  RESERVE: accel-ppp wartet 12 s auf die Antwort, ohne Wiederholung
-  (ANF-AAA-04 a) - laenger als die letzte Grenze.
+  (Ausnahme von RM-1); das Protokoll von FreeRADIUS nennt den Abbruch
+  ohne Anmeldenamen (Abschnitt 8 i). Sie hinterlaesst weder eine Zeile
+  in radpostauth noch eine Journalzeile und ist kein Fehlversuch
+  (AAA-15, AAA-31; F-G017-02).
+  RESERVE: accel-ppp wartet 12 s auf die Antwort - laenger als die
+  letzte Grenze - und wiederholt eine unbeantwortete Anfrage einmal
+  (ANF-AAA-04 a; neu in v1.3, F-G017-01). Im Regelbetrieb antwortet
+  FreeRADIUS binnen 10 s, eine Wiederholung entsteht dann nicht; sie
+  ueberbrueckt einen Neustart des Dienstes, vor allem fuer
+  Abrechnungsmeldungen (Abschnitt 4 M4). Ein wiederholter
+  Access-Request traegt dieselbe Kennung und denselben Authenticator:
+  Laeuft die erste Bearbeitung noch oder liegt ihre Antwort noch vor,
+  beantwortet FreeRADIUS das Doppel ohne neue Bearbeitung; nach einem
+  Neustart wird es neu bearbeitet - mit derselben Pruefkette (eine
+  Sperre aus dem ersten Versuch fuehrt zu R_SIMUSE_GUARD_BUSY;
+  E-AAA-10).
   LAST (Annahme): Nach einem Neustart von accel-ppp melden sich bis zu
   1.000 Clients binnen etwa einer Minute neu an. Eine Anmeldung kostet
   im Regelfall unter 50 ms (eine Lesung, ein Programmaufruf, ein Aufruf
@@ -319,15 +338,17 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
   START OHNE DATENBANK (v1.2; F-G016-07): Die Startpruefung
   (ExecStartPre; BASE-020_INDEX Abschnitt 5 n) unterscheidet:
     Stand gleich dem Soll              Start
-    Stand bestimmt und ungleich, oder  KEIN Start (SCHEMA_MISMATCH)
-    unbestimmt (etwa eine laufende
-    Migration)
-    Datenbank nicht erreichbar         Start im PUFFERBETRIEB:
-                                       Anmeldungen enden mit
-                                       R_AUTH_BACKEND_SQL_DOWN,
-                                       Abrechnung geht in den Puffer,
+    Stand bestimmt und ungleich, oder  KEIN Start (SCHEMA_MISMATCH;
+    eine Migration laeuft              Exit 78, keine Wiederholung)
+    Datenbank nicht erreichbar,        Start im PUFFERBETRIEB:
+    antwortet nicht binnen 10 s,       Anmeldungen enden mit
+    Zugang abgelehnt oder Stand        R_AUTH_BACKEND_SQL_DOWN,
+    nicht lesbar                       Abrechnung geht in den Puffer,
                                        der Pufferleser wartet
                                        (Fehlerklasse wiederholbar)
+  (Exit-Codes und Meldungen: BASE-020_INDEX Abschnitt 5 n; neu gefasst in
+  v1.3, F-G017-03.) Voraussetzung: FreeRADIUS startet ohne Verbindung zur
+  Datenbank und verbindet beim ersten Zugriff (Abschnitt 8 h; E-AAA-11).
   So nimmt ein Dienst, der waehrend einer Datenbankstoerung neu startet
   (Absturz, Neustart von Hand), weiter Abrechnungsmeldungen an. Die
   Pruefung je Anfrage (A3, AR-7) bleibt: Ist die Datenbank zurueck, aber
@@ -336,8 +357,11 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
   PRUEFEN (BASE-005_080 S-4).
 
   Recovery: Ist die Datenbank wieder erreichbar und im Soll-Stand,
-  gelingt die naechste Anmeldung ohne weiteres Zutun, und der
-  Pufferleser holt den Rueckstand auf (BASE-020_050 Abschnitt 4).
+  gelingt die naechste Anmeldung ohne weiteres Zutun und ohne Neustart
+  (der Pool verbindet neu; E-AAA-11), und der Pufferleser holt den
+  Rueckstand auf (BASE-020_050 Abschnitt 4). Ist sie zurueck, aber im
+  falschen Stand, bleibt jede Anmeldung abgelehnt und nichts wird
+  geschrieben (A3, AR-7); SCHEMA_MISMATCH meldet es.
 
 ================================================================================
 7) RECHTE DES KONTOS radius (Bestaetigung von BASE-000_010 2.2;
@@ -397,9 +421,10 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
   b) CLIENTS: genau ein Client 127.0.0.1 (accel-ppp) mit dem Shared
      Secret C-1; keine Clients aus der Datenbank.
   c) MODULE: sql (Anmeldelesung, Abfrageregeln, Postauth), mschap, exec
-     (Sonde), detail (Puffer: Schreiber), linelog (Journal); dazu der
-     Pufferleser als zweiter virtueller Server, der allein die
-     abgelegten Meldungen liest (Abschnitt 4). ABGESCHALTET: files,
+     (Sonde), detail (Puffer: Schreiber; eine Datei je Stunde,
+     Sperre bei jedem Schreiben, Dateirechte 0600), linelog (Journal).
+     Kein zweiter virtueller Server: Die abgelegten Meldungen liest
+     allein der Pufferleser (Abschnitt 4). ABGESCHALTET: files,
      pap, chap, eap, unix, expiration, logintime, radutmp, sradutmp,
      preprocess mit hints und huntgroups.
   d) VERFAHREN: nur MS-CHAP v2 (A7).
@@ -415,16 +440,21 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
   h) PARALLELITAET: hoechstens 64 Bearbeiter und 64 Verbindungen zur
      Datenbank (Budget BASE-005_020 Abschnitt 8); Verbindungen
      mit den Sitzungswerten VR-1 bis VR-4 und den Zeitlimits aus
-     Abschnitt 6; max_request_time 10 s.
+     Abschnitt 6; max_request_time 10 s. Der Pool des sql-Moduls baut
+     beim Start keine Verbindung auf (start = 0) und verbindet bei
+     Bedarf; nach einem gescheiterten Verbindungsversuch wartet er
+     hoechstens 1 s (retry_delay; E-AAA-11, F-G017-04).
   i) PROTOKOLL: je Entscheidung eine Zeile ins Journal mit den Feldern
      Ergebnis, Grund, Fehlversuch (ja/nein nach BASE-020_070 Abschnitt
      1 - eine feste Zuordnung je Grund), Detail, Name nur nach
      bestandenem A1, Gegenstelle; nie Kennwort, Hash, Challenge oder
-     Halter. Das Protokollieren von Kennwoertern (auth_badpass,
-     auth_goodpass) ist aus. Dateien unter /var/log/freeradius/ nur
-     nach der Registry von BASE-005.
+     Halter. Das Protokoll von FreeRADIUS selbst nennt keine
+     Anmeldenamen und keine Kennwoerter: auth, auth_badpass und
+     auth_goodpass sind aus (F-G017-10). Dateien unter
+     /var/log/freeradius/ nur nach der Registry von BASE-005.
   j) ABLAUFSPRACHE: vergleichen und verzweigen ja; kein Zustand, kein
-     Zaehler, keine Zeitrechnung (AAA-27; Abschnitt 3 Ende).
+     Zaehler, keine Zeitrechnung (AAA-27; Abschnitt 3 Ende). Fehlerklassen,
+     Zaehler und Pausen des Puffers fuehrt der Pufferleser.
   k) ABGRENZUNG: Der IPsec-PSK gehoert BASE-030, nicht zur Anmeldung.
 
   NEBENPFADE (MUST abgeschaltet oder leer): radgroupcheck,
