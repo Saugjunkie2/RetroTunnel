@@ -2,11 +2,11 @@
 BASE-030 - MTU, MSS-CLAMPING UND NAT-TRAVERSAL
 ================================================================================
 DATEI: BASE-030_060_MTU_MSS_NAT_T.txt
-VERSION: v1.4
+VERSION: v1.5
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Block M2-030 TRAGFAEHIG uebergeben, Runde 3
-        eingearbeitet; Entwurf in der Modulpruefung; BASE-030_INDEX
-        Abschnitt 6)
+STATUS: IN ARBEIT (Block M2-030 TRAGFAEHIG; Schutz neuer Verbindungen
+        nach BM-0041 verstaerkt; Entwurf in der Modulpruefung;
+        BASE-030_INDEX Abschnitt 6)
 
 ZWECK:
   Begruendet die MTU des PPP-Links, die Lage des MSS-Clamping und das
@@ -35,6 +35,8 @@ ZWECK:
   IKE-SAs ohne L2TP (Abschnitt 5b); Schutz und Restrisiko neu gefasst
   (Abschnitt 5c); Ausweichwege ehrlich (Abschnitt 5d); Laborbefund zur
   Vorlage (Abschnitt 5).
+  NEU IN v1.5 (BM-0041): Vorrang bekannter Adressen und Grenzen fuer
+  neue L2TP-Sitzungen; Restrisiko neu bemessen (Abschnitt 5c).
 
 ================================================================================
 1) OVERHEAD-RECHNUNG (L2TP/IPsec mit NAT-T, Transport-Mode)
@@ -439,12 +441,19 @@ ZWECK:
   danach von vpn-policy-apply freigegeben wird. Schutz:
   - GEFAELSCHTE QUELLADRESSEN: IKE braucht den Rueckweg. Mit gefaelschter
     Quelle entstehen nur halboffene IKE-SAs, begrenzt durch
-    init_limit_half_open 1024 und block_threshold 5 je Adresse; jede
-    endet nach 15 s (half_open_timeout; LT-54). Sind 1.024 halboffen,
-    verwirft strongSwan auch echte Versuche (Restrisiko unten). Pakete
-    ohne SA verwirft der Kernel, ohne Zustand anzulegen. Nichts zaehlt
-    mehr Eintraege des Verbindungszustands; ein einzelnes gefaelschtes
-    Paket sperrt niemanden (F-G020-01 entfaellt).
+    init_limit_half_open 8192 und block_threshold 5 je Adresse; jede
+    endet nach 15 s (half_open_timeout; LT-54). Pakete ohne SA verwirft
+    der Kernel, ohne Zustand anzulegen. Nichts zaehlt mehr Eintraege des
+    Verbindungszustands; ein einzelnes gefaelschtes Paket sperrt
+    niemanden (F-G020-01 entfaellt).
+  - VORRANG BEKANNTER ADRESSEN (neu in v1.5; BM-0041): Erste Nachrichten
+    des Main Mode von Adressen, ueber die in den letzten 7 Tagen
+    entschluesseltes L2TP lief, haben Vorrang; erste Nachrichten
+    unbekannter Quellen teilen sich ein Budget von 200 je Sekunde
+    (ANF-LT-19 b). Eine Flut mit gefaelschten Quellen belegt so hoechstens
+    dieses Budget und etwa 3.400 der 8.192 halboffenen IKE-SAs - nie die
+    ganze Grenze. Gefaelschte Quellen werden nie bekannt: Ohne gueltige SA
+    entschluesselt der Kernel nichts.
   - FREMDE TUNNEL: Ein Client erreicht nur seinen eigenen Tunnel; sein
     L2TP traegt den Slot-Port seiner SA, gleich welche Tunnelkennung er
     eintraegt. Gefaelschte Tunneladressen im Tunnel verwirft das
@@ -476,8 +485,13 @@ ZWECK:
     Clients hinter einer Adresse, BASE-050_040 Abschnitt 3) und
     insgesamt. Viele IKE-SAs teilen aber einen Flow; deshalb begrenzt das
     Regelwerk zusaetzlich die IKE-Nachrichten je Quelle (Vorschlag 10 je
-    Sekunde, Spitze 50; ANF-LT-19, neu in v1.4). max-starting 64 begrenzt
-    gleichzeitige Anmeldungen, ikesa_limit 2.600 alle IKE-SAs (LT-54).
+    Sekunde, Spitze 50; ANF-LT-19 a, neu in v1.4). max-starting 64 begrenzt
+    gleichzeitige Anmeldungen, ikesa_limit 12.000 alle IKE-SAs (LT-54).
+  - NEUE L2TP-SITZUNGEN (neu in v1.5; BM-0041): Das Regelwerk laesst je
+    Tunnel hoechstens 3 Anfragen nach einer neuen Sitzung je Minute zu
+    und je Adresse hoechstens 8 je Minute, Spitze 16 (ANF-LT-19 c); XP
+    und Vista fragen je Tunnel einmal. C3 beendet einen Tunnel mit mehr
+    als einer Sitzung.
   - ERRATEN DER ANMELDUNG: Den Anmeldenamen (vpn_ und 16 Zeichen, 80 Bit)
     und das Kennwort (mindestens 24 Zeichen, BASE-010 AS-08) erzeugt der
     Server; Raten ist aussichtslos. Die Last des Ratens begrenzen die
@@ -490,30 +504,43 @@ ZWECK:
   - FALSCHER SERVER: Gegen jemanden, der sich mit dem PSK als Server
     ausgibt, schuetzt nur die Zertifikats-Variante (BASE-030_020
     Abschnitt 5a; BASE-030_030 Abschnitt 2a).
-  RESTRISIKO (benannt; neu gefasst in v1.4, F-G021-02): Die Grenzen
-  schuetzen bestehende Sitzungen und den uebrigen Server, nicht die
-  Verfuegbarkeit NEUER L2TP-Verbindungen. Bestehende Sitzungen und
-  WireGuard bleiben in allen Faellen unberuehrt.
-  - EINE ADRESSE GENUEGT, um max-starting (64) ohne Zugangsdaten mit
-    Sitzungen im Aufbau zu fuellen: Ein Tunnel kann viele tragen, C3
-    beendet ihn erst im naechsten Lauf, und die Sitzungen enden erst mit
-    ihren Fristen in accel-ppp. Solange das jemand wiederholt, scheitern
-    neue Anmeldungen aller L2TP-Kunden (die Clients wiederholen). Die
-    Abhilfe waere eine Grenze je Tunnel in accel-ppp (nicht vorgesehen).
-  - Etwa ein Dutzend Adressen genuegen, um IKE-SAs bis ikesa_limit zu
-    halten: je Adresse bis zweimal 16 nach C7 und die zwischen zwei
-    Laeufen aufgebauten im Rahmen der Rate je Quelle (ANF-LT-19; ohne sie
-    weniger Adressen).
-  - GEFAELSCHTE QUELLEN: Ein Strom von etwa 70 ersten Nachrichten des
-    Main Mode je Sekunde haelt die Grenze der halboffenen IKE-SAs voll
-    (1.024 in 15 s); IKEv1 hat dagegen kein Mittel (Cookies kennt erst
-    IKEv2). Ueberlast (DDoS) wehrt der Anbieter ab.
+  RESTRISIKO (benannt; neu gefasst in v1.4, F-G021-02; gemindert in v1.5,
+  BM-0041): Die Grenzen schuetzen bestehende Sitzungen und den uebrigen
+  Server, solange die Leitung nicht selbst ueberlastet ist. Fuer NEUE
+  L2TP-Verbindungen bleibt:
+  - GEFAELSCHTE QUELLEN: Eine Flut erster Nachrichten des Main Mode
+    belegt das Budget der unbekannten Quellen. Kunden, die sich in den
+    letzten 7 Tagen von derselben Adresse verbunden haben, verbinden
+    weiter; waehrend der Flut scheitern nur Kunden mit neuer oder
+    geaenderter Adresse (die Clients wiederholen). Wer die Adresse eines
+    bekannten Kunden faelscht, belegt hoechstens dessen 5 halboffene
+    IKE-SAs (block_threshold) - gezielt gegen diesen einen Kunden, solange
+    er sendet; die ganze Grenze fuellte erst eine Flut mit fast tausend
+    richtig geratenen bekannten Adressen. IKEv1 hat kein Verfahren gegen
+    gefaelschte Quellen (Cookies kennt erst IKEv2); eine Flut, die die
+    Leitung selbst fuellt, wehrt nur der Anbieter ab.
+  - SITZUNGEN IM AUFBAU: Eine Adresse kann ohne Zugangsdaten hoechstens
+    16 Sitzungen auf einmal und danach 8 je Minute anfragen; jede endet in
+    accel-ppp nach den Fristen von LCP und Anmeldung (Annahme E-LT-41).
+    Um max-starting (64) zu fuellen, braucht es deshalb kurzzeitig
+    mindestens 4 und auf Dauer mindestens 8 Adressen. Solange das
+    geschieht, warten neue Anmeldungen aller L2TP-Kunden (die Clients
+    wiederholen). Die Grenze je Tunnel in accel-ppp selbst bleibt nicht
+    vorgesehen; das Regelwerk ersetzt sie (ANF-LT-19 c).
+  - IKE-SAS BIS ZUR GRENZE: Etwa fuenf Dutzend Adressen genuegen, um mit
+    aufgebauten IKE-SAs zusammen mit einer Flut halboffener ikesa_limit
+    zu erreichen (je Adresse bis zweimal 16 nach C7 und die zwischen zwei
+    Laeufen im Rahmen der Rate je Quelle aufgebauten).
   - Hinter derselben Adresse kann jemand durch schnellen Auf- und Abbau
     die Plaetze dieser Adresse in Quarantaene halten; betroffen sind nur
     Clients dieser Adresse (Meldung L2TP_SLOT_REFUSED).
+  Der Ueberlastschutz der Firewall (BASE-050_040 Abschnitt 3) schuetzt
+  Verbindungstabelle und Dienste; gegen eine Flut gefaelschter Quellen
+  ersetzt er den Schutz des Anbieters nicht - die Mittel oben sind der
+  Teil, den der Server selbst leisten kann (BM-0041).
   Gegenmittel des Betreibers: Grenze je Adresse senken, Adressen sperren
-  (BASE-050). Ob er dieses Restrisiko traegt oder weitere Gegenmittel
-  verlangt, entscheidet der Betreiber (OP-LT-07).
+  (BASE-050). Ob er das verbleibende Restrisiko traegt, entscheidet der
+  Betreiber (OP-LT-07).
 
 ================================================================================
 5d) GRENZEN DER PORTABBILDUNG (neu in v1.3)
