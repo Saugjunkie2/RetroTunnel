@@ -2,9 +2,9 @@
 BASE-030 - TESTS UND VALIDIERUNG (L2TP/IPSEC)
 ================================================================================
 DATEI: BASE-030_095_TESTS.txt
-VERSION: v1.3
+VERSION: v1.4
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Block M2-030, Runde 2 und BM-0037 bis BM-0040
+STATUS: IN ARBEIT (Block M2-030 TRAGFAEHIG uebergeben, Runde 3
         eingearbeitet; Entwurf in der Modulpruefung; BASE-030_INDEX
         Abschnitt 6)
 
@@ -25,8 +25,9 @@ ZWECK:
   bis T-LT-90 neu in v1.3. Die Aenderungen aus Runde 1 (BF-0158) sind
   mit "(neu gefasst in v1.2)" bzw. "(erweitert in v1.2)" markiert, die
   aus Runde 2 und BM-0037 bis BM-0040 mit "(neu gefasst in v1.3)" bzw.
-  "(erweitert in v1.3)". Wo ein Test einen Nachweis des Phasenplans
-  traegt, steht "(Proof fuer RT-PHx-PROOF-nn)".
+  "(erweitert in v1.3)", die aus Runde 3 (BF-0161) mit dem Vermerk "in
+  v1.4"; neue Tests kamen in v1.4 nicht hinzu. Wo ein Test einen
+  Nachweis des Phasenplans traegt, steht "(Proof fuer RT-PHx-PROOF-nn)".
 
 ================================================================================
 DAEMON-ARCHITEKTUR
@@ -35,10 +36,12 @@ DAEMON-ARCHITEKTUR
   T-LT-01  accel-ppp laeuft und lauscht auf 0.0.0.0:1701 (ss -ulnp zeigt
             accel-pppd). (Proof fuer RT-PH1-PROOF-01) [LT-01, LT-03]
 
-  T-LT-02  (erweitert in v1.3) strongSwan laeuft als strongswan.service
-            (charon-systemd); "swanctl --list-conns" zeigt l2tp-psk und
-            l2tp-cert; kein ipsec.conf in Benutzung, stroke nicht geladen.
-            (Proof fuer RT-PH1-PROOF-01) [LT-06]
+  T-LT-02  (erweitert in v1.3 und v1.4) strongSwan laeuft als
+            strongswan.service (charon-systemd); "swanctl --load-all"
+            endet ohne Fehlermeldung, und "swanctl --list-conns" zeigt
+            l2tp-psk und - mit den Dateien der Variante - l2tp-cert; kein
+            ipsec.conf in Benutzung, stroke nicht geladen. (Proof fuer
+            RT-PH1-PROOF-01) [LT-06]
 
   T-LT-03  (neu gefasst in v1.1) Startfolge: accel-ppp.service und
             strongswan.service tragen Requires= und After= auf
@@ -482,10 +485,17 @@ NEU IN v1.1
             max-starting werden abgewiesen und gelingen bei Wiederholung.
             [LT-54]
 
-  T-LT-70  Grenzen von strongSwan: Viele erste Nachrichten des IKEv1 Main
-            Mode aus vielen Quellen -> hoechstens init_limit_half_open
-            halboffene SAs, je Quelle hoechstens block_threshold;
-            bestehende SAs bleiben unberuehrt. [LT-54]
+  T-LT-70  (erweitert in v1.4) Grenzen von strongSwan: Viele erste
+            Nachrichten des IKEv1 Main Mode aus vielen Quellen ->
+            hoechstens init_limit_half_open halboffene SAs, je Quelle
+            hoechstens block_threshold, jede endet nach 15 s; bestehende
+            SAs bleiben unberuehrt. Ein Host baut mit dem PSK mehr IKE-SAs
+            ohne Quick Mode auf, als ikesa_limit erlaubt (Labor mit
+            herabgesetzter Grenze): Die Rate je Quelle (ANF-LT-19) bremst
+            ihn, und C7 beendet seine IKE-SAs, sodass die Grenze nicht
+            dauerhaft erreicht ist und ein anderer Client binnen 90 s
+            verbindet. 16 Clients hinter einer Adresse verbinden nach
+            einem Neustart trotz der Rate binnen 60 s. [LT-54, LT-58]
 
   T-LT-71  (erweitert in v1.3) Haertung: Die Eigenschaften jeder Unit
             (CapabilityBoundingSet, ReadWritePaths, InaccessiblePaths,
@@ -519,10 +529,14 @@ NEU IN v1.2
             gebliebene temporaere Datei eines abgebrochenen Laufs ist nach
             dem naechsten Lauf fort. [LT-44, LT-55]
 
-  T-LT-74  DPD: Ein Client verschwindet ohne Abbau (Netz getrennt). Nach
-            etwa 90 s entfernt strongSwan die SA (dpd_action clear); die
-            Werte stehen in der Konfiguration (dpd_delay 30 s,
-            dpd_timeout 90 s). [LT-31]
+  T-LT-74  (erweitert in v1.4) DPD: Ein Client verschwindet ohne Abbau
+            (Netz getrennt). Nach 90 bis 120 s entfernt strongSwan die SA
+            (dpd_action clear); die Werte stehen in der Konfiguration
+            (dpd_delay 30 s, dpd_timeout 90 s). Das Protokoll zeigt, ob
+            XP und Vista DPD ankuendigen (E-LT-37). Ein Testclient ohne
+            DPD verschwindet ebenso: Nach hoechstens etwa 210 s besteht
+            weder CHILD_SA noch IKE-SA (C3, inactivity samt
+            inactivity_close_ike, C7). [LT-31, LT-58]
 
   T-LT-75  PSK-Staerke: "vpn-l2tp-psk generate" erzeugt 44 Zeichen
             Base64, die 32 Byte ergeben; zwei Laeufe ergeben verschiedene
@@ -546,28 +560,40 @@ NEU IN v1.2
 NEU IN v1.3
 ================================================================================
 
-  T-LT-78  Portabbildung: Nach dem Aufbau zweier Clients hinter einem NAT
-            tragen ihre CHILD_SAs verschiedene Markierungen (ein- und
-            ausgehend gleich); l2tp_in und l2tp_out fuehren je zwei
-            Eintraege; der Mitschnitt nach dem Entschluesseln (nflog im
-            Labor) zeigt die Quellports 20001 und 20002. Ein eingehendes
-            L2TP-Paket mit einer Markierung ohne Eintrag und ein
-            ausgehendes an einen Slot-Port ohne Eintrag werden verworfen
-            (Zaehler der Regeln), ebenso ein ausgehendes L2TP-Paket mit
-            Quellport 1701 an einen Port ausserhalb der Plaetze; OUT-02
-            zaehlt dabei nichts. [LT-57]
+  T-LT-78  (erweitert in v1.4) Portabbildung: Das Regelwerk mit der
+            Vorlage laedt auf Debian 13 in die Tabelle inet retrotunnel
+            (sonst in ip retrotunnel_l2tp, ANF-LT-11 a), und vpn-fw-check
+            meldet kein Fremdobjekt. Nach dem Aufbau zweier Clients hinter
+            einem NAT tragen ihre CHILD_SAs verschiedene Markierungen
+            (ein- und ausgehend gleich); l2tp_in und l2tp_out fuehren je
+            zwei Eintraege; der Mitschnitt nach dem Entschluesseln (nflog
+            im Labor) zeigt die Quellports 20001 und 20002. Ein
+            eingehendes L2TP-Paket mit einer Markierung ohne Eintrag und
+            ein ausgehendes an einen Slot-Port ohne Eintrag werden
+            verworfen (Zaehler der Regeln), ebenso ein ausgehendes
+            L2TP-Paket mit Quellport 1701 an einen Port ausserhalb der
+            Plaetze; OUT-02 zaehlt dabei nichts. [LT-57]
 
-  T-LT-79  Erneuerung: Ein XP-Client bleibt ueber eine Erneuerung der
-            ESP-SA (Quick Mode, nach 1 h) und eine neue IKE-SA (nach 8 h)
-            verbunden; Markierung und Platz bleiben, der Helfer meldet
-            kein neues UP. Zeigt der Lauf eine neue Markierung (Annahme
-            E-LT-29 trifft nicht zu), erhaelt sie einen neuen Platz, die
-            Sitzung endet, und der Client waehlt neu - nie fuehrt ein
-            Platz zwei Clients. [LT-57, LT-37]
+  T-LT-79  (neu gefasst in v1.4) Erneuerung: Ein XP-Client bleibt ueber
+            mehrere Erneuerungen der ESP-SA (Quick Mode, etwa stuendlich)
+            und eine neue IKE-SA (nach 8 h) verbunden; der Platz bleibt.
+            Das Protokoll des Helfers zeigt, welche Ereignisse strongSwan
+            meldet und ob die neue SA die Markierung erbt (E-LT-29); erbt
+            sie nicht, tritt die neue Markierung zum Platz hinzu (S2), und
+            die Sitzung bleibt ebenso. Die neue IKE-SA uebernimmt die
+            CHILD_SAs mit unique = never; der Abgleich traegt ihre Kennung
+            nach (C4). Eine SA einer anderen IKE-SA derselben Adresse
+            erhaelt nie diesen Platz - nie fuehrt ein Platz zwei Clients.
+            [LT-57, LT-37]
 
-  T-LT-80  Verlust der Zuordnung: (a) Eine Aktivierung des Regelwerks
-            (vpn-fw-load activate) uebernimmt beide Maps vollstaendig; die
-            Clients merken nichts. (b) recover (leere Maps): L2TP wird
+  T-LT-80  (erweitert in v1.4) Verlust der Zuordnung: (a) Eine
+            Aktivierung des Regelwerks (vpn-fw-load activate) uebernimmt
+            beide Maps vollstaendig; die Clients merken nichts. Auch
+            waehrend 20 Bindungen und Freigaben je Sekunde folgt kein
+            recover, und die Maps tragen danach genau den Stand des
+            Zustands; haelt der Helfer die Sperre laenger als 2 s
+            (Labor), endet die Aktivierung mit GESPERRT ohne Aenderung
+            (ANF-LT-11 c). (b) recover (leere Maps): L2TP wird
             verworfen, bis "vpn-l2tp-slot --restore" laeuft; danach
             fliesst der Verkehr. (c) Ein Eintrag wird im Labor geloescht:
             Der Verkehr dieses Clients wird verworfen, kein anderer Client
@@ -599,7 +625,10 @@ NEU IN v1.3
             naechsten Lauf geklaert (C4). Ein Lauf des Abgleichs waehrend
             eines Aufbaus beendet die neue SA nicht (C2 erst nach 30 s),
             und eine Bindung verschwindet nicht, weil eine Lesung sie
-            einmal nicht sieht (C1 erst nach zwei Laeufen). [LT-57, LT-58]
+            einmal nicht sieht (C1 erst nach zwei Laeufen). Eine Abmeldung
+            gibt den Platz erst frei, wenn die Policy ihrer Markierung
+            fehlt, und ein doppeltes UP aendert nichts (S1, S4; erweitert
+            in v1.4). [LT-57, LT-58]
 
   T-LT-84  Grenze je Adresse: Im Labor mit max_per_address = 2 verbinden
             zwei Clients einer Adresse; der dritte erhaelt keinen Platz
@@ -608,20 +637,29 @@ NEU IN v1.3
             max_per_address = 1 gilt der Notbetrieb (ein Client je
             Adresse). [LT-58]
 
-  T-LT-85  SA ohne L2TP: Ein Testclient baut IKE und CHILD_SA auf und
-            sendet kein L2TP -> der Abgleich beendet die SA 60 s nach der
-            Bindung (C3); ohne den Abgleich endet sie nach 120 s
-            (inactivity). Eine lebende Sitzung ohne Nutzverkehr bleibt
-            ueber Stunden bestehen (LCP-Echo). [LT-58]
+  T-LT-85  (erweitert in v1.4) SA ohne L2TP: Ein Testclient baut IKE und
+            CHILD_SA auf und sendet kein L2TP -> der Abgleich beendet die
+            IKE-SA 60 bis 90 s nach der Bindung (C3); ohne den Abgleich
+            endet sie nach 120 s (inactivity samt inactivity_close_ike).
+            Ein Testclient haelt einen Tunnel ohne Sitzung -> Ende nach
+            zwei Laeufen (C3). Er eroeffnet ohne Anmeldung mehr Sitzungen
+            als max-starting -> C3 beendet seine IKE-SA im naechsten Lauf;
+            gemessen wird, wann die Anmeldung eines anderen Kunden wieder
+            gelingt (Restrisiko, BASE-030_060 Abschnitt 5c). Ein
+            Testclient baut nur IKE auf -> Ende nach 60 bis 90 s (C7). Eine
+            lebende Sitzung ohne Nutzverkehr bleibt ueber Stunden bestehen
+            (LCP-Echo). [LT-58]
 
-  T-LT-86  Gefaelschte Quellen und fremde Tunnel: Viele erste Nachrichten
-            des Main Mode mit gefaelschten Quellen -> nur halboffene
-            IKE-SAs in den Grenzen von LT-54, kein Platz, kein Eintrag;
-            ein einzelnes gefaelschtes UDP-Paket an Port 4500 hindert den
-            Aufbau eines echten Clients derselben Adresse nicht. Ein
-            Client sendet L2TP mit der Tunnelkennung eines anderen
-            Clients -> es erreicht nur seinen eigenen Tunnel-Socket.
-            [LT-58, LT-54]
+  T-LT-86  (erweitert in v1.4) Gefaelschte Quellen und fremde Tunnel:
+            Viele erste Nachrichten des Main Mode mit gefaelschten Quellen
+            -> nur halboffene IKE-SAs in den Grenzen von LT-54, kein
+            Platz, kein Eintrag; gemessen wird, ab welcher Rate echte
+            Versuche scheitern (erwartet etwa 70 je Sekunde; Restrisiko,
+            BASE-030_060 Abschnitt 5c). Ein einzelnes gefaelschtes
+            UDP-Paket an Port 4500 hindert den Aufbau eines echten
+            Clients derselben Adresse nicht. Ein Client sendet L2TP mit
+            der Tunnelkennung eines anderen Clients -> es erreicht nur
+            seinen eigenen Tunnel-Socket. [LT-58, LT-54]
 
   T-LT-87  Gleiche Identitaet: Zwei XP-Clients mit derselben privaten
             Adresse hinter verschiedenen NATs verbinden zugleich; ein
@@ -636,7 +674,12 @@ NEU IN v1.3
             PSK; "swanctl --list-sas" zeigt l2tp-cert mit RSA-Signatur,
             die Anmeldung in PPP verlaeuft wie mit PSK. PSK-Clients sind
             unberuehrt. Mit MTU 1460 auf dem Weg (Labor) gelingt der
-            Aufbau (E-LT-33). [LT-60]
+            Aufbau (E-LT-33). Mit der beschraenkten CA (neu in v1.4)
+            gelingt der Aufbau; ein Zertifikat dieser CA fuer einen
+            fremden DNS-Namen nimmt Windows nicht an (Pruefung des
+            Systems und Internet Explorer; E-LT-39); geprueft wird auch,
+            ob XP und Vista ein Serverzertifikat ohne serverAuth annehmen.
+            [LT-60]
 
   T-LT-89  Sperre und Ablauf: Ein gesperrtes Zertifikat wird abgewiesen,
             eine bestehende Verbindung damit endet bei der Sperre; ein
@@ -645,7 +688,11 @@ NEU IN v1.3
             Server im Labor, der den PSK kennt, aber nicht das
             Serverzertifikat, wird vom Zertifikats-Client abgewiesen. Die
             Units von strongSwan und accel-ppp sehen /etc/retrotunnel/
-            l2tp-ca nicht. [LT-60]
+            l2tp-ca nicht. Fehlt das Serverzertifikat oder ist es
+            beschaedigt (neu in v1.4), entfernt der Start die Datei von
+            l2tp-cert; strongSwan startet mit l2tp-psk, PSK-Clients
+            verbinden, und L2TP_CERT_FAILED wird gemeldet (E-LT-40).
+            [LT-60]
 
   T-LT-90  Diagnosefenster: open -> Journal mit oeffentlichen Adressen;
             Neustart von strongSwan im Fenster -> die Datei ist vor dem

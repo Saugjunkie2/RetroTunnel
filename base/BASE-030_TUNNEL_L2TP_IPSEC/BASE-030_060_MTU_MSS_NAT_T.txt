@@ -2,9 +2,9 @@
 BASE-030 - MTU, MSS-CLAMPING UND NAT-TRAVERSAL
 ================================================================================
 DATEI: BASE-030_060_MTU_MSS_NAT_T.txt
-VERSION: v1.3
+VERSION: v1.4
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Block M2-030, Runde 2 und BM-0037 bis BM-0040
+STATUS: IN ARBEIT (Block M2-030 TRAGFAEHIG uebergeben, Runde 3
         eingearbeitet; Entwurf in der Modulpruefung; BASE-030_INDEX
         Abschnitt 6)
 
@@ -28,6 +28,13 @@ ZWECK:
   5b, 5d); die Zaehlung je Quelladresse im Verbindungszustand (v1.2)
   entfaellt. Schutz gegen Missbrauch bei oeffentlichem PSK
   (Abschnitt 5c).
+  NEU IN v1.4 (Runde 3, BF-0161): Zustandsmodell des Helfers mit
+  Feldern, Suchregel, Abmeldung ohne Zaehler und mehreren Markierungen
+  je Platz derselben IKE-SA (Abschnitt 5a); Unit und Zeitgeber des
+  Abgleichs, Ende ganzer IKE-SAs, C3 mit Tunnel und Sitzungen, C7 fuer
+  IKE-SAs ohne L2TP (Abschnitt 5b); Schutz und Restrisiko neu gefasst
+  (Abschnitt 5c); Ausweichwege ehrlich (Abschnitt 5d); Laborbefund zur
+  Vorlage (Abschnitt 5).
 
 ================================================================================
 1) OVERHEAD-RECHNUNG (L2TP/IPsec mit NAT-T, Transport-Mode)
@@ -182,10 +189,11 @@ ZWECK:
      findet der Kernel wie bisher ueber den SPI.
   b) PLATZ (Slot): Der Helfer vpn-l2tp-slot vergibt je CHILD_SA einen
      Platz s aus 1 bis 1024 der oeffentlichen Adresse P ihres Clients;
-     die Plaetze zaehlen je Adresse. SLOT-PORT = 20000 + s. Er ist der
-     Port, den accel-ppp als Gegenstelle sieht (P:20000+s), kein Port des
-     Servers. Verschiedene Adressen stoeren einander nicht, weil P zum
-     Schluessel gehoert.
+     CHILD_SAs derselben IKE-SA teilen ihn (Abschnitt 5a, S2; neu in
+     v1.4). Die Plaetze zaehlen je Adresse. SLOT-PORT = 20000 + s. Er ist
+     der Port, den accel-ppp als Gegenstelle sieht (P:20000+s), kein Port
+     des Servers. Verschiedene Adressen stoeren einander nicht, weil P
+     zum Schluessel gehoert.
   c) EINGANG (Regelwerk; ANF-LT-11): Am Haken prerouting VOR dem
      Verbindungszustand erhaelt entschluesseltes L2TP (UDP Zielport 1701
      mit IPsec-Kontext) als Quellport den Slot-Port aus der Zuordnung
@@ -207,8 +215,9 @@ ZWECK:
   nennt, oder verworfen. Die Policy einer Markierung traegt die Adresse
   ihres Clients im Selektor: Eine falsche Markierung fuer eine andere
   Adresse findet keine Policy, das Paket bliebe unverschluesselt und
-  faellt an OUT-02. Einen Platz einer Adresse erhaelt eine neue SA erst,
-  wenn kein Tunnel von accel-ppp ihn mehr nutzt (Quarantaene, S5).
+  faellt an OUT-02. Einen Platz einer Adresse erhaelt die SA einer
+  anderen IKE-SA erst, wenn kein Tunnel von accel-ppp ihn mehr nutzt
+  (Quarantaene, S5); eine SA derselben IKE-SA ist derselbe Client (S2).
   Fehlen Eintraege (Neuladen, Fehler), wird verworfen - Unterbrechung,
   nie Fehlzustellung.
   OHNE NAT (eigene oeffentliche Adresse, ESP direkt) gilt dasselbe: Auch
@@ -216,7 +225,7 @@ ZWECK:
   natives ESP und ein Geraet dahinter NAT-T, haben beide eigene SAs und
   eigene Plaetze.
   VORLAGE FUER BASE-050 (Entwurf; die Regeln rendert BASE-050 in seine
-  Tabelle inet retrotunnel):
+  Tabelle inet retrotunnel; Ausnahmen von seinen Regeln: ANF-LT-11 b):
 
     map l2tp_in {
         typeof meta mark : udp sport
@@ -242,8 +251,15 @@ ZWECK:
 
   Fehlt ein Eintrag, bricht die Regel mit der Zuordnung ab, und die
   folgende verwirft. Die Pruefsumme des inneren UDP behandelt Annahme
-  E-LT-30. AUSWEICHWEG zur Zuweisung aus einer Map: je Platz eine Kette
-  mit festen Werten, gewaehlt ueber eine Verdict-Map.
+  E-LT-30. LABOR (neu in v1.4; F-G021-01): Kernel 6.18 mit nft 1.0.9
+  laedt die Vorlage in einem eigenen Netz-Namensraum vollstaendig in
+  eine Tabelle der Familie inet - auch die Kette vom Typ route - und
+  nimmt Eintraege in beide Maps an; die Wirkung auf Pakete und Debian
+  13 prueft T-LT-78. AUSWEICHWEGE: zur Zuweisung aus einer Map je Platz
+  eine Kette mit festen Werten, gewaehlt ueber eine Verdict-Map; laedt
+  der Kernel des Zielsystems den Typ route in inet nicht, liegen Maps
+  und beide Ketten in einer eigenen Tabelle ip retrotunnel_l2tp (nur
+  IPv4; ANF-LT-11 a).
 
 ================================================================================
 5a) HELFER vpn-l2tp-slot (neu in v1.3)
@@ -256,33 +272,66 @@ ZWECK:
   strongSwan (ExecStartPre; BASE-030_020 Abschnitt 6), "--restore" nach
   dem Laden des Regelwerks (ANF-LT-11 d) und "check" im Takt
   (Abschnitt 5b). Programm /usr/local/bin/vpn-l2tp-slot (root:root
-  0755).
+  0755). Als updown ruft der Helfer vici nicht auf: charon haelt die
+  IKE-SA waehrend des Aufrufs (neu in v1.4).
   ZUSTAND: /run/retrotunnel/l2tp/slots/state (root:root 0600; Ordner
   root:root 0755 per tmpfiles.d), atomar geschrieben unter der Sperre
   slots/.lock (flock, exklusiv, warten hoechstens 2 s; sonst keine
-  Bindung). Je Platz: Adresse P, Platz s, Markierung m, Zahl der
-  Bindungen, Zustand RESERVIERT, GEBUNDEN oder QUARANTAENE und Zeitpunkt
-  (monotone Uhr). Der Zustand enthaelt oeffentliche Adressen wie die
-  SA-Datenbank von strongSwan; er liegt nur fluechtig unter /run, nur
-  fuer root lesbar, und erscheint in keinem Protokoll.
+  Bindung). Inhalt (neu gefasst in v1.4; F-G021-04, F-G021-09):
+    - je BELEGTEM Platz: Adresse P, Platz s, Kennung der IKE-SA
+      (PLUTO_UNIQUEID), Zeitpunkt der ersten Bindung, die Markierung des
+      Ausgangs, die Nummer des Laufs, in dem der Abgleich den Platz
+      zuletzt mit einem Tunnel ohne Sitzung sah (C3), und die
+      Markierungen des Platzes - je Markierung m ihr Zustand RESERVIERT,
+      GEBUNDEN oder ABGEMELDET, dessen Zeitpunkt und die Nummer des
+      Laufs, in dem der Abgleich m zuletzt ohne Policy sah (C1);
+    - je Platz in QUARANTAENE: Adresse, Platz und Beginn, keine
+      Markierung;
+    - die laufende Nummer des Abgleichs.
+  Alle Zeiten nach der monotonen Uhr. SUCHREGEL: Jede Suche nach einer
+  Markierung (S1, S2, S4, C1 bis C4) sieht nur belegte Plaetze. Ein Platz
+  in QUARANTAENE fuehrt keine Markierung mehr, denn charon vergibt nach
+  einem Neustart wieder kleine Markierungen. Der Zustand enthaelt
+  oeffentliche Adressen wie die SA-Datenbank von strongSwan; er liegt nur
+  fluechtig unter /run, nur fuer root lesbar, und erscheint in keinem
+  Protokoll.
   REGELN:
-    S1 UP: PLUTO_MARK_IN und PLUTO_MARK_OUT tragen denselben Wert m,
-       PLUTO_PEER ist eine IPv4-Adresse, PLUTO_PEER_PORT ist 1701; sonst
-       keine Bindung (Meldung L2TP_SLOT_REFUSED, Grund FORM). Ist m schon
-       gebunden (doppeltes Ereignis), zaehlt nur die Bindung hoch.
-    S2 Sonst erhaelt m den kleinsten freien Platz von P. Frei ist ein
+    S1 UP: PLUTO_MARK_IN und PLUTO_MARK_OUT (Form Wert/Maske) tragen
+       denselben Wert m mit der Maske 0xffffffff, PLUTO_PEER ist eine
+       IPv4-Adresse, PLUTO_PEER_PORT ist 1701; sonst keine Bindung
+       (Meldung L2TP_SLOT_REFUSED, Grund FORM). Ist m an einem belegten
+       Platz RESERVIERT oder GEBUNDEN, aendert sich nichts (doppeltes
+       Ereignis); ist m ABGEMELDET, wird sie wieder GEBUNDEN. Der Helfer
+       zaehlt keine Ereignisse (neu in v1.4; F-G021-09).
+    S2 Sonst: Fuehrt ein belegter Platz von P die Kennung der IKE-SA
+       dieser SA, tritt m zu diesem Platz hinzu (ERNEUERUNG MIT NEUER
+       MARKIERUNG; Ausweichweg zu E-LT-29, neu in v1.4); eine SA einer
+       anderen IKE-SA erreicht so keinen fremden Platz. Fuehrt keiner
+       sie, erhaelt m den kleinsten freien Platz von P. Frei ist ein
        Platz, der nie vergeben war oder dessen Quarantaene endete (S5).
-       Hat P schon so viele gebundene Plaetze wie die Grenze je Adresse
-       (Abschnitt 5c) oder keinen freien: KEINE Bindung, Meldung
-       L2TP_SLOT_REFUSED (Grund GRENZE bzw. ERSCHOEPFT).
-    S3 Zuerst der Zustand (Platz RESERVIERT fuer m), dann beide Eintraege
-       - l2tp_in {m : 20000+s} und l2tp_out {P . 20000+s : m} - in EINER
-       Transaktion von nft, dann der Zustand GEBUNDEN. Scheitert nft oder
-       die Zeitgrenze: Platz in QUARANTAENE, keine Bindung, Meldung
-       L2TP_SLOT_FAILED. Bricht der Helfer dazwischen ab, bleibt eine
-       Reservierung, die der Abgleich klaert (C4).
-    S4 DOWN: zaehlt die Bindungen von m herunter; bei 0 entfernt eine
-       Transaktion beide Eintraege, und der Platz geht in QUARANTAENE.
+       Hat der Platz der IKE-SA schon vier Markierungen, oder hat P schon
+       so viele belegte Plaetze wie die Grenze je Adresse (Abschnitt 5c)
+       oder keinen freien: KEINE Bindung, Meldung L2TP_SLOT_REFUSED
+       (Grund GRENZE bzw. ERSCHOEPFT).
+    S3 Zuerst der Zustand (m RESERVIERT am Platz), dann die Eintraege -
+       l2tp_in {m : 20000+s} und l2tp_out {P . 20000+s : m}; der Ausgang
+       nimmt stets die neueste Markierung des Platzes - in EINER
+       Transaktion von nft, dann m GEBUNDEN. Scheitert nft oder die
+       Zeitgrenze: m entfaellt, ein Platz ohne Markierung geht in
+       QUARANTAENE, keine Bindung, Meldung L2TP_SLOT_FAILED. Bricht der
+       Helfer dazwischen ab, bleibt eine Reservierung, die der Abgleich
+       klaert (C4).
+    S4 DOWN (neu gefasst in v1.4; F-G021-09): m wird ABGEMELDET; die
+       Eintraege bleiben vorerst. Der Abgleich gibt m frei (C1): Eine
+       Transaktion entfernt den Eintrag von m in l2tp_in; nennt l2tp_out
+       m, zeigt er danach auf die neueste verbleibende Markierung des
+       Platzes, eine GEBUNDENE vor einer ABGEMELDETEN; hat der Platz keine
+       mehr, entfernt sie auch den Eintrag in l2tp_out, und der Platz
+       geht in QUARANTAENE. So behaelt eine Erneuerung mit geerbter
+       Markierung ihren Platz, gleich ob strongSwan dabei UP oder DOWN
+       meldet (E-LT-29). Ein Eintrag einer abgemeldeten Markierung stellt
+       nichts falsch zu: Ohne ihre Policy bliebe ein Paket
+       unverschluesselt und fiele an OUT-02.
     S5 QUARANTAENE: Ein freigegebener Platz wird fuer P erst wieder
        vergeben, wenn seit der Freigabe 300 s vergangen sind UND kein
        UDP-Socket mit lokalem Port 1701 und Gegenstelle P:20000+s mehr
@@ -295,11 +344,10 @@ ZWECK:
        policy flush" - nach einem Absturz von charon stuenden alte SAs
        und Policies sonst neben neuen mit wiederverwendeten
        Markierungen; kein anderer Teil der Plattform nutzt IPsec), leert
-       beide Maps und setzt jeden gebundenen oder reservierten Platz in
-       QUARANTAENE. Der Zustand bleibt, denn accel-ppp kann alte Tunnel
-       noch halten. Scheitert der Reset, startet strongSwan nicht
-       (fail-closed).
-    S7 RESTORE: schreibt alle gebundenen Eintraege des Zustands in die
+       beide Maps und setzt jeden belegten Platz in QUARANTAENE. Der
+       Zustand bleibt, denn accel-ppp kann alte Tunnel noch halten.
+       Scheitert der Reset, startet strongSwan nicht (fail-closed).
+    S7 RESTORE: schreibt die Eintraege aller belegten Plaetze in die
        Maps (eine Transaktion). Bis dahin verwirft das Regelwerk das L2TP
        der betroffenen Clients - Unterbrechung, nie Fehlzustellung.
   Der Helfer liest kein SQL und schreibt nur den Zustand und die
@@ -311,43 +359,75 @@ ZWECK:
 5b) ABGLEICH DER PLAETZE (vpn-l2tp-slot check; neu in v1.3)
 ================================================================================
 
-  Unit vpn-l2tp-slot.service (oneshot) mit vpn-l2tp-slot.timer, alle
-  30 s (BASE-030_INDEX Abschnitt 5). WAHRHEIT ueber bestehende SAs ist der
-  Kernel: Jede CHILD_SA installiert Policies mit ihrer Markierung ("ip -s
-  xfrm policy": Markierung, Selektor, Anlagezeit); diese Lesung haengt
-  an keiner Sperre von charon. Die Kennung einer SA zum Beenden liefert
-  vici ("swanctl --list-sas"; Annahme E-LT-36). Ein Lauf liest Kernel und
-  Maps OHNE die Sperre und prueft und aendert danach unter der Sperre
+  UNIT UND TAKT (neu gefasst in v1.4; F-G021-08): vpn-l2tp-slot.service
+  (Type=oneshot, root; ExecStart /usr/local/bin/vpn-l2tp-slot check;
+  Haertung BASE-030_INDEX Abschnitt 5 i) mit vpn-l2tp-slot.timer:
+
+      [Timer]
+      OnCalendar=*:*:0/30
+      AccuracySec=1s
+      Persistent=no
+
+  Das Raster liegt auf der Uhr (Sekunde 0 und 30). Laeuft ein Lauf am
+  naechsten Rasterpunkt noch, startet systemd keinen zweiten.
+  Zeitgrenze 20 s je Lauf, ueberwacht vom Werkzeug (danach beginnt es
+  keine Aenderung mehr); TimeoutStartSec 30 s, also 10 s Reserve. FRIST:
+  Eine Regel "aelter als t" wirkt im ersten Lauf danach, also zwischen t
+  und t + 30 s; "in zwei aufeinanderfolgenden Laeufen" heisst nach 30
+  bis 60 s.
+  WAHRHEIT ueber bestehende SAs ist der Kernel: Jede CHILD_SA installiert
+  Policies mit ihrer Markierung ("ip -s xfrm policy": Markierung,
+  Selektor, Anlagezeit); diese Lesung haengt an keiner Sperre von
+  charon. Die IKE-SAs mit ihren CHILD_SAs und Kennungen liefert vici
+  ("swanctl --list-sas --noblock"; Annahme E-LT-36), die Tunnel und
+  Sitzungen von accel-ppp der Kernel ("ip l2tp show tunnel" und "ip l2tp
+  show session"; Annahme E-LT-38). Ein Lauf liest Kernel, vici und Maps
+  OHNE die Sperre und prueft und aendert danach unter der Sperre
   slots/.lock - jede Entscheidung erneut gegen den Zustand, damit ein
-  gleichzeitiges UP oder DOWN nie verloren geht (neu gefasst vor Runde
-  3; Eigenkontrolle):
-    C1 Bindung, deren Markierung in ZWEI aufeinanderfolgenden Laeufen
-       keine Policy im Kernel hat (verlorenes DOWN): wie S4.
-    C2 Markierung mit Policy im Kernel, aelter als 30 s, ohne Bindung und
-       ohne Reservierung (abgewiesen, verlorenes UP, Fehler in S3): Die SA
-       wird beendet ("swanctl --terminate", ohne Warten); ein Client baut
-       neu auf. So bleibt keine SA ohne L2TP-Weg bestehen, und eine SA
-       im Aufbau wird nicht getroffen.
-    C3 Gebundene SA, deren Platz 60 s nach der Bindung keinen Tunnel von
-       accel-ppp hat (kein Socket nach S5): Die SA wird beendet (SA ohne
-       L2TP; Abschnitt 5c).
+  gleichzeitiges UP oder DOWN nie verloren geht. BEENDEN heisst: die
+  ganze IKE-SA ("swanctl --terminate --ike-id <n> --force", ohne auf die
+  Gegenstelle zu warten; neu in v1.4, F-G021-02); ein Client baut neu
+  auf.
+    C1 FREIGABE: eine ABGEMELDETE Markierung, fuer die eine Lesung, die
+       mindestens 5 s nach der Abmeldung begann, keine Policy zeigt, und
+       eine GEBUNDENE, die in zwei aufeinanderfolgenden Laeufen keine
+       Policy hat (verlorenes DOWN): freigeben wie in S4.
+    C2 Markierung mit Policy im Kernel, aelter als 30 s, an keinem
+       belegten Platz (abgewiesen, verlorenes UP, Fehler in S3): Ihre
+       IKE-SA wird beendet. So bleibt keine SA ohne L2TP-Weg bestehen,
+       und eine SA im Aufbau wird nicht getroffen.
+    C3 Belegter Platz mit einer GEBUNDENEN Markierung, dessen erste
+       Bindung aelter als 60 s ist (neu gefasst in v1.4; F-G021-02): Hat
+       der Kernel keinen L2TP-Tunnel mit der Gegenstelle P:20000+s oder
+       einen mit mehr als einer Sitzung, wird die IKE-SA beendet;
+       ebenso, wenn zwei aufeinanderfolgende Laeufe einen Tunnel ohne
+       Sitzung sehen (SA ohne L2TP; Abschnitt 5c). XP und Vista fuehren
+       je Tunnel genau eine Sitzung.
     C4 Maps weichen vom Zustand ab (Neuladen, Verlust, Abbruch):
-       fehlende Eintraege gebundener Plaetze wie S7. Ein Eintrag ohne
-       Zustand wird entfernt, wenn seine Markierung keine Policy hat;
-       hat sie eine, uebernimmt der Lauf ihn als GEBUNDEN, sofern der
-       Platz frei ist - sonst entfernt er ihn, und C2 beendet die SA.
-       Eine Reservierung, die aelter als 10 s ist, wird vervollstaendigt
-       (Eintraege und Policy bestehen) oder in Quarantaene gegeben.
-       Meldung L2TP_SLOT_DRIFT.
+       fehlende Eintraege belegter Plaetze wie S7. Ein Eintrag ohne
+       Zustand wird entfernt, wenn seine Markierung keine Policy hat; hat
+       sie eine, uebernimmt der Lauf ihn als GEBUNDEN mit der Kennung
+       seiner IKE-SA aus vici, sofern der Platz frei ist - sonst entfernt
+       er ihn, und C2 beendet die SA. Eine Reservierung, die aelter als
+       10 s ist, wird vervollstaendigt (Eintraege und Policy bestehen)
+       oder verworfen wie in S3. Meldung L2TP_SLOT_DRIFT. Ausserdem
+       gleicht der Lauf die Kennung der IKE-SA jedes belegten Platzes mit
+       vici ab (Uebernahme durch eine neue IKE-SA, E-LT-29; ohne Meldung).
     C5 Ein Diagnosefenster ist aelter als 60 Minuten: schliessen
        (BASE-030_020 Abschnitt 4; zweite Lage, LT-61).
     C6 Das Serverzertifikat der Zertifikats-Variante laeuft in weniger als
        30 Tagen ab oder die Sperrliste fehlt: Meldung L2TP_CERT_EXPIRING
        bzw. L2TP_CERT_FAILED (BASE-030_020 Abschnitt 5a).
-  Zeitgrenze 20 s je Lauf. Ergebnis in /run/retrotunnel/l2tp/slots/
-  status-slot.json (root 0644): Zahlen je Zustand und Meldecode, die
-  hoechste Zahl gebundener Plaetze einer Adresse, keine Adressen. Laeuft
-  strongSwan nicht, endet der Lauf ohne Wirkung.
+    C7 IKE-SA OHNE L2TP (neu in v1.4; F-G021-02): Eine IKE-SA der
+       L2TP-Verbindungen, die aelter als 60 s ist und in zwei
+       aufeinanderfolgenden Laeufen keine CHILD_SA hat, oder die mehr als
+       vier CHILD_SAs hat, wird beendet. Hat eine Adresse mehr IKE-SAs
+       als zweimal die Grenze je Adresse, beendet der Lauf die juengsten
+       darueber, zuerst die ohne CHILD_SA.
+  Ergebnis in /run/retrotunnel/l2tp/slots/status-slot.json (root 0644):
+  Zahlen je Zustand und Meldecode, die hoechste Zahl belegter Plaetze
+  einer Adresse und die Zahl der nach C2, C3 und C7 beendeten IKE-SAs,
+  keine Adressen. Laeuft strongSwan nicht, endet der Lauf ohne Wirkung.
 
 ================================================================================
 5c) SCHUTZ GEGEN MISSBRAUCH BEI OEFFENTLICHEM PSK (neu in v1.3; BM-0039)
@@ -359,70 +439,112 @@ ZWECK:
   danach von vpn-policy-apply freigegeben wird. Schutz:
   - GEFAELSCHTE QUELLADRESSEN: IKE braucht den Rueckweg. Mit gefaelschter
     Quelle entstehen nur halboffene IKE-SAs, begrenzt durch
-    init_limit_half_open 128 und block_threshold 5 je Adresse (LT-54).
-    Pakete ohne SA verwirft der Kernel, ohne Zustand anzulegen. Nichts
-    zaehlt mehr Eintraege des Verbindungszustands; ein einzelnes
-    gefaelschtes Paket sperrt niemanden (F-G020-01 entfaellt).
+    init_limit_half_open 1024 und block_threshold 5 je Adresse; jede
+    endet nach 15 s (half_open_timeout; LT-54). Sind 1.024 halboffen,
+    verwirft strongSwan auch echte Versuche (Restrisiko unten). Pakete
+    ohne SA verwirft der Kernel, ohne Zustand anzulegen. Nichts zaehlt
+    mehr Eintraege des Verbindungszustands; ein einzelnes gefaelschtes
+    Paket sperrt niemanden (F-G020-01 entfaellt).
   - FREMDE TUNNEL: Ein Client erreicht nur seinen eigenen Tunnel; sein
     L2TP traegt den Slot-Port seiner SA, gleich welche Tunnelkennung er
     eintraegt. Gefaelschte Tunneladressen im Tunnel verwirft das
     Regelwerk (BASE-050 DEC-FW-13, Anti-Spoofing in drei Schichten).
-  - GRENZE JE ADRESSE (LT-58): hoechstens 16 gleichzeitig gebundene
-    L2TP-Clients je oeffentlicher IPv4-Adresse - feste Konfiguration
+  - GRENZE JE ADRESSE (LT-58): hoechstens 16 gleichzeitig belegte
+    Plaetze je oeffentlicher IPv4-Adresse - feste Konfiguration
     max_per_address = 16 in /etc/retrotunnel/l2tp-slot.conf (root:root
     0644; zulaessig 1 bis 64; der Helfer liest sie bei jedem Aufruf; kein
     Key, ANF-LT-07 d). 16 reichen fuer Haushalte und fuer mehrere Kunden
-    hinter einem Carrier-NAT; eine Adresse bindet so hoechstens 16 der
-    1.200 Sitzungen. Darueber S2 und C2.
-  - SA OHNE L2TP: C3 (60 s) und inactivity = 120 s an der CHILD_SA
-    (BASE-030_020 Abschnitt 3): Eine SA, ueber die accel-ppp nichts
-    sendet, endet. Eine lebende Sitzung sendet mindestens alle 30 s
+    hinter einem Carrier-NAT. Darueber S2 und C2. Die Grenze zaehlt
+    Plaetze, also Clients mit IPsec-SA und L2TP-Weg, nicht Sitzungen
+    (berichtigt in v1.4; F-G021-02): Ein Tunnel kann mehrere
+    L2TP-Sitzungen tragen; mehr als eine beendet C3.
+  - SA OHNE L2TP: C3 (ab 60 s; kein Tunnel, keine oder mehr als eine
+    Sitzung) und inactivity = 120 s an der CHILD_SA (BASE-030_020
+    Abschnitt 3): Eine SA, ueber die accel-ppp nichts sendet, endet, und
+    mit ihr die IKE-SA. Eine lebende Sitzung sendet mindestens alle 30 s
     (LCP-Echo).
+  - IKE-SA OHNE L2TP (neu in v1.4; F-G021-02): Eine IKE-SA ohne CHILD_SA
+    endet nach 60 bis 90 s (C7), ebenso eine mit mehr als vier
+    CHILD_SAs; nach inactivity endet sie mit ihrer CHILD_SA
+    (inactivity_close_ike, BASE-030_020 Abschnitt 4). Je Adresse
+    bestehen nach jedem Lauf hoechstens zweimal max_per_address IKE-SAs
+    (32; C7). Das gilt auch fuer Clients, die DPD nicht ankuendigen
+    (Annahme E-LT-37), und trotz unique = never, das verwaiste IKE-SAs
+    nicht mehr ueber INITIAL_CONTACT raeumt (LT-59).
   - RATEN: IW-02 (BASE-050) begrenzt neue Flows auf UDP 500 und 4500 je
     Quelle (Vorschlag 20 je Sekunde, Spitze 40 - bemessen fuer mehrere
     Clients hinter einer Adresse, BASE-050_040 Abschnitt 3) und
-    insgesamt; max-starting 64 begrenzt gleichzeitige Anmeldungen,
-    ikesa_limit 1.300 alle IKE-SAs (LT-54).
+    insgesamt. Viele IKE-SAs teilen aber einen Flow; deshalb begrenzt das
+    Regelwerk zusaetzlich die IKE-Nachrichten je Quelle (Vorschlag 10 je
+    Sekunde, Spitze 50; ANF-LT-19, neu in v1.4). max-starting 64 begrenzt
+    gleichzeitige Anmeldungen, ikesa_limit 2.600 alle IKE-SAs (LT-54).
   - ERRATEN DER ANMELDUNG: Den Anmeldenamen (vpn_ und 16 Zeichen, 80 Bit)
-    und das Kennwort erzeugt der Server (BASE-010); Raten ist
-    aussichtslos. Eine Sperre nach Fehlversuchen bleibt Teil von MOD-005;
-    die Last des Ratens begrenzen die Grenzen oben.
+    und das Kennwort (mindestens 24 Zeichen, BASE-010 AS-08) erzeugt der
+    Server; Raten ist aussichtslos. Die Last des Ratens begrenzen die
+    Grenzen oben. Eine Sperre nach Fehlversuchen legt MOD-005 fest; sie
+    darf nicht alle Kunden hinter einer Adresse gemeinsam treffen, sonst
+    sperrte ein einziger Gast oder falsch eingerichteter Client alle
+    (ANF-LT-18, neu in v1.4; F-G021-06).
   - SPAM UEBER DEN TUNNEL: Ausgehende Mail-Ports (TCP 25, 465, 587) sind
     fuer alle Kunden gesperrt (BASE-050 FW-33, FD-11).
   - FALSCHER SERVER: Gegen jemanden, der sich mit dem PSK als Server
     ausgibt, schuetzt nur die Zertifikats-Variante (BASE-030_020
     Abschnitt 5a; BASE-030_030 Abschnitt 2a).
-  RESTRISIKO (benannt): Ein verteilter Angreifer mit vielen Adressen kann
-  die L2TP-Kapazitaet binden (je Adresse 16 Plaetze, insgesamt
-  ikesa_limit 1.300); WireGuard bleibt unberuehrt. Hinter derselben
-  Adresse kann jemand durch schnellen Auf- und Abbau die Plaetze dieser
-  Adresse in Quarantaene halten; betroffen sind nur Clients dieser
-  Adresse (Meldung L2TP_SLOT_REFUSED). Ueberlast mit gefaelschten
-  Quellen (DDoS) wehrt der Anbieter ab. Gegenmittel des Betreibers:
-  Grenze je Adresse senken, Adressen sperren (BASE-050).
+  RESTRISIKO (benannt; neu gefasst in v1.4, F-G021-02): Die Grenzen
+  schuetzen bestehende Sitzungen und den uebrigen Server, nicht die
+  Verfuegbarkeit NEUER L2TP-Verbindungen. Bestehende Sitzungen und
+  WireGuard bleiben in allen Faellen unberuehrt.
+  - EINE ADRESSE GENUEGT, um max-starting (64) ohne Zugangsdaten mit
+    Sitzungen im Aufbau zu fuellen: Ein Tunnel kann viele tragen, C3
+    beendet ihn erst im naechsten Lauf, und die Sitzungen enden erst mit
+    ihren Fristen in accel-ppp. Solange das jemand wiederholt, scheitern
+    neue Anmeldungen aller L2TP-Kunden (die Clients wiederholen). Die
+    Abhilfe waere eine Grenze je Tunnel in accel-ppp (nicht vorgesehen).
+  - Etwa ein Dutzend Adressen genuegen, um IKE-SAs bis ikesa_limit zu
+    halten: je Adresse bis zweimal 16 nach C7 und die zwischen zwei
+    Laeufen aufgebauten im Rahmen der Rate je Quelle (ANF-LT-19; ohne sie
+    weniger Adressen).
+  - GEFAELSCHTE QUELLEN: Ein Strom von etwa 70 ersten Nachrichten des
+    Main Mode je Sekunde haelt die Grenze der halboffenen IKE-SAs voll
+    (1.024 in 15 s); IKEv1 hat dagegen kein Mittel (Cookies kennt erst
+    IKEv2). Ueberlast (DDoS) wehrt der Anbieter ab.
+  - Hinter derselben Adresse kann jemand durch schnellen Auf- und Abbau
+    die Plaetze dieser Adresse in Quarantaene halten; betroffen sind nur
+    Clients dieser Adresse (Meldung L2TP_SLOT_REFUSED).
+  Gegenmittel des Betreibers: Grenze je Adresse senken, Adressen sperren
+  (BASE-050). Ob er dieses Restrisiko traegt oder weitere Gegenmittel
+  verlangt, entscheidet der Betreiber (OP-LT-07).
 
 ================================================================================
 5d) GRENZEN DER PORTABBILDUNG (neu in v1.3)
 ================================================================================
 
-  - ERNEUERUNG: XP erneuert die ESP-SA (Quick Mode) in derselben IKE-SA;
-    strongSwan erkennt das als Erneuerung und uebernimmt die Markierung
-    der alten SA - updown laeuft dabei nicht, Platz und Tunnel bleiben.
-    Baut XP nach Ablauf der IKE-SA (8 h) eine neue auf, uebernimmt
-    strongSwan die CHILD_SAs der alten, wenn Adresse, Port und Identitaet
-    gleich sind (Annahme E-LT-29). Gilt das nicht, erhaelt die neue SA
-    einen neuen Platz, und die Sitzung endet (fail-closed; der Client
-    waehlt neu; T-LT-79 zeigt, welcher Fall gilt).
+  - ERNEUERUNG (neu gefasst in v1.4; F-G021-04): XP erneuert die ESP-SA
+    (Quick Mode, etwa stuendlich) in derselben IKE-SA; strongSwan
+    erkennt das als Erneuerung, und die neue SA erbt die Markierung der
+    alten (Annahme E-LT-29). Ob updown dabei UP oder DOWN meldet, ist
+    gleich (S1, S4). Erhaelt die neue SA doch eine neue Markierung, tritt
+    diese zum Platz ihrer IKE-SA hinzu (S2). Platz und Tunnel bleiben in
+    jedem Fall. Baut XP nach Ablauf der IKE-SA (8 h) eine neue auf,
+    uebernimmt strongSwan die CHILD_SAs der alten, wenn Adresse, Port und
+    Identitaet gleich sind - auch mit unique = never (E-LT-29); der
+    Abgleich traegt die neue Kennung der IKE-SA nach (C4). Gilt die
+    Uebernahme nicht, endet die Sitzung spaetestens bei der ersten
+    Erneuerung der ESP-SA unter der neuen IKE-SA (fail-closed; der
+    Client waehlt neu). T-LT-79 zeigt, welcher Fall gilt.
   - NAT-PORTWECHSEL: Aendert das NAT den Port eines verbundenen Clients,
     passt der Kernel die Kapselung an; Markierung und Platz bleiben.
     Wechselt die oeffentliche Adresse, endet die Sitzung (wie bisher).
-  - RESTRISIKO UEBERNAHME (benannt): Verschwindet ein Client ohne Abbau
-    und vergibt ein NAT seinen Port an ein anderes Geraet mit derselben
-    IKE-Identitaet (bei XP die eigene, oft private Adresse), bevor DPD
-    die alte SA entfernt (hoechstens etwa 120 s), uebernimmt strongSwan
-    die alte CHILD_SA fuer das neue Geraet (Regel oben). Pakete der
-    verwaisten Sitzung koennten es dann erreichen, bis diese endet
-    (LCP-Echo 90 s). Das setzt ein NAT voraus, das eine Zuordnung nach
+  - RESTRISIKO UEBERNAHME (benannt; praezisiert in v1.4): Verschwindet
+    ein Client ohne Abbau und vergibt ein NAT seinen Port an ein anderes
+    Geraet mit derselben IKE-Identitaet (bei XP die eigene, oft private
+    Adresse), bevor die alte SA endet (mit DPD nach hoechstens etwa
+    120 s, sonst ueber C3 nach etwa 150 bis 180 s; E-LT-37), uebernimmt
+    strongSwan die alte CHILD_SA in die IKE-SA des neuen Geraets (Regel
+    oben). Pakete der verwaisten Sitzung erreichen es dann, bis diese
+    endet (LCP-Echo 90 s); lesen kann es sie, sobald es seine ESP-SA in
+    dieser IKE-SA ausgehandelt hat, denn diese erbt die Markierung
+    (E-LT-29). Das setzt ein NAT voraus, das eine Zuordnung nach
     weniger als 2 Minuten neu vergibt (RFC 4787 verlangt mindestens 2
     Minuten). Der Fall besteht ohne Portabbildung genauso (v1.2) und
     betrifft jeden IKEv1-Server mit Adress-Identitaeten; er wird nicht
@@ -430,11 +552,20 @@ ZWECK:
     deckt sie nicht.
   - LAST: Jedes ausgehende L2TP-Paket loest eine Neuwahl des Wegs samt
     IPsec aus (Annahme E-LT-30; Messung T-LT-45).
-  - AUSWEICHWEGE: (1) Markierung je Tunnel in accel-ppp selbst
-    (Socket-Optionen SO_RCVMARK und SO_MARK; braeuchte eine Aenderung an
-    accel-ppp; nicht vorgesehen). (2) NOTBETRIEB: max_per_address = 1 -
-    je Adresse ein Client wie in v1.2, aber an der SA gezaehlt statt im
-    Verbindungszustand.
+  - AUSWEICHWEGE (neu gefasst in v1.4; F-G021-04): Scheitert nur E-LT-24
+    (Policies gleicher Selektoren bestehen trotz Markierung nicht
+    nebeneinander), gilt der NOTBETRIEB max_per_address = 1: je Adresse
+    ein Client wie in v1.2, an der SA gezaehlt; Markierungen, Maps und
+    Regeln bleiben in Betrieb. Scheitert E-LT-30 (Umschreiben, Neuwahl
+    des Wegs samt IPsec, Policy-Pruefung oder ihre Last), traegt auch der
+    Notbetrieb nicht, denn er braucht dieselben Regeln: Fuer diesen Fall
+    hat der Entwurf KEINEN Ausweichweg. Dann entscheidet der Betreiber
+    (OP-LT-06) zwischen (1) einer Markierung je Tunnel in accel-ppp
+    selbst (Socket-Optionen SO_MARK und SO_RCVMARK; braeuchte eine
+    Aenderung an accel-ppp) und (2) dem Stand v1.2 (ein Client je
+    Adresse, gezaehlt im Verbindungszustand, mit den Schwaechen
+    F-G019-02 und F-G020-01). Deshalb sind T-LT-45, -78 und -79
+    Voraussetzung der Umsetzung (OP-LT-04).
 
 ================================================================================
 6) PANEL-CONSUMABILITY (R-17)
@@ -443,11 +574,12 @@ ZWECK:
   - MTU/MRU: feste Werte aus der Konfiguration (Anzeige).
   - MSS-Clamping aktiv ja/nein: aus dem Regelwerk (BASE-050).
   - NAT je SA erkannt (aus den SA-Daten, BASE-030_020 Abschnitt 7).
-  - Plaetze (neu in v1.3): Zahl der gebundenen und der Plaetze in
-    Quarantaene, hoechste Zahl je Adresse (ohne Adresse) und die
-    Meldecodes L2TP_SLOT_REFUSED, -FAILED, -DRIFT aus status-slot.json
-    (Abschnitt 5b); Zaehler der verworfenen Pakete ohne Zuordnung aus dem
-    Regelwerk (BASE-050).
+  - Plaetze (neu in v1.3): Zahl der belegten und der Plaetze in
+    Quarantaene, hoechste Zahl je Adresse (ohne Adresse), die Zahl der
+    beendeten IKE-SAs (C2, C3, C7; neu in v1.4) und die Meldecodes
+    L2TP_SLOT_REFUSED, -FAILED, -DRIFT aus status-slot.json (Abschnitt
+    5b); Zaehler der verworfenen Pakete ohne Zuordnung und der
+    verworfenen IKE-Nachrichten (ANF-LT-19) aus dem Regelwerk (BASE-050).
   - Hinweis fuer Kunden: bis 16 Geraete je Anschluss zugleich ueber L2TP
     (BASE-030_070 Abschnitt 5).
 

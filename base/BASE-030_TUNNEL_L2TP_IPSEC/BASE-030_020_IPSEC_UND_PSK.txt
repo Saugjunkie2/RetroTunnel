@@ -2,9 +2,9 @@
 BASE-030 - IPSEC UND PSK-VERWALTUNG
 ================================================================================
 DATEI: BASE-030_020_IPSEC_UND_PSK.txt
-VERSION: v1.3
+VERSION: v1.4
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Block M2-030, Runde 2 und BM-0037 bis BM-0040
+STATUS: IN ARBEIT (Block M2-030 TRAGFAEHIG uebergeben, Runde 3
         eingearbeitet; Entwurf in der Modulpruefung; BASE-030_INDEX
         Abschnitt 6)
 
@@ -32,6 +32,11 @@ ZWECK:
   F-G020-02); der PSK ist oeffentlich (Abschnitt 5; BM-0039);
   Zertifikats-Variante als freiwillige Option (Abschnitt 5a; BM-0040);
   Verben des Helfers vpn-l2tp-psk (Abschnitt 5; F-G020-07).
+  NEU IN v1.4 (Runde 3, BF-0161): send_cert auf der Ebene der Verbindung
+  und l2tp-cert in eigener Datei, die den PSK-Weg nicht stoert
+  (Abschnitte 2, 5a, 6; Laborbefund); Grenzen neu bemessen und
+  inactivity_close_ike (Abschnitt 4); CA mit Namensbeschraenkung und
+  Verwendung, Folge fuer Kunden (Abschnitt 5a).
 
 ================================================================================
 1) ARCHITEKTUR: STRONGSWAN ALS IPSEC-SCHICHT
@@ -111,6 +116,23 @@ ZWECK:
                 }
             }
         }
+    }
+
+    secrets {
+        ike-l2tp {
+            secret = "<B-1>"
+        }
+    }
+
+    include conf.d/*.conf
+
+  Die Verbindung l2tp-cert steht in einer eigenen Datei,
+  /etc/swanctl/conf.d/l2tp-cert.conf (root:root 0600; neu gefasst in
+  v1.4, F-G021-11). Sie besteht nur, wenn Server- und CA-Zertifikat
+  lesbar vorliegen (Abschnitt 5a, check); fehlt sie, laedt strongSwan
+  allein l2tp-psk, und der PSK-Weg startet wie bisher (Annahme E-LT-40):
+
+    connections {
         l2tp-cert {
             version = 1
             proposals = aes128-sha1-modp1024,3des-sha1-modp1024
@@ -119,10 +141,10 @@ ZWECK:
             fragmentation = yes
             rekey_time = 0
             unique = never
+            send_cert = always
             local {
                 auth = pubkey
                 certs = l2tp-server.crt
-                send_cert = always
             }
             remote {
                 auth = pubkey
@@ -148,16 +170,18 @@ ZWECK:
         }
     }
 
-    secrets {
-        ike-l2tp {
-            secret = "<B-1>"
-        }
-    }
-
   v1.0 trug die Erklaerungen in denselben Zeilen wie die Werte; eine
   Kopie war so nicht ladbar (F-020). Ersetzt durch diese Form. Neu in
   v1.3: unique, remote_ts auf Port 1701, inactivity, die Markierungen,
-  updown und die Verbindung l2tp-cert (Abschnitt 3).
+  updown und die Verbindung l2tp-cert (Abschnitt 3). Neu in v1.4:
+  send_cert steht auf der Ebene der Verbindung; v1.3 schrieb es in
+  local { }, wo swanctl es nicht kennt, und die Verbindung liess sich
+  nicht laden (F-G021-05). Eigene Datei fuer l2tp-cert (F-G021-11).
+  LABOR 2026-12-11 (strongSwan 5.9.13 aus Ubuntu 24.04, charon in einem
+  eigenen Netz-Namensraum, Test-CA): Beide Bloecke laden ohne
+  Fehlermeldung ("successfully loaded 2 connections"); mit send_cert in
+  local meldet swanctl "unknown option: send_cert, config discarded".
+  Die Pruefung an der Fassung von Debian 13 bleibt T-LT-02.
 
 ================================================================================
 3) ERKLAERUNG DER WERTE
@@ -222,14 +246,15 @@ ZWECK:
   updown              (neu in v1.3) Der Helfer vpn-l2tp-slot bindet und
                       loest den Platz der SA (BASE-030_060 Abschnitt 5a).
   l2tp-cert           (neu in v1.3; LT-60) Zweite Verbindung mit
-                      Zertifikaten (Abschnitt 5a): Server und Client
-                      weisen sich mit RSA-Signaturen aus; send_cert =
-                      always schickt das Serverzertifikat stets mit;
-                      revocation = strict verlangt eine gueltige
-                      Sperrliste. strongSwan waehlt zwischen l2tp-psk und
-                      l2tp-cert nach dem Verfahren, das der Client im
-                      Main Mode vorschlaegt (Annahme E-LT-32). CHILD_SA
-                      wie bei l2tp-psk.
+                      Zertifikaten (Abschnitt 5a), in eigener Datei (neu
+                      in v1.4): Server und Client weisen sich mit
+                      RSA-Signaturen aus; send_cert = always (Option der
+                      Verbindung, nicht von local) schickt das
+                      Serverzertifikat stets mit; revocation = strict
+                      verlangt eine gueltige Sperrliste. strongSwan
+                      waehlt zwischen l2tp-psk und l2tp-cert nach dem
+                      Verfahren, das der Client im Main Mode vorschlaegt
+                      (Annahme E-LT-32). CHILD_SA wie bei l2tp-psk.
   secrets             EIN Eintrag OHNE id (LT-09): Im IKEv1 Main Mode
                       kennt strongSwan beim Auswaehlen des PSK nur die
                       Adressen, nicht die Identitaeten; eine id-Bindung
@@ -247,9 +272,11 @@ ZWECK:
     charon {
         load_modular = yes
         keep_alive = 20s
-        init_limit_half_open = 128
+        init_limit_half_open = 1024
+        half_open_timeout = 15
         block_threshold = 5
-        ikesa_limit = 1300
+        ikesa_limit = 2600
+        inactivity_close_ike = yes
         plugins {
             include strongswan.d/charon/*.conf
         }
@@ -338,12 +365,22 @@ ZWECK:
     dem Ende kommen keine neuen hinzu; die Zeilen aus dem Fenster bleiben
     bis zum Ablauf dieser Frist (T-LT-90).
 
-  GRENZEN GEGEN HALBOFFENE VERBINDUNGEN (ANF-FW-02 e; LT-54):
-    init_limit_half_open = 128
-                      Ab 128 halboffenen IKE-SAs werden neue
-                      Verbindungsversuche verworfen. Ein Ansturm nach
-                      einem Neustart (bis 1.200 Clients) wird so
-                      gestaffelt; die Clients wiederholen.
+  GRENZEN GEGEN HALBOFFENE UND VERWAISTE VERBINDUNGEN (ANF-FW-02 e;
+  LT-54; neu bemessen in v1.4, F-G021-02):
+    init_limit_half_open = 1024
+                      Ab 1.024 halboffenen IKE-SAs werden neue
+                      Verbindungsversuche verworfen. Mit gefaelschter
+                      Quelle entstehen nur halboffene SAs; erst ein
+                      Strom von etwa 70 ersten Nachrichten je Sekunde
+                      fuellt die Grenze (1.024 in 15 s; BASE-030_060
+                      Abschnitt 5c). Eine halboffene SA kostet vor der
+                      dritten Nachricht des Main Mode keine Rechnung des
+                      Schluesselaustauschs. v1.3: 128 - dort genuegten
+                      etwa 4 Nachrichten je Sekunde.
+    half_open_timeout = 15
+                      Eine halboffene IKE-SA endet nach 15 s (Grundwert
+                      30 s); ein echter Client schliesst den Main Mode
+                      auch mit Wiederholungen in wenigen Sekunden ab.
     block_threshold = 5
                       Hoechstens 5 halboffene IKE-SAs je Adresse der
                       Gegenstelle (Grundwert von strongSwan; ausdruecklich
@@ -352,12 +389,17 @@ ZWECK:
                       Adresse verbinden bis zu 16 Clients (BASE-030_060
                       Abschnitt 5c; neu gefasst in v1.3); 5 halboffene je
                       Adresse staffeln ihren gleichzeitigen Aufbau.
-    ikesa_limit = 1300
-                      Hoechstens 1.300 IKE-SAs insgesamt: die 1.200
+    ikesa_limit = 2600
+                      Hoechstens 2.600 IKE-SAs insgesamt: die 1.200
                       L2TP-Sitzungen der Auslegung (BASE-030_010
-                      max-sessions) und Reserve fuer Wiederaufbau und
-                      ueberlappende SAs. Darueber werden neue Versuche
-                      abgewiesen.
+                      max-sessions), bis 1.024 halboffene und Reserve
+                      fuer Wiederaufbau und ueberlappende SAs. Darueber
+                      werden neue Versuche abgewiesen. v1.3: 1.300.
+    inactivity_close_ike = yes
+                      Endet eine CHILD_SA nach inactivity, endet auch
+                      ihre IKE-SA. IKE-SAs ohne CHILD_SA beendet der
+                      Abgleich der Plaetze (BASE-030_060 Abschnitt 5b,
+                      C7).
     Dass die Grenzen auch fuer die erste Nachricht des IKEv1 Main Mode
     gelten, ist Annahme E-LT-13 (T-LT-70). AUSWEICHWEG: Ratenbegrenzung
     der neuen Verbindungen auf UDP 500/4500 in der Firewall (BASE-050_040
@@ -455,13 +497,19 @@ ZWECK:
   ZERTIFIKATE UND SCHLUESSEL (alle RSA 2048, signiert mit SHA-256):
     L2TP-CA      eigene Zertifizierungsstelle nur fuer diesen Pfad, 20
                  Jahre gueltig. Zertifikat /etc/swanctl/x509ca/
-                 l2tp-ca.crt (0644). Privater Schluessel
-                 /etc/retrotunnel/l2tp-ca/ca.key (root:root 0600, Ordner
-                 0700; Secret, ANF-LT-05 l): online auf dem Server, nur
-                 fuer root; strongSwan und accel-ppp sehen den Ordner
-                 nicht (InaccessiblePaths, Abschnitt 6 und BASE-030_010
-                 Abschnitt 8). Wer root ist, hat ohnehin den Server - eine
-                 Kompromittierung der CA ist die des Servers.
+                 l2tp-ca.crt (0644) mit zwei Beschraenkungen (neu in
+                 v1.4; F-G021-07): Namensbeschraenkung (kritisch;
+                 erlaubter DNS-Name allein der Servername) und
+                 erweiterte Verwendung nur serverAuth, clientAuth und
+                 "IP security IKE intermediate" (Annahme E-LT-39).
+                 Privater Schluessel /etc/retrotunnel/l2tp-ca/ca.key
+                 (root:root 0600, Ordner 0700; Secret, ANF-LT-05 l):
+                 online auf dem Server, nur fuer root; strongSwan und
+                 accel-ppp sehen den Ordner nicht (InaccessiblePaths,
+                 Abschnitt 6 und BASE-030_010 Abschnitt 8). Wer root
+                 ist, hat ohnehin den Server - fuer den Betreiber ist
+                 eine Kompromittierung der CA die des Servers; die Folge
+                 fuer Kunden steht unten.
     Server       CN und SAN = Servername (FQDN), erweiterte Verwendung
                  serverAuth und "IP security IKE intermediate"; 2 Jahre
                  gueltig. /etc/swanctl/x509/l2tp-server.crt, Schluessel
@@ -471,21 +519,46 @@ ZWECK:
                  BASE-030_060 C6) - ohne Wirkung auf die Clients, die der
                  CA vertrauen.
     Client       je L2TP-Connection hoechstens zwei gueltige; Name (CN)
-                 ohne Bezug zum Kunden ("rt-l2tp-" und 16 Hexzeichen),
-                 Seriennummer 128 Bit Zufall; 2 Jahre gueltig. Der private
-                 Schluessel entsteht im Speicher des Helfers und verlaesst
-                 ihn nur einmal, als PKCS#12 mit Einmalkennwort; der
-                 Server speichert ihn nie.
+                 ohne Bezug zum Kunden ("rt-l2tp-" und 16 Hexzeichen,
+                 ohne Punkt und ohne alternativen Namen - die
+                 Namensbeschraenkung beruehrt ihn nicht), erweiterte
+                 Verwendung clientAuth und "IP security IKE
+                 intermediate" (neu in v1.4), Seriennummer 128 Bit
+                 Zufall; 2 Jahre gueltig. Der private Schluessel
+                 entsteht im Speicher des Helfers und verlaesst ihn nur
+                 einmal, als PKCS#12 mit Einmalkennwort; der Server
+                 speichert ihn nie.
     Sperrliste   /etc/swanctl/x509crl/l2tp-ca.crl; neu erzeugt bei jeder
                  Sperre und gueltig bis zum Ablauf der CA - sie wird nicht
                  verteilt, nur geladen. revocation = strict: ohne
                  gueltige Liste keine Verbindung mit Zertifikat
                  (fail-closed).
-  HELFER vpn-l2tp-cert (/usr/local/bin, root; nur ueber den
-  privilegierten Auftragsweg; jeder Lauf unter der Sperre
-  /etc/retrotunnel/l2tp-ca/.lock; liest und schreibt keine Datenbank):
+  FOLGE FUER KUNDEN (neu in v1.4; F-G021-07): Wer die Variante
+  einrichtet, laesst seinen Rechner der L2TP-CA als
+  Stammzertifizierungsstelle vertrauen. Wer den Server und damit den
+  Schluessel der CA uebernaehme, koennte diesem Rechner eigene
+  Zertifikate vorlegen. Die erweiterte Verwendung der CA schliesst
+  Code-Signatur, E-Mail und Zeitstempel aus; gegen falsche Webserver
+  hilft nur die Namensbeschraenkung, soweit Windows sie auswertet
+  (Annahme E-LT-39). Ohne sie bliebe ein Angriff auf den verschluesselten
+  Webverkehr dieses Rechners moeglich, ueber das VPN hinaus. Die
+  Erklaerung im Panel und die Anleitung nennen das und empfehlen die
+  Variante nur fuer Rechner, bei denen dieses Vertrauen tragbar ist
+  (ANF-LT-16 a; BASE-030_070 Abschnitt 2a). Eine kuerzere Laufzeit der
+  CA minderte das kaum - ein Angreifer nutzt den Schluessel sofort - und
+  zwaenge jeden Kunden zur Neueinrichtung: erwogen und verworfen
+  (Hauptarchitekt, BM-0019). LABOR 2026-12-11 (OpenSSL): Mit der
+  beschraenkten CA gelten Server- und Kundenzertifikat; ein Zertifikat
+  der CA fuer einen fremden Namen scheitert ("permitted subtree
+  violation"). Windows prueft T-LT-88.
+  HELFER vpn-l2tp-cert (/usr/local/bin, root; ueber den privilegierten
+  Auftragsweg, "check" beim Start von strongSwan; jeder andere Lauf unter
+  der Sperre /etc/retrotunnel/l2tp-ca/.lock; liest und schreibt keine
+  Datenbank):
     init         legt CA, Serverzertifikat und leere Sperrliste an, wenn
-                 sie fehlen (Einrichtung der Plattform; ANF-LT-05 k).
+                 sie fehlen (Einrichtung der Plattform; ANF-LT-05 k),
+                 zuletzt die Datei der Verbindung l2tp-cert (Abschnitt
+                 2; neu in v1.4).
     issue        erzeugt Schluessel und Zertifikat und gibt an den
                  Ausfuehrer zurueck: PKCS#12 (Zertifikat, Schluessel, CA;
                  Verfahren PBE-SHA1-3DES, Pruefwert SHA-1 - das liest XP,
@@ -496,10 +569,22 @@ ZWECK:
     revoke       sperrt eine Seriennummer, erzeugt die Sperrliste, laedt
                  sie ("swanctl --load-creds") und beendet bestehende
                  IKE-SAs mit diesem Zertifikat sofort.
-    renew-server erneuert das Serverzertifikat und laedt es.
+    renew-server erneuert das Serverzertifikat und laedt es; neue
+                 Dateien entstehen unter temporaerem Namen und ersetzen
+                 die alten durch Umbenennen (neu in v1.4).
     crl, list    erzeugen die Sperrliste aus dem Verzeichnis der CA neu
                  bzw. geben das Verzeichnis aus (Abgleich nach einer
                  Wiederherstellung; ANF-LT-17).
+    check        (neu in v1.4; F-G021-11) mit "--start" vor jedem Start
+                 von strongSwan (ExecStartPre, Abschnitt 6): Sind
+                 Serverzertifikat und CA-Zertifikat vorhanden und
+                 lesbar, bleibt oder entsteht die Datei der Verbindung
+                 l2tp-cert; sonst entfernt check sie und meldet
+                 L2TP_CERT_FAILED - der PSK-Weg startet dann allein
+                 (Annahme E-LT-40). check laeuft ohne die Sperre der CA
+                 (deren Ordner ist im Start von strongSwan nicht
+                 sichtbar), liest nur unter /etc/swanctl und schreibt
+                 nur die Datei der Verbindung.
     Meldungen L2TP_CERT_ISSUED, -REVOKED, -FAILED ohne Kundendaten.
   CLIENTS: XP ab SP3 und Vista (Annahme E-LT-32); XP SP2 nicht (kein
   SHA-256). Einrichtung: BASE-030_070 Abschnitt 2a.
@@ -522,6 +607,7 @@ ZWECK:
     [Service]
     ExecStartPre=/usr/local/bin/vpn-l2tp-diag close --start
     ExecStartPre=/usr/local/bin/vpn-l2tp-slot --reset
+    ExecStartPre=-/usr/local/bin/vpn-l2tp-cert check --start
     Restart=on-failure
     RestartSec=5
     LimitNOFILE=65536
@@ -533,11 +619,21 @@ ZWECK:
   PrivateTmp, ProtectHome und NoNewPrivileges sind H-1 des
   Plattform-Contracts (neu in v1.2; F-G019-15); H-2 bis H-4 sind
   begruendete Abweichungen (BASE-030_INDEX Abschnitt 5 i). NEU IN v1.3:
-  Die zwei ExecStartPre laufen vor charon - das Diagnosefenster ist zu
-  (LT-61); die IPsec-Zustaende des Kernels sind geleert und die Plaetze
-  der Portabbildung zurueckgesetzt (BASE-030_060 Abschnitt 5a, S6).
-  Scheitert eines, startet strongSwan nicht (fail-closed). Den
-  Schluessel der L2TP-CA sieht charon nicht.
+  Die ersten zwei ExecStartPre laufen vor charon - das Diagnosefenster
+  ist zu (LT-61); die IPsec-Zustaende des Kernels sind geleert und die
+  Plaetze der Portabbildung zurueckgesetzt (BASE-030_060 Abschnitt 5a,
+  S6). Scheitert eines, startet strongSwan nicht (fail-closed). Den
+  Schluessel der L2TP-CA sieht charon nicht. NEU IN v1.4 (F-G021-11):
+  Das dritte nimmt l2tp-cert nur mit lesbaren Zertifikaten in Betrieb
+  (Abschnitt 5a, check); sein Scheitern haelt den Start nicht auf
+  ("-"), denn der PSK-Weg haengt nicht an der Variante. Grund: Das Paket
+  laedt die Verbindungen in ExecStartPost ("swanctl --load-all"). Im
+  Labor (Abschnitt 2) endet das mit Fehlerstatus, wenn das
+  Serverzertifikat fehlt oder beschaedigt ist ("loaded 1 of 2
+  connections, 1 failed to load"); der Start von strongswan.service
+  scheiterte dann, und mit ihm der PSK-Weg. Ohne die Datei der
+  Verbindung laedt l2tp-psk ohne Fehler; beschaedigte Schluessel oder
+  Sperrlisten der Variante lassen "--load-all" nicht scheitern.
 
   Start SYSTEMD, Phase 3 (BASE-005_080 Abschnitt 3 und 3a; ANF-PF-02 a,
   ANF-FW-02 c; LT-32): Ohne geladenes Regelwerk keine IPsec-Verbindung.
