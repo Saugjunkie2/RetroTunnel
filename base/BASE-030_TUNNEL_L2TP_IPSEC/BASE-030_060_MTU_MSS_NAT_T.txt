@@ -2,10 +2,11 @@
 BASE-030 - MTU, MSS-CLAMPING UND NAT-TRAVERSAL
 ================================================================================
 DATEI: BASE-030_060_MTU_MSS_NAT_T.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Block M2-030, Runde 1 eingearbeitet; Entwurf in der
-        Modulpruefung; BASE-030_INDEX Abschnitt 6)
+STATUS: IN ARBEIT (Block M2-030, Runde 2 und BM-0037 bis BM-0040
+        eingearbeitet; Entwurf in der Modulpruefung; BASE-030_INDEX
+        Abschnitt 6)
 
 ZWECK:
   Begruendet die MTU des PPP-Links, die Lage des MSS-Clamping und das
@@ -21,6 +22,12 @@ ZWECK:
   Fehlzustellung von Kundenverkehr, nicht nur eine Stoerung; der Standard
   ist fail-closed - je oeffentlicher Adresse hoechstens ein IPsec-Client
   zugleich (Abschnitt 5; F-G019-02).
+  NEU IN v1.3 (Runde 2, BM-0037 bis BM-0039): Mehrere L2TP-Clients
+  hinter derselben oeffentlichen Adresse verbinden zugleich -
+  Portabbildung je SA mit dem Helfer vpn-l2tp-slot (Abschnitte 5 bis
+  5b, 5d); die Zaehlung je Quelladresse im Verbindungszustand (v1.2)
+  entfaellt. Schutz gegen Missbrauch bei oeffentlichem PSK
+  (Abschnitt 5c).
 
 ================================================================================
 1) OVERHEAD-RECHNUNG (L2TP/IPsec mit NAT-T, Transport-Mode)
@@ -131,8 +138,8 @@ ZWECK:
   FIREWALL (BASE-050): UDP 500, UDP 4500 und ESP am WAN zugelassen
   (FW-13); UDP 1701 NUR mit IPsec-Kontext (meta ipsec exists; FW-14,
   LT-29). Ohne diese Bedingung koennte ein Angreifer L2TP ohne
-  Verschluesselung an accel-ppp senden. Dazu die Grenze je Quelladresse
-  fuer UDP 4500 (Abschnitt 5; ANF-LT-11).
+  Verschluesselung an accel-ppp senden. Dazu die Portabbildung je SA
+  (Abschnitt 5; ANF-LT-11).
 
 ================================================================================
 5) XP HINTER NAT; MEHRERE CLIENTS HINTER EINER ADRESSE
@@ -141,53 +148,271 @@ ZWECK:
   REGISTRY-FIX: noetig, wenn der Server hinter NAT steht; sonst
   empfohlen (BASE-030_070 Abschnitt 3; LT-30, neu gefasst in v1.2).
 
-  MEHRERE CLIENTS HINTER DERSELBEN OEFFENTLICHEN ADRESSE (LT-37):
-  SACHLAGE: Im Transport-Mode traegt das entschluesselte L2TP-Paket die
-  oeffentliche Adresse des NAT als Quelle; zwei Clients hinter derselben
-  Adresse senden beide von <Adresse>:1701. Ihre SAs haben damit dieselben
-  Selektoren. Fuer ausgehende Pakete an <Adresse>:1701 waehlt der Kernel
-  EINE SA (Annahme E-LT-24).
-  FOLGE (berichtigt in v1.2, F-G019-02): Pakete fuer Client A werden
-  unter der SA von Client B verschluesselt, vom NAT dem Geraet B
-  zugestellt und dort entschluesselt - PPP-Rahmen mit den Nutzdaten von A
-  erreichen B. Hinter Carrier-NAT (Mobilfunk, DS-Lite) sind A und B
-  verschiedene Kunden. Das bricht die Trennung der Kunden (T-LT-38) ohne
-  jeden Angreifer. v1.1 nannte als Folge nur "stoeren oder abbrechen" und
-  als Loesungsweg eine Markierung je SA mit Rueckuebertragung ueber den
-  Verbindungszustand in nftables. Der traegt nicht: Beide Clients teilen
-  dieselbe Verbindung (UDP <Adresse>:1701 zu WAN:1701), der
-  Verbindungszustand kann sie nicht unterscheiden. ENTFALLEN.
-  ENTSCHEIDUNG (Hauptarchitekt, BM-0019; fail-closed): Je oeffentlicher
-  IPv4-Adresse ist hoechstens EIN L2TP/IPsec-Client zugleich verbunden.
-  Ein zweiter Aufbau von derselben Adresse wird abgewiesen, solange der
-  erste besteht; der erste bleibt unberuehrt.
-  MECHANISMUS (Anforderung ANF-LT-11 an BASE-050): Am WAN zaehlt das
-  Regelwerk je Quelladresse die Eintraege im Verbindungszustand fuer
-  UDP mit Zielport 4500; ab dem zweiten gleichzeitigen Eintrag derselben
-  Quelladresse wird ein neuer verworfen. Hinter NAT laeuft jeder Client
-  nach der Erkennung ueber UDP 4500; den Quellport waehlt das NAT je
-  Client verschieden, die Eintraege unterscheiden sich, die Zaehlung
-  erfasst sie getrennt. Der zweite Client scheitert im Main Mode beim
-  Wechsel auf UDP 4500, BEVOR eine SA entsteht: Es entsteht nie ein
-  Zustand mit zwei SAs gleicher Selektoren. Ohne NAT hat jeder Client
-  eine eigene oeffentliche Adresse; ESP laeuft dann direkt (Protokoll 50)
-  und wird nicht gezaehlt.
-  KOSTEN (benannt):
-  - Ein zweites Geraet im selben Haushalt und ein zweiter Kunde hinter
-    demselben Carrier-NAT koennen nicht zugleich ueber L2TP verbinden;
-    fuer sie bleibt WireGuard (BASE-040). Anleitung und Panel nennen die
-    Grenze (BASE-030_070 Abschnitt 5).
-  - Wechselt das NAT den Quellport eines verbundenen Clients, besteht der
-    alte Eintrag fort, bis er im Verbindungszustand ablaeuft; bis dahin
-    wird der neue Aufbau abgewiesen, und der Client wiederholt
-    (Verzoegerung hoechstens das Zeitlimit des Eintrags; Annahme
-    E-LT-25, Wert in BASE-050).
-  - Wer den PSK kennt und hinter demselben Carrier-NAT sitzt, kann einen
-    Kunden durch einen eigenen Aufbau vom L2TP-Zugang fernhalten.
-    Verfuegbarkeit, keine Vertraulichkeit.
-  OFFEN (OP-LT-01, Betreiber): ob ein Weg fuer mehrere Clients je Adresse
-  gesucht wird. Fuer XP im Transport-Mode ist keiner bekannt; er muesste
-  die SA je L2TP-Tunnel waehlen. Bis zur Entscheidung gilt die Grenze.
+  MEHRERE CLIENTS HINTER DERSELBEN OEFFENTLICHEN ADRESSE (LT-37, LT-57;
+  neu gefasst in v1.3):
+  SACHLAGE: Windows sendet L2TP immer von Port 1701. Im Transport-Mode
+  traegt das entschluesselte L2TP-Paket die oeffentliche Adresse des NAT
+  als Quelle; zwei Clients hinter derselben Adresse P senden beide von
+  P:1701, ihre SAs haben dieselben Selektoren. Ohne weitere
+  Unterscheidung waehlt der Kernel fuer ausgehende Pakete an P:1701 EINE
+  SA (Annahme E-LT-24): Pakete fuer Client A wuerden unter der SA von B
+  verschluesselt und B zugestellt - ein Bruch der Trennung der Kunden
+  ohne jeden Angreifer. v1.2 liess deshalb je Adresse nur einen Client
+  zu und zaehlte dazu Eintraege im Verbindungszustand. Der Betreiber hat
+  diese Grenze als Endzustand verworfen (BM-0037) und eine Loesung
+  verlangt (BM-0038). Die Zaehlung und ihre Schwaechen (F-G019-02,
+  F-G020-01) ENTFALLEN.
+  LOESUNG (Hauptarchitekt, BM-0019): PORTABBILDUNG JE SA. Jede CHILD_SA
+  eines L2TP-Clients traegt eine eigene Markierung. Nach dem
+  Entschluesseln ersetzt das Regelwerk den Quellport ihrer L2TP-Pakete
+  durch einen eigenen Port der SA; ausgehende Pakete an diesen Port
+  erhalten die Markierung derselben SA, und der Kernel verschluesselt sie
+  mit ihr. accel-ppp sieht jeden Client unter einem eigenen Port und
+  fuehrt fuer ihn einen eigenen Tunnel. Dasselbe Prinzip nutzen Gateways
+  anderer Hersteller fuer genau diesen Fall (dort "NAT demux"); hier
+  wird es allein mit strongSwan, nftables und einem Helfer umgesetzt.
+  accel-ppp und die Clients bleiben unveraendert.
+  BAUSTEINE:
+  a) strongSwan (BASE-030_020 Abschnitte 2 und 3): mark_in = %unique und
+     mark_out = %unique - eine eigene Markierung je CHILD_SA, fuer beide
+     Richtungen derselbe Wert; set_mark_in = %same - der Kernel setzt sie
+     nach dem Entschluesseln auf das Paket (Linux ab 4.19); updown =
+     /usr/local/bin/vpn-l2tp-slot. Policies mit gleichen Selektoren und
+     verschiedenen Markierungen bestehen nebeneinander; die eingehende SA
+     findet der Kernel wie bisher ueber den SPI.
+  b) PLATZ (Slot): Der Helfer vpn-l2tp-slot vergibt je CHILD_SA einen
+     Platz s aus 1 bis 1024 der oeffentlichen Adresse P ihres Clients;
+     die Plaetze zaehlen je Adresse. SLOT-PORT = 20000 + s. Er ist der
+     Port, den accel-ppp als Gegenstelle sieht (P:20000+s), kein Port des
+     Servers. Verschiedene Adressen stoeren einander nicht, weil P zum
+     Schluessel gehoert.
+  c) EINGANG (Regelwerk; ANF-LT-11): Am Haken prerouting VOR dem
+     Verbindungszustand erhaelt entschluesseltes L2TP (UDP Zielport 1701
+     mit IPsec-Kontext) als Quellport den Slot-Port aus der Zuordnung
+     Markierung -> Slot-Port. Ohne Zuordnung wird das Paket verworfen.
+  d) AUSGANG (Regelwerk): Ein L2TP-Paket von accel-ppp (Quellport 1701)
+     an P:20000+s erhaelt ueber die Zuordnung (P, Slot-Port) ->
+     Markierung die Markierung der SA; sein Zielport wird auf 1701
+     zurueckgesetzt. In einer Kette vom Typ route am Haken output loest
+     die geaenderte Markierung die Neuwahl des Wegs samt IPsec aus; der
+     Kernel waehlt Policy und SA dieser Markierung (Annahme E-LT-30).
+     Ohne Zuordnung wird das Paket verworfen; L2TP ohne
+     IPsec-Transformation verwirft zusaetzlich OUT-02 (BASE-050).
+  e) ZUORDNUNG: zwei Maps im Regelwerk - l2tp_in (Markierung ->
+     Slot-Port) und l2tp_out (Adresse . Slot-Port -> Markierung). Ihre
+     Eintraege schreibt allein der Helfer (Abschnitt 5a); Regeln und Maps
+     gehoeren BASE-050 (ANF-LT-11).
+  WARUM KEINE FEHLZUSTELLUNG (LT-37): Ein ausgehendes L2TP-Paket wird nur
+  unter der SA verschluesselt, deren Markierung die Map fuer seinen Platz
+  nennt, oder verworfen. Die Policy einer Markierung traegt die Adresse
+  ihres Clients im Selektor: Eine falsche Markierung fuer eine andere
+  Adresse findet keine Policy, das Paket bliebe unverschluesselt und
+  faellt an OUT-02. Einen Platz einer Adresse erhaelt eine neue SA erst,
+  wenn kein Tunnel von accel-ppp ihn mehr nutzt (Quarantaene, S5).
+  Fehlen Eintraege (Neuladen, Fehler), wird verworfen - Unterbrechung,
+  nie Fehlzustellung.
+  OHNE NAT (eigene oeffentliche Adresse, ESP direkt) gilt dasselbe: Auch
+  diese SA erhaelt einen Platz. Spricht ein Gateway mit eigener Adresse
+  natives ESP und ein Geraet dahinter NAT-T, haben beide eigene SAs und
+  eigene Plaetze.
+  VORLAGE FUER BASE-050 (Entwurf; die Regeln rendert BASE-050 in seine
+  Tabelle inet retrotunnel):
+
+    map l2tp_in {
+        typeof meta mark : udp sport
+        size 8192
+    }
+    map l2tp_out {
+        typeof ip daddr . udp dport : meta mark
+        size 8192
+    }
+    chain l2tp_slot_in {
+        type filter hook prerouting priority raw; policy accept;
+        meta nfproto ipv4 udp dport 1701 meta ipsec exists \
+            udp sport set meta mark map @l2tp_in accept
+        meta nfproto ipv4 udp dport 1701 meta ipsec exists drop
+    }
+    chain l2tp_slot_out {
+        type route hook output priority mangle; policy accept;
+        meta nfproto ipv4 udp sport 1701 udp dport 20001-21024 \
+            meta mark set ip daddr . udp dport map @l2tp_out \
+            udp dport set 1701 accept
+        meta nfproto ipv4 udp sport 1701 drop
+    }
+
+  Fehlt ein Eintrag, bricht die Regel mit der Zuordnung ab, und die
+  folgende verwirft. Die Pruefsumme des inneren UDP behandelt Annahme
+  E-LT-30. AUSWEICHWEG zur Zuweisung aus einer Map: je Platz eine Kette
+  mit festen Werten, gewaehlt ueber eine Verdict-Map.
+
+================================================================================
+5a) HELFER vpn-l2tp-slot (neu in v1.3)
+================================================================================
+
+  AUFRUF: von charon je CHILD_SA der L2TP-Verbindungen (updown; Verben
+  up-host bzw. up-client und down-host bzw. down-client, Umgebung
+  PLUTO_*; Annahme E-LT-29), als root im Prozess von strongswan.service,
+  mit eigener Zeitgrenze 5 s; ausserdem "--reset" beim Start von
+  strongSwan (ExecStartPre; BASE-030_020 Abschnitt 6), "--restore" nach
+  dem Laden des Regelwerks (ANF-LT-11 d) und "check" im Takt
+  (Abschnitt 5b). Programm /usr/local/bin/vpn-l2tp-slot (root:root
+  0755).
+  ZUSTAND: /run/retrotunnel/l2tp/slots/state (root:root 0600; Ordner
+  root:root 0755 per tmpfiles.d), atomar geschrieben unter der Sperre
+  slots/.lock (flock, exklusiv, warten hoechstens 2 s; sonst keine
+  Bindung). Je Platz: Adresse P, Platz s, Markierung m, Zahl der
+  Bindungen, Zustand GEBUNDEN oder QUARANTAENE und Zeitpunkt (monotone
+  Uhr). Der Zustand enthaelt oeffentliche Adressen wie die SA-Datenbank
+  von strongSwan; er liegt nur fluechtig unter /run, nur fuer root
+  lesbar, und erscheint in keinem Protokoll.
+  REGELN:
+    S1 UP: PLUTO_MARK_IN und PLUTO_MARK_OUT tragen denselben Wert m,
+       PLUTO_PEER ist eine IPv4-Adresse, PLUTO_PEER_PORT ist 1701; sonst
+       keine Bindung (Meldung L2TP_SLOT_REFUSED, Grund FORM). Ist m schon
+       gebunden (doppeltes Ereignis), zaehlt nur die Bindung hoch.
+    S2 Sonst erhaelt m den kleinsten freien Platz von P. Frei ist ein
+       Platz, der nie vergeben war oder dessen Quarantaene endete (S5).
+       Hat P schon so viele gebundene Plaetze wie die Grenze je Adresse
+       (Abschnitt 5c) oder keinen freien: KEINE Bindung, Meldung
+       L2TP_SLOT_REFUSED (Grund GRENZE bzw. ERSCHOEPFT).
+    S3 Beide Eintraege - l2tp_in {m : 20000+s} und l2tp_out
+       {P . 20000+s : m} - in EINER Transaktion von nft; erst danach der
+       Zustand. Scheitert nft oder die Zeitgrenze: keine Bindung, Meldung
+       L2TP_SLOT_FAILED; halbe Staende raeumt der Abgleich (C4).
+    S4 DOWN: zaehlt die Bindungen von m herunter; bei 0 entfernt eine
+       Transaktion beide Eintraege, und der Platz geht in QUARANTAENE.
+    S5 QUARANTAENE: Ein freigegebener Platz wird fuer P erst wieder
+       vergeben, wenn seit der Freigabe 300 s vergangen sind UND kein
+       UDP-Socket mit lokalem Port 1701 und Gegenstelle P:20000+s mehr
+       besteht (/proc/net/udp; Annahme E-LT-31). So erreicht kein Paket
+       eines alten Tunnels die SA eines neuen Clients. 300 s liegen weit
+       ueber der Zeit, in der accel-ppp eine Sitzung ohne Antwort haelt
+       (LCP-Echo 90 s).
+    S6 RESET (Start von strongSwan; keine SA besteht mehr): leert beide
+       Maps und setzt jeden gebundenen Platz in QUARANTAENE. Der Zustand
+       bleibt, denn accel-ppp kann alte Tunnel noch halten. Scheitert der
+       Reset, startet strongSwan nicht (fail-closed).
+    S7 RESTORE: schreibt alle gebundenen Eintraege des Zustands in die
+       Maps (eine Transaktion). Bis dahin verwirft das Regelwerk das L2TP
+       der betroffenen Clients - Unterbrechung, nie Fehlzustellung.
+  Der Helfer liest kein SQL und schreibt nur den Zustand und die
+  Eintraege der zwei Maps; fuer sie ist er der einzige Schreiber
+  (ANF-LT-11 b). Meldungen nennen Platz und Grund, keine oeffentliche
+  Adresse (LT-45).
+
+================================================================================
+5b) ABGLEICH DER PLAETZE (vpn-l2tp-slot check; neu in v1.3)
+================================================================================
+
+  Unit vpn-l2tp-slot.service (oneshot) mit vpn-l2tp-slot.timer, alle
+  30 s (BASE-030_INDEX Abschnitt 5). Ein Lauf liest unter der Sperre
+  slots/.lock die CHILD_SAs der L2TP-Verbindungen ueber vici ("swanctl
+  --list-sas --noblock": je SA Markierung, Gegenstelle und Alter;
+  Annahme E-LT-36), die Maps und den Zustand:
+    C1 Bindung ohne SA (verlorenes DOWN): wie S4.
+    C2 SA ohne Bindung (abgewiesen, verlorenes UP, Fehler in S3): Die SA
+       wird beendet ("swanctl --terminate", ohne Warten); ein Client baut
+       neu auf. So bleibt keine SA ohne L2TP-Weg bestehen.
+    C3 Gebundene SA, deren Platz 60 s nach der Bindung keinen Tunnel von
+       accel-ppp hat (kein Socket nach S5): Die SA wird beendet (SA ohne
+       L2TP; Abschnitt 5c).
+    C4 Maps weichen vom Zustand ab (Neuladen, Verlust, halber Stand):
+       fehlende Eintraege wie S7, Eintraege ohne Zustand entfernen;
+       Meldung L2TP_SLOT_DRIFT.
+    C5 Ein Diagnosefenster ist aelter als 60 Minuten: schliessen
+       (BASE-030_020 Abschnitt 4; zweite Lage, LT-61).
+    C6 Das Serverzertifikat der Zertifikats-Variante laeuft in weniger als
+       30 Tagen ab oder die Sperrliste fehlt: Meldung L2TP_CERT_EXPIRING
+       bzw. L2TP_CERT_FAILED (BASE-030_020 Abschnitt 5a).
+  Zeitgrenze 20 s je Lauf. Ergebnis in /run/retrotunnel/l2tp/slots/
+  status-slot.json (root 0644): Zahlen je Zustand und Meldecode, die
+  hoechste Zahl gebundener Plaetze einer Adresse, keine Adressen. Laeuft
+  strongSwan nicht, endet der Lauf ohne Wirkung.
+
+================================================================================
+5c) SCHUTZ GEGEN MISSBRAUCH BEI OEFFENTLICHEM PSK (neu in v1.3; BM-0039)
+================================================================================
+
+  Der PSK ist oeffentlich (BM-0039; BASE-030_020 Abschnitt 5): Jeder kann
+  IKE und eine IPsec-SA aufbauen. Ins Netz kommt nur, wer sich in PPP
+  anmeldet (MS-CHAP v2 mit Anmeldename und Kennwort der Connection) und
+  danach von vpn-policy-apply freigegeben wird. Schutz:
+  - GEFAELSCHTE QUELLADRESSEN: IKE braucht den Rueckweg. Mit gefaelschter
+    Quelle entstehen nur halboffene IKE-SAs, begrenzt durch
+    init_limit_half_open 128 und block_threshold 5 je Adresse (LT-54).
+    Pakete ohne SA verwirft der Kernel, ohne Zustand anzulegen. Nichts
+    zaehlt mehr Eintraege des Verbindungszustands; ein einzelnes
+    gefaelschtes Paket sperrt niemanden (F-G020-01 entfaellt).
+  - FREMDE TUNNEL: Ein Client erreicht nur seinen eigenen Tunnel; sein
+    L2TP traegt den Slot-Port seiner SA, gleich welche Tunnelkennung er
+    eintraegt. Gefaelschte Tunneladressen im Tunnel verwirft das
+    Regelwerk (BASE-050 DEC-FW-13, Anti-Spoofing in drei Schichten).
+  - GRENZE JE ADRESSE (LT-58): hoechstens 16 gleichzeitig gebundene
+    L2TP-Clients je oeffentlicher IPv4-Adresse - feste Konfiguration
+    max_per_address = 16 in /etc/retrotunnel/l2tp-slot.conf (root:root
+    0644; zulaessig 1 bis 64; der Helfer liest sie bei jedem Aufruf; kein
+    Key, ANF-LT-07 d). 16 reichen fuer Haushalte und fuer mehrere Kunden
+    hinter einem Carrier-NAT; eine Adresse bindet so hoechstens 16 der
+    1.200 Sitzungen. Darueber S2 und C2.
+  - SA OHNE L2TP: C3 (60 s) und inactivity = 120 s an der CHILD_SA
+    (BASE-030_020 Abschnitt 3): Eine SA, ueber die accel-ppp nichts
+    sendet, endet. Eine lebende Sitzung sendet mindestens alle 30 s
+    (LCP-Echo).
+  - RATEN: IW-02 (BASE-050) begrenzt neue Flows auf UDP 500 und 4500 je
+    Quelle und insgesamt; max-starting 64 begrenzt gleichzeitige
+    Anmeldungen, ikesa_limit 1.300 alle IKE-SAs (LT-54).
+  - ERRATEN DER ANMELDUNG: Den Anmeldenamen (vpn_ und 16 Zeichen, 80 Bit)
+    und das Kennwort erzeugt der Server (BASE-010); Raten ist
+    aussichtslos. Eine Sperre nach Fehlversuchen bleibt Teil von MOD-005;
+    die Last des Ratens begrenzen die Grenzen oben.
+  - SPAM UEBER DEN TUNNEL: Ausgehende Mail-Ports (TCP 25, 465, 587) sind
+    fuer alle Kunden gesperrt (BASE-050 FW-33, FD-11).
+  - FALSCHER SERVER: Gegen jemanden, der sich mit dem PSK als Server
+    ausgibt, schuetzt nur die Zertifikats-Variante (BASE-030_020
+    Abschnitt 5a; BASE-030_030 Abschnitt 2a).
+  RESTRISIKO (benannt): Ein verteilter Angreifer mit vielen Adressen kann
+  die L2TP-Kapazitaet binden (je Adresse 16 Plaetze, insgesamt
+  ikesa_limit 1.300); WireGuard bleibt unberuehrt. Hinter derselben
+  Adresse kann jemand durch schnellen Auf- und Abbau die Plaetze dieser
+  Adresse in Quarantaene halten; betroffen sind nur Clients dieser
+  Adresse (Meldung L2TP_SLOT_REFUSED). Ueberlast mit gefaelschten
+  Quellen (DDoS) wehrt der Anbieter ab. Gegenmittel des Betreibers:
+  Grenze je Adresse senken, Adressen sperren (BASE-050).
+
+================================================================================
+5d) GRENZEN DER PORTABBILDUNG (neu in v1.3)
+================================================================================
+
+  - ERNEUERUNG: XP erneuert die ESP-SA (Quick Mode) in derselben IKE-SA;
+    strongSwan erkennt das als Erneuerung und uebernimmt die Markierung
+    der alten SA - updown laeuft dabei nicht, Platz und Tunnel bleiben.
+    Baut XP nach Ablauf der IKE-SA (8 h) eine neue auf, uebernimmt
+    strongSwan die CHILD_SAs der alten, wenn Adresse, Port und Identitaet
+    gleich sind (Annahme E-LT-29). Gilt das nicht, erhaelt die neue SA
+    einen neuen Platz, und die Sitzung endet (fail-closed; der Client
+    waehlt neu; T-LT-79 zeigt, welcher Fall gilt).
+  - NAT-PORTWECHSEL: Aendert das NAT den Port eines verbundenen Clients,
+    passt der Kernel die Kapselung an; Markierung und Platz bleiben.
+    Wechselt die oeffentliche Adresse, endet die Sitzung (wie bisher).
+  - RESTRISIKO UEBERNAHME (benannt): Verschwindet ein Client ohne Abbau
+    und vergibt ein NAT seinen Port an ein anderes Geraet mit derselben
+    IKE-Identitaet (bei XP die eigene, oft private Adresse), bevor DPD
+    die alte SA entfernt (hoechstens etwa 120 s), uebernimmt strongSwan
+    die alte CHILD_SA fuer das neue Geraet (Regel oben). Pakete der
+    verwaisten Sitzung koennten es dann erreichen, bis diese endet
+    (LCP-Echo 90 s). Das setzt ein NAT voraus, das eine Zuordnung nach
+    weniger als 2 Minuten neu vergibt (RFC 4787 verlangt mindestens 2
+    Minuten). Der Fall besteht ohne Portabbildung genauso (v1.2) und
+    betrifft jeden IKEv1-Server mit Adress-Identitaeten; er wird nicht
+    weiter gemindert. LT-37 gilt fuer Regelwerk und Helfer; diesen Fall
+    deckt sie nicht.
+  - LAST: Jedes ausgehende L2TP-Paket loest eine Neuwahl des Wegs samt
+    IPsec aus (Annahme E-LT-30; Messung T-LT-45).
+  - AUSWEICHWEGE: (1) Markierung je Tunnel in accel-ppp selbst
+    (Socket-Optionen SO_RCVMARK und SO_MARK; braeuchte eine Aenderung an
+    accel-ppp; nicht vorgesehen). (2) NOTBETRIEB: max_per_address = 1 -
+    je Adresse ein Client wie in v1.2, aber an der SA gezaehlt statt im
+    Verbindungszustand.
 
 ================================================================================
 6) PANEL-CONSUMABILITY (R-17)
@@ -196,9 +421,13 @@ ZWECK:
   - MTU/MRU: feste Werte aus der Konfiguration (Anzeige).
   - MSS-Clamping aktiv ja/nein: aus dem Regelwerk (BASE-050).
   - NAT je SA erkannt (aus den SA-Daten, BASE-030_020 Abschnitt 7).
-  - Hinweis: je oeffentlicher Adresse ein L2TP-Client zugleich
-    (Abschnitt 5); Zahl der abgewiesenen zweiten Aufbauten aus dem
-    Zaehler der Regel (BASE-050).
+  - Plaetze (neu in v1.3): Zahl der gebundenen und der Plaetze in
+    Quarantaene, hoechste Zahl je Adresse (ohne Adresse) und die
+    Meldecodes L2TP_SLOT_REFUSED, -FAILED, -DRIFT aus status-slot.json
+    (Abschnitt 5b); Zaehler der verworfenen Pakete ohne Zuordnung aus dem
+    Regelwerk (BASE-050).
+  - Hinweis fuer Kunden: bis 16 Geraete je Anschluss zugleich ueber L2TP
+    (BASE-030_070 Abschnitt 5).
 
 ================================================================================
 CHANGELOG

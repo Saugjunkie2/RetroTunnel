@@ -2,10 +2,11 @@
 BASE-030 - ACCEL-PPP ARCHITEKTUR UND KONFIGURATION
 ================================================================================
 DATEI: BASE-030_010_ACCEL_PPP_ARCHITEKTUR.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Block M2-030, Runde 1 eingearbeitet; Entwurf in der
-        Modulpruefung; BASE-030_INDEX Abschnitt 6)
+STATUS: IN ARBEIT (Block M2-030, Runde 2 und BM-0037 bis BM-0040
+        eingearbeitet; Entwurf in der Modulpruefung; BASE-030_INDEX
+        Abschnitt 6)
 
 ZWECK:
   Legt den L2TP/PPP-Daemon fest: warum accel-ppp, wie er gebaut und
@@ -33,6 +34,11 @@ ZWECK:
   Sitzungen und Wertefolge (F-G019-17); die Unit traegt die Haertung des
   Plattform-Contracts (Abschnitt 8; F-G019-15). Die Echo-Werte stehen in
   [ppp], nicht wie in v1.0 in [l2tp] (Abschnitt 4).
+  NEU IN v1.3 (Runde 2): Die Unit schreibt nur noch in die Unterordner
+  der Hooks und sieht die Schluessel von strongSwan und der L2TP-CA nicht
+  (Abschnitt 8; F-G020-06); Annahmen zum Neulesen ohne Faehigkeit und zum
+  Warten auf Hooks (E-LT-34, E-LT-35); Klasse RENDER im Katalog
+  (Abschnitt 7; F-G020-07).
 
 ================================================================================
 1) WARUM ACCEL-PPP
@@ -192,6 +198,10 @@ ZWECK:
                         6): Der Wert folgt der Zahl der Kerne der
                         Auslegung, nicht dem Betrieb, und wirkt erst mit
                         einem Neustart, der alle Sitzungen beendet.
+                        Dass das Warten auf ip-pre-up und ip-down keinen
+                        der Threads blockiert, ist Annahme E-LT-35 (neu
+                        in v1.3; F-G020-06); sonst legte ein Stau der
+                        Hooks auch die Verwaltungsschnittstelle still.
     log-error           Fehlerprotokoll des Kerns.
 
   [common]
@@ -488,6 +498,10 @@ ZWECK:
     Werte von strongSwan         FEST             BASE-030_020
     (dpd, keep_alive, rekey,
     Grenzen halboffener SAs)
+    Grenze je Adresse der        FEST (16)        Auslegung; Schutz bei
+    Portabbildung                                 oeffentlichem PSK
+    (max_per_address; neu in                      (BASE-030_060
+    v1.3)                                         Abschnitt 5c)
 
   Eine Aenderung eines festen Werts ist eine Aenderung der Auslieferung
   (Konzept, Test, Einspielen), kein Schreiben eines Keys. Die zwei
@@ -532,7 +546,8 @@ ZWECK:
         fsync des Ordners. Alle anderen Bytes, auch die Secrets, bleiben
         unveraendert.
     RN6  Aktivieren: "systemctl reload accel-ppp.service" (Signal zum
-        Neulesen; Abschnitt 8). Meldung L2TP_RENDER_APPLIED mit altem
+        Neulesen; Abschnitt 8; das Werkzeug hat keine Faehigkeit, Annahme
+        E-LT-34). Meldung L2TP_RENDER_APPLIED mit altem
         und neuem Wert. WERTEFOLGE (neu in v1.2): status-render.json
         fuehrt zu jedem Neulesen Zeitpunkt (Betriebszeit und Uhrzeit)
         und neuen Wert, mindestens die letzten 16 Wechsel; daran erkennt
@@ -550,15 +565,19 @@ ZWECK:
     zu ihrem Ende (Annahme E-LT-07) - oft Wochen. Soll ein kuerzerer
     Abstand sofort fuer alle gelten, ist ein Neustart von accel-ppp in
     einem Wartungsfenster noetig; er beendet alle Sitzungen.
-    FOLGEN (neu in v1.2; F-G019-17): Die Wirkung liegt zwischen RENDER
-    und RESTART - sofort fuer neue, nie fuer laufende Sitzungen. Wird der
-    Abstand verkuerzt und die Schwelle von K-b (BASE-070_070) danach
-    gerechnet, meldeten alte Sitzungen L2TP_ACCT_STALLED, bis sie enden;
-    und die Quota kann bei alten Sitzungen um einen laengeren Abstand
-    ueberzogen werden, als der neue Wert erwarten laesst (BASE-090_060
-    *14). ANF-LT-07 b und c: Der Katalog nennt die Wirkung "nur neue
-    Sitzungen", und BASE-070 rechnet K-b je Sitzung mit dem Abstand, der
-    bei ihrem Beginn galt (Wertefolge in RN6).
+    FOLGEN (neu in v1.2; F-G019-17): Die Wirkung gilt sofort fuer neue,
+    nie fuer laufende Sitzungen. Wird der Abstand verkuerzt und die
+    Schwelle von K-b (BASE-070_070) danach gerechnet, meldeten alte
+    Sitzungen L2TP_ACCT_STALLED, bis sie enden; und die Quota kann bei
+    alten Sitzungen um einen laengeren Abstand ueberzogen werden, als der
+    neue Wert erwarten laesst (BASE-090_060 *14). ANF-LT-07 b und c: Der
+    Katalog nennt zur Wirkung den Hinweis "nur neue Sitzungen", und
+    BASE-070 rechnet K-b je Sitzung mit dem Abstand, der bei ihrem Beginn
+    galt (Wertefolge in RN6).
+    KLASSE (neu gefasst in v1.3; F-G020-07): RENDER nach DEC-ST-11 - fuer
+    accel-ppp heisst "aktiviert": neu gelesen, wirksam fuer Sitzungen, die
+    danach beginnen. Eine weitere Klasse entsteht nicht; v1.2 nannte die
+    Wirkung "zwischen RENDER und RESTART".
   AUSWEICHWEG zu E-LT-07: Beendet das Neulesen Sitzungen oder wirkt es
     nicht, aktiviert vpn-l2tp-render nicht selbst (nur RN1 bis RN5, dann
     L2TP_RENDER_PENDING), und der Wert wirkt mit dem naechsten Neustart;
@@ -594,8 +613,10 @@ ZWECK:
     ProtectHome=yes
     NoNewPrivileges=yes
     ProtectSystem=strict
-    ReadWritePaths=/run/vpn-sessions /run/retrotunnel/session
-    ReadWritePaths=/run/retrotunnel/l2tp /var/log/accel-ppp
+    ReadWritePaths=/run/vpn-sessions /var/log/accel-ppp
+    ReadWritePaths=/run/retrotunnel/session/ended
+    ReadWritePaths=/run/retrotunnel/session/sync-request
+    InaccessiblePaths=-/etc/swanctl -/etc/retrotunnel/l2tp-ca
     CapabilityBoundingSet=CAP_NET_ADMIN
     RestrictAddressFamilies=AF_INET AF_PPPOX AF_NETLINK AF_UNIX
 
@@ -609,6 +630,18 @@ ZWECK:
   und Faehigkeiten, die vpn-policy-apply als Hook-Aufruf braucht, traegt
   BASE-030 nach, sobald BASE-080 sie nennt (ANF-LT-09 a); weitere
   Faehigkeiten nur nach Laborbefund (T-LT-71).
+  SCHREIBBARE PFADE (neu gefasst in v1.3; F-G020-06): nur die
+  Unterordner, die die Hooks schreiben - der Spiegel, ended/ und
+  sync-request/ - und das Protokoll. /run/retrotunnel/l2tp und den Rest
+  von /run/retrotunnel/session liest die Unit nur (die Zaehlsperre des
+  Adapters oeffnet ihre Dateien lesend). v1.2 gab beide Ordner ganz
+  frei; ein uebernommener Daemon haette observed/, kill-window,
+  buffer-index und die Sperren des Abgleichs aendern koennen. Die Ordner
+  legt tmpfiles.d an (BASE-070_070, ANF-LT-05 c); fehlt einer, startet
+  accel-ppp nicht (fail-closed). InaccessiblePaths verbirgt Geheimnisse,
+  die weder accel-ppp noch die Hooks brauchen: den PSK und die Schluessel
+  von strongSwan (/etc/swanctl) und die L2TP-CA; weitere nur, soweit
+  BASE-080 sie fuer vpn-policy-apply nicht braucht (ANF-LT-09 a).
 
   STARTFOLGE (BASE-005_080 Abschnitt 3, Phase 3; Abschnitt 3a):
     - Requires= UND After= auf nftables.service (ANF-PF-02 a,

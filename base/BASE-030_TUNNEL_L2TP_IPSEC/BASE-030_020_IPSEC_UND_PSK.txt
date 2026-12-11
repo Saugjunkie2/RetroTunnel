@@ -2,10 +2,11 @@
 BASE-030 - IPSEC UND PSK-VERWALTUNG
 ================================================================================
 DATEI: BASE-030_020_IPSEC_UND_PSK.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Block M2-030, Runde 1 eingearbeitet; Entwurf in der
-        Modulpruefung; BASE-030_INDEX Abschnitt 6)
+STATUS: IN ARBEIT (Block M2-030, Runde 2 und BM-0037 bis BM-0040
+        eingearbeitet; Entwurf in der Modulpruefung; BASE-030_INDEX
+        Abschnitt 6)
 
 ZWECK:
   Legt den IPsec-Teil fest: strongSwan im swanctl/vici-Modell, die
@@ -24,6 +25,13 @@ ZWECK:
   (Abschnitt 3; F-G019-13); je oeffentlicher Adresse ein Client
   (Abschnitt 4; F-G019-02); Erzeugung und Test der PSK-Staerke
   (Abschnitt 5; F-G019-12).
+  NEU IN v1.3 (Runde 2, BM-0037 bis BM-0040): Markierung je CHILD_SA und
+  Helfer fuer die Portabbildung (Abschnitte 2, 3; BASE-030_060
+  Abschnitt 5); unique = never (Abschnitt 3); Diagnosefenster mit
+  Einbindung, Eigentuemer, Zeitgeber und Aufraeumen (Abschnitt 4;
+  F-G020-02); der PSK ist oeffentlich (Abschnitt 5; BM-0039);
+  Zertifikats-Variante als freiwillige Option (Abschnitt 5a; BM-0040);
+  Verben des Helfers vpn-l2tp-psk (Abschnitt 5; F-G020-07).
 
 ================================================================================
 1) ARCHITEKTUR: STRONGSWAN ALS IPSEC-SCHICHT
@@ -49,12 +57,17 @@ ZWECK:
 
   ABGRENZUNG ZU ACCEL-PPP (LT-02): Die Daemons kennen einander nicht. Sie
   sind nur ueber den XFRM-Stack des Kernels verbunden:
-    Eingehend:  Client -> ESP in UDP/4500 -> Kernel entschluesselt ->
-                L2TP im Klartext auf UDP/1701 -> accel-ppp
-    Ausgehend:  accel-ppp -> L2TP auf UDP/1701 -> Kernel waehlt die SA
-                nach dem Selector dynamic[udp/1701] -> ESP -> Client
+    Eingehend:  Client -> ESP in UDP/4500 -> Kernel entschluesselt und
+                setzt die Markierung der SA -> Regelwerk setzt den
+                Slot-Port als Quellport -> L2TP auf UDP/1701 -> accel-ppp
+    Ausgehend:  accel-ppp -> L2TP an den Slot-Port -> Regelwerk setzt
+                Markierung und Zielport 1701 -> Kernel waehlt Policy und
+                SA der Markierung (Selector dynamic[udp/1701]) -> ESP ->
+                Client
   strongSwan installiert Policies (SPD) und SAs (SAD) per Netlink; der
-  Kernel ver- und entschluesselt.
+  Kernel ver- und entschluesselt. Die Portabbildung trennt mehrere
+  Clients hinter einer Adresse (neu in v1.3; BASE-030_060 Abschnitte 5
+  bis 5b).
 
 ================================================================================
 2) VERBINDUNGSDEFINITION /etc/swanctl/swanctl.conf (KOPIERFAEHIG)
@@ -63,7 +76,8 @@ ZWECK:
   Kommentare stehen hinter "#" auf eigenen Zeilen (Syntax von swanctl);
   Erklaerungen in Abschnitt 3. Die Einrueckung um vier Stellen dient der
   Darstellung. Der Platzhalter <B-1> ist der PSK (BASE-005_060 B-1) und
-  steht nur in der Datei.
+  steht nur in der Datei. Zertifikate und Schluessel der Verbindung
+  l2tp-cert liegen in den Ordnern von swanctl (Abschnitt 5a).
 
     connections {
         l2tp-psk {
@@ -73,6 +87,7 @@ ZWECK:
             dpd_timeout = 90s
             fragmentation = yes
             rekey_time = 0
+            unique = never
             local {
                 auth = psk
             }
@@ -84,10 +99,50 @@ ZWECK:
                     mode = transport
                     esp_proposals = aes128-sha1,3des-sha1
                     local_ts = dynamic[udp/1701]
-                    remote_ts = dynamic[udp/%any]
+                    remote_ts = dynamic[udp/1701]
                     rekey_time = 0
                     dpd_action = clear
                     start_action = none
+                    inactivity = 120s
+                    mark_in = %unique
+                    mark_out = %unique
+                    set_mark_in = %same
+                    updown = /usr/local/bin/vpn-l2tp-slot
+                }
+            }
+        }
+        l2tp-cert {
+            version = 1
+            proposals = aes128-sha1-modp1024,3des-sha1-modp1024
+            dpd_delay = 30s
+            dpd_timeout = 90s
+            fragmentation = yes
+            rekey_time = 0
+            unique = never
+            local {
+                auth = pubkey
+                certs = l2tp-server.crt
+                send_cert = always
+            }
+            remote {
+                auth = pubkey
+                cacerts = l2tp-ca.crt
+                revocation = strict
+            }
+            children {
+                l2tp {
+                    mode = transport
+                    esp_proposals = aes128-sha1,3des-sha1
+                    local_ts = dynamic[udp/1701]
+                    remote_ts = dynamic[udp/1701]
+                    rekey_time = 0
+                    dpd_action = clear
+                    start_action = none
+                    inactivity = 120s
+                    mark_in = %unique
+                    mark_out = %unique
+                    set_mark_in = %same
+                    updown = /usr/local/bin/vpn-l2tp-slot
                 }
             }
         }
@@ -100,7 +155,9 @@ ZWECK:
     }
 
   v1.0 trug die Erklaerungen in denselben Zeilen wie die Werte; eine
-  Kopie war so nicht ladbar (F-020). Ersetzt durch diese Form.
+  Kopie war so nicht ladbar (F-020). Ersetzt durch diese Form. Neu in
+  v1.3: unique, remote_ts auf Port 1701, inactivity, die Markierungen,
+  updown und die Verbindung l2tp-cert (Abschnitt 3).
 
 ================================================================================
 3) ERKLAERUNG DER WERTE
@@ -124,11 +181,11 @@ ZWECK:
                       XP und Vista hinter NAT ab; ohne den Wert auf
                       Verbindungsebene enden Langzeitsitzungen nach etwa
                       4 h (LT-38). Der Client erneuert bei Bedarf selbst.
-  local/remote        auth = psk, OHNE id (LT-09): Den FQDN traegt der
-                      Client nur fuer die Aufloesung ein (ueber seinen
-                      eigenen DNS; der DNS des Servers gilt erst im
-                      Tunnel). Die IKEv1-Identitaet leitet sich aus der
-                      Adresse ab; eine id wuerde XP stoeren.
+  local/remote        (l2tp-psk) auth = psk, OHNE id (LT-09): Den FQDN
+                      traegt der Client nur fuer die Aufloesung ein
+                      (ueber seinen eigenen DNS; der DNS des Servers gilt
+                      erst im Tunnel). Die IKEv1-Identitaet leitet sich
+                      aus der Adresse ab; eine id wuerde XP stoeren.
   mode = transport    Pflicht fuer L2TP (RFC 3193; LT-07).
   esp_proposals       AES128/SHA1 vor 3DES/SHA1, ohne DH-Gruppe: Phase 2
                       ohne PFS. XP bietet PFS fuer L2TP nicht an (Annahme
@@ -136,9 +193,43 @@ ZWECK:
                       Abschnitt 2a (neu in v1.2).
   local_ts =          nur L2TP-Pakete werden geschuetzt (LT-08); ohne ihn
   dynamic[udp/1701]   weiss der Kernel nicht, was zu verschluesseln ist.
-  remote_ts =         Quellport des Clients beliebig (NAT).
-  dynamic[udp/%any]
+  remote_ts =         (neu gefasst in v1.3) nur Port 1701 der
+  dynamic[udp/1701]   Gegenstelle: XP und Vista senden L2TP immer von
+                      1701 (Annahme E-LT-24), und die Portabbildung setzt
+                      ausgehende Pakete auf 1701 zurueck. Ein Client mit
+                      anderem Port erhaelt keine CHILD_SA. v1.2:
+                      udp/%any.
   start_action = none passiv: Der Server wartet auf den Client.
+  unique = never      (neu in v1.3; LT-59) Keine Ersetzung nach
+                      Identitaet: XP meldet als IKE-Identitaet seine
+                      eigene, meist private Adresse, und viele Clients
+                      tragen dieselbe (192.168.x.y hinter verschiedenen
+                      Routern). Mit dem Grundwert "no" loeschte die
+                      Meldung INITIAL_CONTACT eines Clients die IKE-SA
+                      jedes anderen mit gleicher Identitaet; "never"
+                      laesst sie bestehen.
+  inactivity = 120s   (neu in v1.3) Eine CHILD_SA ohne Verkehr endet nach
+                      120 s (Schutz bei oeffentlichem PSK, BASE-030_060
+                      Abschnitt 5c). accel-ppp sendet in jeder lebenden
+                      Sitzung mindestens alle 30 s (LCP-Echo).
+  mark_in, mark_out   (neu in v1.3; LT-57) Je CHILD_SA eine eigene
+  = %unique,          Markierung, fuer beide Richtungen derselbe Wert;
+  set_mark_in = %same der Kernel setzt sie nach dem Entschluesseln auf
+                      das Paket. Grundlage der Portabbildung (BASE-030_060
+                      Abschnitt 5). mark_in steht nur an der Policy, nicht
+                      an der eingehenden SA (Grundwert mark_in_sa = no):
+                      Die SA findet der Kernel ueber den SPI.
+  updown              (neu in v1.3) Der Helfer vpn-l2tp-slot bindet und
+                      loest den Platz der SA (BASE-030_060 Abschnitt 5a).
+  l2tp-cert           (neu in v1.3; LT-60) Zweite Verbindung mit
+                      Zertifikaten (Abschnitt 5a): Server und Client
+                      weisen sich mit RSA-Signaturen aus; send_cert =
+                      always schickt das Serverzertifikat stets mit;
+                      revocation = strict verlangt eine gueltige
+                      Sperrliste. strongSwan waehlt zwischen l2tp-psk und
+                      l2tp-cert nach dem Verfahren, das der Client im
+                      Main Mode vorschlaegt (Annahme E-LT-32). CHILD_SA
+                      wie bei l2tp-psk.
   secrets             EIN Eintrag OHNE id (LT-09): Im IKEv1 Main Mode
                       kennt strongSwan beim Auswaehlen des PSK nur die
                       Adressen, nicht die Identitaeten; eine id-Bindung
@@ -170,6 +261,7 @@ ZWECK:
             cfg = 0
         }
     }
+    include strongswan.d/retrotunnel-diagnose/*.conf
 
   Plugin-Dateien unter /etc/strongswan.d/charon/ (je Datei ein Block):
 
@@ -183,8 +275,12 @@ ZWECK:
     xauth-generic {
         load = no
     }
+    updown {
+        load = yes
+    }
 
-  (in openssl.conf, stroke.conf und xauth-generic.conf).
+  (in openssl.conf, stroke.conf, xauth-generic.conf und updown.conf; das
+  Plugin updown ruft den Helfer der Portabbildung, neu in v1.3).
   Weitere Plugins nur, soweit der Pfad sie braucht; EAP- und XAuth-
   Plugins sind nicht installiert (LT-13).
 
@@ -203,16 +299,44 @@ ZWECK:
                       eines Clients steht im Journal (Grundsatz von
                       BASE-070 DEC-SC-20). ENTSCHEIDUNG (Hauptarchitekt,
                       BM-0019): Datenschutz vor Diagnose im Regelbetrieb.
-                      DIAGNOSEFENSTER: Fuer eine Stoerung hebt die
-                      Verwaltung die Stufe befristet an - ein Auftrag des
-                      privilegierten Auftragswegs legt eine Datei
-                      /etc/strongswan.d/charon-systemd-diagnose.conf
-                      (Stufe 1) an, laesst die Einstellungen neu lesen
-                      ("swanctl --reload-settings"; Annahme E-LT-28) und
-                      entfernt sie nach hoechstens 60 Minuten wieder. In
-                      dieser Zeit stehen Adressen im Journal; deren
-                      Aufbewahrung nennt BASE-005 (ANF-LT-10 b). Jedes
-                      Fenster wird mit Akteur protokolliert (BASE-110).
+
+  DIAGNOSEFENSTER (neu gefasst in v1.3; F-G020-02; LT-61):
+    EINBINDUNG: Die letzte Zeile der strongswan.conf bindet den Ordner
+      /etc/strongswan.d/retrotunnel-diagnose/ ein (root:root 0755, per
+      tmpfiles.d; im Regelbetrieb leer). Was dort steht, wird nach den
+      Stufen oben gelesen und ersetzt sie. v1.2 legte die Datei an einen
+      Ort, den die Konfiguration nicht einband.
+    EIGENTUEMER: das Werkzeug vpn-l2tp-diag (/usr/local/bin, root), nur
+      ueber den privilegierten Auftragsweg (Auftraege
+      "Diagnosefenster oeffnen" und "schliessen"; ANF-LT-06; Akteur im
+      Panel).
+      open [--minuten 1..60]: legt den Zeitgeber an ("systemd-run
+      --on-active=<n>min --unit=vpn-l2tp-diag-ende vpn-l2tp-diag
+      close"; scheitert das, endet open ohne Wirkung), schreibt dann
+      fenster.conf (atomar, 0644; Inhalt unten) und laesst die
+      Einstellungen neu lesen ("swanctl --reload-settings"; Annahme
+      E-LT-28). Meldung L2TP_DIAG_OPEN.
+      close: entfernt die Datei, liest neu, beendet den Zeitgeber.
+      Meldung L2TP_DIAG_CLOSED. status: offen ja oder nein, Ende.
+    SICHERES ENDE: (1) der Zeitgeber; (2) beim Start von strongSwan
+      entfernt "vpn-l2tp-diag close --start" die Datei, bevor charon
+      startet (ExecStartPre, Abschnitt 6): Ein Neustart im Fenster beendet
+      es; (3) der Abgleich der Plaetze schliesst ein Fenster, das aelter
+      als 60 Minuten ist (BASE-030_060 Abschnitt 5b, C5).
+    INHALT (Stufe 1 fuer die Gruppen, die Gegenstellen nennen):
+
+        charon-systemd {
+            journal {
+                ike = 1
+                chd = 1
+                cfg = 1
+            }
+        }
+
+    Waehrend des Fensters stehen oeffentliche Adressen und Identitaeten
+    im Journal; deren Aufbewahrung nennt BASE-005 (ANF-LT-10 b). Nach
+    dem Ende kommen keine neuen hinzu; die Zeilen aus dem Fenster bleiben
+    bis zum Ablauf dieser Frist (T-LT-90).
 
   GRENZEN GEGEN HALBOFFENE VERBINDUNGEN (ANF-FW-02 e; LT-54):
     init_limit_half_open = 128
@@ -225,8 +349,9 @@ ZWECK:
                       Gegenstelle (Grundwert von strongSwan; ausdruecklich
                       gesetzt). Eine einzelne Quelle kann die Grenze oben
                       nicht allein fuellen. Hinter derselben oeffentlichen
-                      Adresse verbindet ohnehin nur ein Client zugleich
-                      (BASE-030_060 Abschnitt 5; neu in v1.2).
+                      Adresse verbinden bis zu 16 Clients (BASE-030_060
+                      Abschnitt 5c; neu gefasst in v1.3); 5 halboffene je
+                      Adresse staffeln ihren gleichzeitigen Aufbau.
     ikesa_limit = 1300
                       Hoechstens 1.300 IKE-SAs insgesamt: die 1.200
                       L2TP-Sitzungen der Auslegung (BASE-030_010
@@ -254,6 +379,15 @@ ZWECK:
   Trennung der Nutzer geschieht in PPP (MS-CHAP v2 gegen den
   AAA-Dienst, eigener Anmeldename je Connection). Was ein Kenner des PSK
   damit kann, steht offen in BASE-030_030 Abschnitt 2a.
+  OEFFENTLICH (neu in v1.3; BM-0039): Weil jeder Kunde ohnehin
+  Anmeldename und Kennwort braucht, behandelt RetroTunnel den PSK als
+  oeffentlich: Er steht in der Anleitung und im Panel bei jeder
+  L2TP-Connection; der Betreiber traegt das Restrisiko (BASE-030_030
+  Abschnitt 2a). Den Schutz gegen Missbrauch nennt BASE-030_060
+  Abschnitt 5c, den Schutz gegen einen falschen Server die
+  Zertifikats-Variante (Abschnitt 5a). Der PSK bleibt trotzdem aus
+  Protokollen, Prozesslisten und Kommandozeilen (LT-10) - als Ordnung,
+  nicht als Geheimnis.
 
   STAERKE: 32 Byte aus dem Zufallsgenerator des Kernels, Base64-kodiert
   (44 Zeichen). Erzeugt bei der Einrichtung und bei jedem Wechsel durch
@@ -275,27 +409,104 @@ ZWECK:
   Gegenstellen anbieten; alter und neuer PSK koennen technisch nicht
   gleichzeitig gelten. Der Wechsel ist ein harter Schnitt (dieselbe
   Folge wie die Rotationsregel von BASE-005_060).
-  Kein automatischer Wechsel; ein Wechsel ist eine bewusste Handlung der
-  Verwaltung (bei Verdacht auf Bekanntwerden sofort).
+  KEIN WECHSEL IN FESTEN ABSTAENDEN (entschieden in v1.3; BM-0039,
+  OP-LT-05 erledigt): Ein oeffentlicher PSK wird durch einen Wechsel
+  nicht geheim, und jeder Wechsel kostet die Umstellung aller
+  L2TP-Kunden. Moeglich bleibt er als bewusste Handlung der Verwaltung
+  (Auftrag "PSK wechseln", nur ADMIN; ANF-LT-06).
 
   LESEWEG (BF-0124 Fund 27; BASE-005_060 B-1): Das Panel liest die Datei
   nicht selbst. Es stellt einen Auftrag ueber den privilegierten
   Auftragsweg (BASE-110; BASE-005_050 Abschnitt 2: festes Schema, Akteur;
   www-data hat keinen sudo-Eintrag). Dessen Ausfuehrer (root) ruft den
-  Helfer vpn-l2tp-psk mit dem einzigen Argument "show" und einer
-  aeusseren Zeitgrenze. Der Helfer gibt den PSK auf der Standardausgabe
+  Helfer vpn-l2tp-psk mit dem Verb "show" und einer aeusseren
+  Zeitgrenze. Der Helfer gibt den PSK auf der Standardausgabe
   an den Ausfuehrer zurueck und schreibt eine Journalzeile
   L2TP_PSK_SHOWN ohne den PSK. Den Nachweis, WER ihn gesehen hat
   (Audit), schreibt das Panel, das den Akteur kennt (BASE-110). Der PSK
   erscheint in keinem Protokoll, keiner Prozessliste und keiner
   Kommandozeile (LT-10).
-  WER IHN SEHEN DARF, entscheidet das Panel (BASE-110; offener Punkt
-  OP-LT-02): v1.0 sah die Anzeige "fuer ADMIN" vor und begruendete sie
-  zugleich damit, dass jeder Nutzer den PSK fuer die Einrichtung
-  braucht. EMPFEHLUNG: ADMIN immer; ein Kunde fuer seine
-  L2TP-Connections, in deren Verbindungsdaten - der PSK ist kein
-  Geheimnis einzelner Kunden, sondern Teil der Einrichtung jedes
-  L2TP-Clients. Jede Anzeige wird protokolliert.
+  VERBEN DES HELFERS (neu in v1.3; F-G020-07): show (lesen), generate
+  (neuen Wert erzeugen und nur auf die Standardausgabe geben; W1, Test
+  T-LT-75) und rotate (W1 bis W3 in einem Lauf: erzeugen, Datei
+  ersetzen, laden; nur ueber den Auftrag "PSK wechseln"). Jedes Verb
+  hat eine aeussere Zeitgrenze; kein Verb nimmt einen Wert als
+  Eingabe.
+  WER IHN SEHEN DARF (entschieden in v1.3; BM-0039, OP-LT-02 erledigt):
+  ADMIN und jeder Kunde mit mindestens einer L2TP-Connection - in deren
+  Verbindungsdaten und in der Anleitung. Jede Anzeige wird weiter mit
+  Akteur protokolliert (BASE-110), damit Missbrauch des Panels sichtbar
+  bleibt. v1.2 empfahl dasselbe und liess die Entscheidung offen.
+
+================================================================================
+5a) ZERTIFIKATS-VARIANTE (neu in v1.3; BM-0040)
+================================================================================
+
+  ZWECK: Der oeffentliche PSK erlaubt jedem, sich gegenueber einem
+  PSK-Client als Server auszugeben, wenn er dessen Verkehr umleiten kann
+  (BASE-030_030 Abschnitt 2a). Mit Zertifikaten weist sich der Server
+  mit einem Schluessel aus, den nur er hat, und der Client nimmt nur ihn
+  an. Freiwillige Option fuer Kunden; der PSK-Weg bleibt (BM-0040). Das
+  Panel bietet sie an und erklaert sie (ANF-LT-16).
+  STRONGSWAN: Verbindung l2tp-cert (Abschnitt 2) - IKEv1 Main Mode mit
+  RSA-Signaturen, dieselben Verfahren, dieselbe CHILD_SA (Markierung,
+  Portabbildung, Grenze je Adresse). strongSwan waehlt sie, wenn der
+  Client im Main Mode Signaturen vorschlaegt (Annahme E-LT-32).
+  ZERTIFIKATE UND SCHLUESSEL (alle RSA 2048, signiert mit SHA-256):
+    L2TP-CA      eigene Zertifizierungsstelle nur fuer diesen Pfad, 20
+                 Jahre gueltig. Zertifikat /etc/swanctl/x509ca/
+                 l2tp-ca.crt (0644). Privater Schluessel
+                 /etc/retrotunnel/l2tp-ca/ca.key (root:root 0600, Ordner
+                 0700; Secret, ANF-LT-05 l): online auf dem Server, nur
+                 fuer root; strongSwan und accel-ppp sehen den Ordner
+                 nicht (InaccessiblePaths, Abschnitt 6 und BASE-030_010
+                 Abschnitt 8). Wer root ist, hat ohnehin den Server - eine
+                 Kompromittierung der CA ist die des Servers.
+    Server       CN und SAN = Servername (FQDN), erweiterte Verwendung
+                 serverAuth und "IP security IKE intermediate"; 2 Jahre
+                 gueltig. /etc/swanctl/x509/l2tp-server.crt, Schluessel
+                 /etc/swanctl/private/l2tp-server.key (root 0600;
+                 Secret). Erneuert durch die Verwaltung (Auftrag; die
+                 Meldung L2TP_CERT_EXPIRING kommt 30 Tage vorher,
+                 BASE-030_060 C6) - ohne Wirkung auf die Clients, die der
+                 CA vertrauen.
+    Client       je L2TP-Connection hoechstens zwei gueltige; Name (CN)
+                 ohne Bezug zum Kunden ("rt-l2tp-" und 16 Hexzeichen),
+                 Seriennummer 128 Bit Zufall; 2 Jahre gueltig. Der private
+                 Schluessel entsteht im Speicher des Helfers und verlaesst
+                 ihn nur einmal, als PKCS#12 mit Einmalkennwort; der
+                 Server speichert ihn nie.
+    Sperrliste   /etc/swanctl/x509crl/l2tp-ca.crl; neu erzeugt bei jeder
+                 Sperre und gueltig bis zum Ablauf der CA - sie wird nicht
+                 verteilt, nur geladen. revocation = strict: ohne
+                 gueltige Liste keine Verbindung mit Zertifikat
+                 (fail-closed).
+  HELFER vpn-l2tp-cert (/usr/local/bin, root; nur ueber den
+  privilegierten Auftragsweg; jeder Lauf unter der Sperre
+  /etc/retrotunnel/l2tp-ca/.lock; liest und schreibt keine Datenbank):
+    init         legt CA, Serverzertifikat und leere Sperrliste an, wenn
+                 sie fehlen (Einrichtung der Plattform; ANF-LT-05 k).
+    issue        erzeugt Schluessel und Zertifikat und gibt an den
+                 Ausfuehrer zurueck: PKCS#12 (Zertifikat, Schluessel, CA;
+                 Verfahren PBE-SHA1-3DES, Pruefwert SHA-1 - das liest XP,
+                 und es braucht keinen Legacy-Provider), ein
+                 Einmalkennwort (20 Zeichen aus dem Zufallsgenerator),
+                 Seriennummer, Fingerabdruck und Ablauf. Die Daten fuehrt
+                 BASE-010, geschrieben vom Panel (ANF-LT-17).
+    revoke       sperrt eine Seriennummer, erzeugt die Sperrliste, laedt
+                 sie ("swanctl --load-creds") und beendet bestehende
+                 IKE-SAs mit diesem Zertifikat sofort.
+    renew-server erneuert das Serverzertifikat und laedt es.
+    crl, list    erzeugen die Sperrliste aus dem Verzeichnis der CA neu
+                 bzw. geben das Verzeichnis aus (Abgleich nach einer
+                 Wiederherstellung; ANF-LT-17).
+    Meldungen L2TP_CERT_ISSUED, -REVOKED, -FAILED ohne Kundendaten.
+  CLIENTS: XP ab SP3 und Vista (Annahme E-LT-32); XP SP2 nicht (kein
+  SHA-256). Einrichtung: BASE-030_070 Abschnitt 2a.
+  GRENZEN: Nachrichten mit Zertifikaten sind gross (etwa 1,5 KB), und XP
+  zerlegt IKE nicht selbst. Wo ein Weg IP-Fragmente verwirft, scheitert
+  die Variante (Annahme E-LT-33); der PSK-Weg bleibt. Die Anmeldung in
+  PPP (MS-CHAP v2) bleibt auch mit Zertifikat Pflicht.
 
 ================================================================================
 6) SYSTEMD-EINBINDUNG
@@ -309,16 +520,23 @@ ZWECK:
     After=nftables.service
 
     [Service]
+    ExecStartPre=/usr/local/bin/vpn-l2tp-diag close --start
+    ExecStartPre=/usr/local/bin/vpn-l2tp-slot --reset
     Restart=on-failure
     RestartSec=5
     LimitNOFILE=65536
     PrivateTmp=yes
     ProtectHome=yes
     NoNewPrivileges=yes
+    InaccessiblePaths=-/etc/retrotunnel/l2tp-ca
 
-  Die letzten drei Zeilen sind H-1 des Plattform-Contracts (neu in v1.2;
-  F-G019-15); H-2 bis H-4 sind begruendete Abweichungen (BASE-030_INDEX
-  Abschnitt 5 i).
+  PrivateTmp, ProtectHome und NoNewPrivileges sind H-1 des
+  Plattform-Contracts (neu in v1.2; F-G019-15); H-2 bis H-4 sind
+  begruendete Abweichungen (BASE-030_INDEX Abschnitt 5 i). NEU IN v1.3:
+  Die zwei ExecStartPre laufen vor charon - das Diagnosefenster ist zu
+  (LT-61), und die Plaetze der Portabbildung sind zurueckgesetzt
+  (BASE-030_060 Abschnitt 5a, S6). Scheitert eines, startet strongSwan
+  nicht (fail-closed). Den Schluessel der L2TP-CA sieht charon nicht.
 
   Start SYSTEMD, Phase 3 (BASE-005_080 Abschnitt 3 und 3a; ANF-PF-02 a,
   ANF-FW-02 c; LT-32): Ohne geladenes Regelwerk keine IPsec-Verbindung.
@@ -337,8 +555,15 @@ ZWECK:
     Konfiguration): Anteil 3DES gegen AES als Hinweis auf XP-Clients.
   - Stand der Grenzen: Zahl der IKE-SAs gegen ikesa_limit, halboffene
     gegen init_limit_half_open.
-  - PSK: Anzeige nach Abschnitt 5 (Leseweg, Protokoll); Datum des
-    letzten Wechsels (Zeitstempel der Datei) als Hinweis.
+  - PSK: Anzeige nach Abschnitt 5 (Leseweg, Protokoll; fuer ADMIN und
+    jeden Kunden mit L2TP-Connection); Datum des letzten Wechsels
+    (Zeitstempel der Datei) als Hinweis.
+  - Je SA die Verbindung (l2tp-psk oder l2tp-cert) und die Markierung;
+    Plaetze der Portabbildung aus status-slot.json (BASE-030_060
+    Abschnitt 6). Neu in v1.3.
+  - Zertifikats-Variante: Angebot und Erklaerung je Connection, Zustand
+    der Zertifikate (Daten BASE-010), Ablauf des Serverzertifikats
+    (ANF-LT-16). Diagnosefenster offen ja oder nein, mit Ende.
 
 ================================================================================
 CHANGELOG

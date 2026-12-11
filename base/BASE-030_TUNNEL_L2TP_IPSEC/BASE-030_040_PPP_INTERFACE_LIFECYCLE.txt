@@ -2,10 +2,11 @@
 BASE-030 - PPP-SCHNITTSTELLEN, HOOKS UND LAUFZEIT-SPIEGEL
 ================================================================================
 DATEI: BASE-030_040_PPP_INTERFACE_LIFECYCLE.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Block M2-030, Runde 1 eingearbeitet; Entwurf in der
-        Modulpruefung; BASE-030_INDEX Abschnitt 6)
+STATUS: IN ARBEIT (Block M2-030, Runde 2 und BM-0037 bis BM-0040
+        eingearbeitet; Entwurf in der Modulpruefung; BASE-030_INDEX
+        Abschnitt 6)
 
 ZWECK:
   Legt fest, wie Schnittstellen entstehen und enden, was die drei Hooks
@@ -31,6 +32,11 @@ ZWECK:
   F-G019-06); Wartesemantik der Hooks, gemeinsamer Pool und Anlauf mit
   1.200 Sitzungen sind bemessen und ihre Folgen benannt (Abschnitt 8;
   F-G019-03).
+  NEU IN v1.3 (Runde 2): Gesamtdauer eines Hooks, Kriterium "ohne
+  Schnittstelle" ueber Name UND Gegenstelle und die Abbau-Regeln fuer
+  beide Lagen der Wartesemantik (Abschnitte 4 und 8; F-G020-03); die
+  Zusage des Anstosses gilt fuer 64 Merker je Lauf (Abschnitt 7;
+  F-G020-05).
 
 ================================================================================
 1) SCHNITTSTELLEN
@@ -186,7 +192,10 @@ ZWECK:
   gelistet; ihre Schnittstelle hat der Kernel dann schon entfernt. Die
   Reihenfolge von Accounting-Stop und ip-down ist nicht zugesichert; kein
   Schritt dieses Moduls haengt von ihr ab. Wie lange ip-down dauert und
-  was daraus folgt: Abschnitt 8.
+  was daraus folgt: Abschnitt 8. BASE-080 nimmt in E-PA-10 das Gegenteil
+  an (ip-down laeuft, bevor die Schnittstelle entfernt ist). Kein Schritt
+  dieses Moduls haengt davon ab, und ANF-LT-12 gilt in beiden Lagen (neu
+  in v1.3; F-G020-03).
 
   SCHRITTE (Reihenfolge verbindlich; LT-20):
     D1  ENDE-VERMERK als ERSTER Schritt (Abschnitt 6; BASE-070_040 Regel
@@ -363,7 +372,10 @@ ZWECK:
   Einzel-Lock haelt - hoechstens 10 s nach dem Schreiben zuzueglich des
   Rests eines laufenden Laufs (BASE-030_050 Abschnitt 2.2) - als Lauf
   fuer diese eine Connection: L1, L2, L4 und L5 fuer sie, ohne Marke und
-  ohne Beenden (BASE-070_020 Abschnitt 7).
+  ohne Beenden (BASE-070_020 Abschnitt 7). Ein Lauf uebernimmt
+  hoechstens 64 Merker; liegen mehr vor (Welle), folgen die uebrigen in
+  den naechsten Rastern, je 64, spaetestens mit dem naechsten vollen
+  Lauf, der alle Connections abgleicht (neu in v1.3; F-G020-05).
 
 ================================================================================
 8) ZEITGRENZEN, STAU UND REIHENFOLGE
@@ -387,6 +399,11 @@ ZWECK:
     Sperre des Spiegels  2 s (Abschnitt 5.3).
   Ein Hook ohne Aufruf von vpn-policy-apply (ip-pre-up) braucht
   Millisekunden.
+  GESAMTDAUER EINES HOOKS (neu in v1.3; F-G020-03): ip-down besteht aus
+  D1 (Sperre bis 2 s), D3 (485 s), D4 (Adapter 5 s, Sperre 2 s) und D5;
+  das ergibt hoechstens etwa 495 s, gerechnet wird mit 500 s. Fuer ip-up
+  gilt dieselbe Grenze. Nicht enthalten ist die Wartezeit in der Reihe
+  von fork-limit (STAU, unten).
 
   STAU: fork-limit=64 (BASE-030_010 Abschnitt 4) begrenzt die
   gleichzeitig laufenden Hooks und damit die gleichzeitigen Verbindungen
@@ -406,15 +423,26 @@ ZWECK:
   - FOLGEN UND ANTWORTEN:
     a) kill() bestaetigt nach AD-4 erst, wenn die Sitzung nicht mehr
        gelistet ist; ein langer ip-down liesse den Hard-Cut mit FAILED
-       enden, obwohl der Link fort ist. ANF-LT-12 a: Eine im Abbau
-       gelistete Sitzung, deren Schnittstelle am Kernel nicht mehr
-       besteht, gilt fuer kill() als beendet.
+       enden, obwohl der Link fort ist. ANF-LT-12 a (neu gefasst in
+       v1.3): Eine im Abbau gelistete Sitzung gilt fuer kill() als
+       beendet, wenn am Kernel keine Schnittstelle mit ihrem Namen
+       besteht, die ihre Tunneladresse als Gegenstelle traegt - Name UND
+       Gegenstelle wie in U2. Der Name allein genuegt nicht: Er wird
+       sofort neu vergeben (E-LT-08), und eine Pruefung am Namen meldete
+       dann falsches FAILED. Solange die alte Sitzung gelistet ist, kann
+       keine andere ihre Tunneladresse tragen (Schlussriegel, LT-35).
     b) L6a zaehlt einen Abbau, der laenger als
        vpn_l2tp_transition_max_seconds (Vorschlag 120 s) anhaelt, als
        HAENGEND; bei einer Massentrennung loeste das die Mengenbremse
-       aus. ANF-LT-12 b: Eine solche Sitzung ohne Schnittstelle zaehlt
-       erst nach der aeusseren Grenze von ip-down (485 s) als haengend
-       und ist vorher weder Kandidat noch Teil der Mengenbremse.
+       aus. ANF-LT-12 b (neu gefasst in v1.3): Eine im Abbau gelistete
+       Sitzung zaehlt erst nach diesem Wert plus 500 s (Gesamtdauer von
+       ip-down, oben) als HAENGEND - gleich ob ihre Schnittstelle noch
+       besteht (E-LT-18 oder BASE-080 E-PA-10) - und ist vorher weder
+       Kandidat noch Teil der Mengenbremse. Wartet ip-down laenger in
+       der Reihe (Massentrennung bei langsamem vpn-policy-apply), meldet
+       L6a die Sitzung als HAENGEND; das ist dann eine Folgemeldung der
+       Ursache, die BASE-080 selbst meldet, und die Mengenbremse begrenzt
+       die Beendigungen. v1.2 nannte 485 s, die Grenze allein des Aufrufs.
     c) Die Sonde meldet fuer die Connection einer Sitzung im Abbau
        TRANSITION, und single-session=deny sieht die alte Sitzung noch
        (E-LT-03): Die Wiedereinwahl derselben Connection gelingt erst,

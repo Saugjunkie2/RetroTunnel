@@ -2,10 +2,11 @@
 BASE-030 - LAUFZEIT-ADAPTER UND L2TP-ABGLEICH (RUNNER)
 ================================================================================
 DATEI: BASE-030_050_LAUFZEIT_ADAPTER_UND_ABGLEICH.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Block M2-030, Runde 1 eingearbeitet; Entwurf in der
-        Modulpruefung; BASE-030_INDEX Abschnitt 6)
+STATUS: IN ARBEIT (Block M2-030, Runde 2 und BM-0037 bis BM-0040
+        eingearbeitet; Entwurf in der Modulpruefung; BASE-030_INDEX
+        Abschnitt 6)
 
 ZWECK:
   BASE-030 ist Runner fuer zwei Vertraege von BASE-070: den L2TP-Adapter
@@ -31,6 +32,10 @@ ZWECK:
   gescheiterten Lesung (1.6); Entscheidungsregel und Nachrunde des
   Abgleichs (2.1; F-G019-05, -06); Zusage und aeussere Grenze (2.2);
   Pufferauskunft ueber ein Werkzeug von BASE-020 (2.4; F-G019-18).
+  NEU IN v1.3 (Runde 2): Wortlaut zu ANF-LT-12 a (1.4; F-G020-03); zwei
+  Plaetze der Zaehlsperre fuer die Sonde (1.5); Zeitgeber, Obergrenze des
+  Takts mit der Laufdauer, Zusage fuer 64 Merker je Lauf und Zeitlimit je
+  Datenbankschritt (2.1, 2.2; F-G020-05).
 
 ================================================================================
 1) LAUFZEIT-ADAPTER (vpn-l2tp-adapter)
@@ -153,9 +158,10 @@ ZWECK:
       NOT_FOUND   schon die erste Lesung zeigte keine solche Sitzung
       FAILED      sonst, oder die Lesung scheiterte
     Eine Sitzung im Abbau bleibt gelistet, bis ihr ip-down endet
-    (BASE-030_040 Abschnitt 8); ANF-LT-12 a schlaegt vor, sie ohne
-    Schnittstelle als beendet zu werten. Bis BASE-070 entscheidet, gilt
-    AD-4 wie oben.
+    (BASE-030_040 Abschnitt 8). ANF-LT-12 a verlangt von BASE-070, sie
+    als beendet zu werten, wenn am Kernel keine Schnittstelle mit ihrem
+    Namen ihre Tunneladresse als Gegenstelle traegt. Bis BASE-070 das
+    uebernimmt, gilt AD-4 wie oben (neu gefasst in v1.3; F-G020-03).
     accel-ppp sendet danach Accounting-Stop (Annahme: wie bei jedem
     Ende; BASE-070_040). Den Ende-Vermerk schreibt der Aufrufer vor dem
     kill() (BASE-030_040 Abschnitt 6), nicht der Adapter.
@@ -175,11 +181,15 @@ ZWECK:
           kein Schreibrecht -, so kommt jeder Aufrufer ohne weiteren
           schreibbaren Pfad aus); wer keine freie erhaelt, wartet bis zu
           seiner Grenze und meldet dann FEHLER (neu in v1.2; F-G019-08).
+          Zwei der acht Plaetze sind Aufrufern mit einer Grenze von
+          hoechstens 2 s vorbehalten - der Sonde des Anmeldepfads -,
+          damit eine Welle der Hooks die Anmeldung nicht verdraengt (neu
+          in v1.3).
           Keine Nebenwirkung ausser dem Beenden in kill().
     AD-4  Bestaetigung durch erneute Lesung (1.4).
     AD-5  Kennwort nur in der Datei und auf der Verbindung; Port nur fuer
-          root (1.1) - wirksam gegen Prozesse ohne CAP_NET_RAW (Annahme
-          E-LT-17; ANF-LT-10 a).
+          root (1.1) - wirksam gegen Prozesse ohne eine der Faehigkeiten
+          aus ANF-LT-10 a (Annahme E-LT-17; erweitert in v1.3).
     AD-6  Jede Zeile traegt die Sitzungskennung (sid); fehlt die Spalte
           in einer Fassung, sagt der Adapter das in jeder Antwort, und es
           gilt der Rueckfall von BASE-070_020 Schritt L4
@@ -222,6 +232,16 @@ ZWECK:
                           10 s (feste Konfiguration; BASE-005_070 "Raster
                           10 s*").
     vpn-l2tp-sync.service Type=oneshot, root; ExecStart vpn-l2tp-sync.
+    ZEITGEBER (neu in v1.3; F-G020-05):
+
+        [Timer]
+        OnCalendar=*:*:0/10
+        AccuracySec=1s
+        Persistent=no
+
+    Das Raster liegt auf der Uhr (Sekunde 0, 10, 20 ...). Laeuft der
+    Dienst am naechsten Rasterpunkt noch, startet systemd keinen zweiten;
+    der naechste Lauf folgt am ersten Rasterpunkt nach dem Ende.
     Jeder Lauf im Raster entscheidet selbst (neu gefasst in v1.2;
     F-G019-05):
       VOLLER LAUF         wenn (a) keine Marke l2tp_sync_last_run_at
@@ -235,13 +255,17 @@ ZWECK:
       NUR NACHRUNDE       sonst.
     TAKT: Der volle Lauf folgt dem Key auf das Raster gerundet; der
     Abstand zweier voller Laeufe liegt zwischen Key - 5 s und Key + 5 s,
-    zuzueglich der Dauer eines laufenden Laufs. Die Regeln von BASE-070,
-    die mit dem Takt rechnen (K-b, K-i, "zwei Takte" in G-8 a), nehmen
-    Key + 10 s als Obergrenze (ANF-LT-13 a). v1.1 verlangte "seit der
-    Marke mindestens der Key": Weil die Marke nach dem Rasterpunkt
-    gesetzt wird, lief der volle Lauf so bei einem Key, der ein
-    Vielfaches des Rasters ist, erst ein Raster spaeter, und eine Marke
-    in der Zukunft liess ihn ruhen.
+    zuzueglich der Dauer eines laufenden Laufs (hoechstens 100 s,
+    Abschnitt 2.2). OBERGRENZE (neu gefasst in v1.3; F-G020-05): Key +
+    105 s im schlimmsten Fall, Key + 10 s im Regelfall (ein Lauf kuerzer
+    als 5 s). Die Regeln von BASE-070, die mit dem Takt rechnen (K-b,
+    K-i, "zwei Takte" in G-8 a), nehmen Key + 105 s (ANF-LT-13 a); einen
+    Abstand ueber Key + 10 s meldet der Lauf in der Statusdatei
+    (L2TP_SYNC_LATE). v1.2 gab Key + 10 s ohne die Laufdauer weiter.
+    v1.1 verlangte "seit der Marke mindestens der Key": Weil die Marke
+    nach dem Rasterpunkt gesetzt wird, lief der volle Lauf so bei einem
+    Key, der ein Vielfaches des Rasters ist, erst ein Raster spaeter, und
+    eine Marke in der Zukunft liess ihn ruhen.
     NACHRUNDE (neu gefasst in v1.2; F-G019-06): Der Lauf UEBERNIMMT die
     hinterlegten Merker (BASE-030_040 Abschnitt 7) durch Umbenennen nach
     sync-request/.in-arbeit/ (atomar; aelteste zuerst, hoechstens 64 je
@@ -260,11 +284,18 @@ ZWECK:
     F-G019-06): Ein Merker wird im naechsten Raster bearbeitet, in dem
     kein frueherer Lauf mehr laeuft - hoechstens 10 s nach dem Schreiben
     zuzueglich des Rests eines laufenden Laufs (v1.1: "binnen 10 s").
+    Das gilt fuer die ersten 64 Merker eines Laufs; bei mehr (Welle,
+    T-LT-45) folgen die uebrigen je 64 in den naechsten Rastern,
+    spaetestens mit dem naechsten vollen Lauf (neu in v1.3; F-G020-05).
     ZEITGRENZE eines Laufs: 25 s fuer neue Schritte, ueberwacht vom
     Werkzeug; danach beginnt er keinen Schritt und keine Beendigung mehr,
     und der naechste Lauf setzt fort (BASE-070_020 EIGENSCHAFTEN). Ein
     kill(), das vor der Grenze begann, laeuft zu Ende: hoechstens
     vpn_hardcut_kill_timeout_seconds (Obergrenze 60 s) + 5 s (AD-3).
+    ZEITLIMIT JE DATENBANKSCHRITT (neu in v1.3; F-G020-05): 5 s je
+    Anweisung (MariaDB: max_statement_time und innodb_lock_wait_timeout
+    der Verbindung); ein Schritt, der kurz vor 25 s beginnt, endet so
+    innerhalb der Reserve von 10 s.
     AEUSSERE GRENZE der Unit, aus diesen Obergrenzen hergeleitet wie UP-5
     fuer die Hooks: TimeoutStartSec = 25 + 60 + 5 + 10 s Reserve = 100 s
     (H-5; v1.1: 60 s). So beendet die Unit einen Lauf nie mitten in einer
