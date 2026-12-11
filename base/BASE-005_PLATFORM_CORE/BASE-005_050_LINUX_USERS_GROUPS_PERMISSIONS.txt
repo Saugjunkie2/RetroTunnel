@@ -64,12 +64,24 @@ ZWECK:
                      freerad schreibt den L2TP-Puffer /var/lib/
                      vpn-accounting/l2tp-acct-buffer/ (ANF-PF-01 d)
 
+  VERWALTUNGSKONTEN (Menschen; Zugang des Betreibers):
+    rt-adm-<name>    je Person ein Konto in der Gruppe rt-admin. Anmeldung
+                     NUR per SSH mit Schluessel (A-3), an SERVICE_SSH aus
+                     dem ADMIN-Pool oder ueber den Notzugang (mgmt_net);
+                     kein Kennwort fuer SSH. root wird das Konto mit sudo
+                     und seinem eigenen Kennwort (A-5; /etc/sudoers.d/
+                     60-retrotunnel: %rt-admin). root meldet sich nie per
+                     SSH an (PermitRootLogin no; AllowGroups rt-admin in
+                     60-retrotunnel.conf). Ueber diese Konten laufen alle
+                     Ablaeufe von Hand und die Abholung der Sicherungen.
+
   LOKALES KONSOLENKONTO (Ebene 4 der Wiederherstellung, BASE-050_040
   Abschnitt 6.7; ANF-FW-01 h):
     rt-console       Mensch, nicht Dienst. Anmeldung NUR an der Konsole
-                     des Hosters (getty), nie ueber SSH (DenyUsers
-                     rt-console in /etc/ssh/sshd_config.d/
-                     60-retrotunnel.conf). Kennwort lang und zufaellig;
+                     des Hosters (getty), nie ueber SSH (AllowGroups
+                     rt-admin in /etc/ssh/sshd_config.d/
+                     60-retrotunnel.conf; rt-console ist nicht in der
+                     Gruppe). Kennwort lang und zufaellig;
                      am Server nur der Hash, der Klartext offline beim
                      Betreiber (BASE-005_060 A-4). Darf root werden (sudo
                      mit Kennwort, /etc/sudoers.d/60-retrotunnel). Jede
@@ -121,6 +133,7 @@ ZWECK:
   /etc/retrotunnel/backup/ (Ordner 0700)    root:root          0600
   /etc/retrotunnel/plan/code-check.key      root:root          0600
   /etc/sudoers.d/60-retrotunnel             root:root          0440
+    (allein rt-console und die Gruppe rt-admin, je mit Kennwort)
   /var/lib/retrotunnel/platform/ (0700):    root:root          0600
     root-journal, soll/<fassung>/
   /var/lib/vpn-accounting/l2tp-acct-buffer/ freerad:freerad    0700
@@ -174,29 +187,57 @@ ZWECK:
   Die Owner nennen ihre Abweichungen in ihrem Plattform-Contract
   (Punkt i, BASE-005_000 Abschnitt 5; ANF-PF-05 an alle Owner).
 
-  UNITS DER PLATTFORM (Owner BASE-005; Abweichungen mit Grund):
-    lo-service-ips      CAP_NET_ADMIN; keine IP-Verbindung; Zeitlimit
-                        30 s.
-    vpn-platform-start  root; schreibbar /run/retrotunnel/platform/;
-                        AF_UNIX (Socket der Datenbank, systemd);
-                        KEIN Zeitlimit (H-5 entfaellt: S-0 wartet auf
-                        die Zeit, BASE-005_080 Abschnitt 3).
-    vpn-platform-stop   root; schreibbar /run/retrotunnel/platform/;
-                        Zeitlimit 5 min.
-    vpn-schema-apply    root; schreibbar /var/lib/retrotunnel/platform/,
-    vpn-db-setup        /var/lib/retrotunnel/backup/, /etc/retrotunnel/
-                        db/ und die Dateien von D-3, D-4 (BASE-005_060);
-                        Zeitlimit 4 h (Wiederherstellung).
-    vpn-schema-check    root; schreibbar /run/retrotunnel/platform/;
-                        Zeitlimit 15 min.
-    vpn-db-backup       root; schreibbar /var/lib/retrotunnel/backup/;
-                        Zeitlimit 2 h.
-    vpn-platform-check  root; schreibbar /run/retrotunnel/platform/ und
-                        /var/log/ (Loeschen rotierter Dateien, BASE-005_040
-                        Abschnitt 6); Zeitlimit 5 min.
-    vpn-cek             root; schreibbar /etc/retrotunnel/cek/,
-                        /var/lib/retrotunnel/backup/cek/ und die Profile
-                        (BASE-040_040); Zeitlimit 4 h.
+  UNITS DER PLATTFORM (Owner BASE-005). Die Angaben folgen aus den
+  PFLICHTEN jeder Unit; P = /run/retrotunnel/platform/, J =
+  /var/lib/retrotunnel/platform/ (Aufzeichnung der root-Schritte: Jede
+  Unit, die einen Schritt von root ausfuehrt - auch PRUEFEN -, schreibt
+  dort, BASE-005_010 Abschnitt 7), B = /var/lib/retrotunnel/backup/.
+  Annahmen zu den Werkzeugen: ip, ss und nft brauchen AF_NETLINK, nft
+  und "vpn-fw-load has-ruleset" CAP_NET_ADMIN; gpg braucht einen
+  schreibbaren Arbeitsordner (GNUPGHOME = P/gnupg/, 0700, nach jedem Lauf
+  geleert); das Lesen fremder Dateien als root braucht
+  CAP_DAC_READ_SEARCH.
+    lo-service-ips      AF_NETLINK, AF_UNIX; CAP_NET_ADMIN; keine
+                        IP-Verbindung; Zeitlimit 30 s.
+    vpn-platform-start  schreibbar P, J; AF_UNIX (Datenbank, systemd),
+                        AF_NETLINK; CAP_NET_ADMIN (S-0b); KEIN Zeitlimit
+                        (S-0 wartet auf die Zeit, BASE-005_080
+                        Abschnitt 3).
+    vpn-platform-stop   schreibbar P; AF_UNIX; Zeitlimit 5 min.
+    vpn-schema-check    schreibbar P, J; AF_UNIX; Zeitlimit 15 min.
+    vpn-db-backup       schreibbar B, J, P (gnupg); AF_UNIX;
+                        CAP_DAC_READ_SEARCH (Datei-Archiv); liest
+                        /etc/retrotunnel/backup/; Zeitlimit 2 h.
+    vpn-platform-check  schreibbar P, J/updates-seen.json (BASE-005_020
+                        Abschnitt 7) und /var/log/ ohne /var/log/journal/
+                        (ReadOnlyPaths); AF_UNIX, AF_NETLINK, AF_INET,
+                        AF_INET6 nur zu SERVICE_NET und localhost
+                        (IPAddressAllow; Healthchecks, BASE-005_080
+                        Abschnitt 5); CAP_DAC_READ_SEARCH und
+                        CAP_SYS_PTRACE (ss -p); Zeitlimit 5 min.
+    vpn-schema-apply    schreibbar P, J, B, /etc/retrotunnel/db/;
+                        AF_UNIX, AF_NETLINK; CAP_DAC_READ_SEARCH,
+                        CAP_NET_ADMIN (S-0b des Starts, den es mit
+                        --unter-sperre in seinem Prozess ruft); Zeitlimit
+                        4 h (Wiederherstellung).
+    vpn-db-setup        schreibbar P, J, /etc/retrotunnel/db/,
+                        /etc/retrotunnel/backup/ (Schluessel G-1, G-2)
+                        und die Dateien von D-3 und D-4 (BASE-005_060);
+                        AF_UNIX, AF_NETLINK; CAP_CHOWN, CAP_FOWNER,
+                        CAP_DAC_OVERRIDE (Dateien in fremden Ordnern
+                        atomar ersetzen, mit ihrem Eigentuemer),
+                        CAP_NET_ADMIN (wie vpn-schema-apply, nach dem
+                        Erneuern); Zeitlimit 30 min.
+    vpn-cek             schreibbar /etc/retrotunnel/cek/, B, J, P
+                        (gnupg) und die Profile (BASE-040_040); AF_UNIX;
+                        Zeitlimit 4 h.
+    vpn-db-setup und vpn-cek laufen von Hand ohne eigene Unit-Datei: Sie
+    starten sich selbst als transiente Unit (systemd-run --wait) mit
+    diesem Profil, so dass die Haertung auch fuer sie gilt - auch wenn
+    ein Ablauf sie ruft. Ein Werkzeug, das ein anderes in seinem eigenen
+    Prozess ruft (vpn-platform-stop, vpn-platform-start --unter-sperre),
+    traegt dessen Pflichten mit; T-PF-04 (c) prueft je Unit einen
+    Probelauf unter ihrem Profil.
     mariadb, ssh        Haertung des Pakets; Grenzen nach BASE-005_020
                         Abschnitt 8.
 

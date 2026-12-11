@@ -156,7 +156,8 @@ ZWECK:
   wo nichts anderes steht):
     BASE-005  mariadb-server, mariadb-client, gnupg, zstd, sudo,
               iproute2, ethtool, ifupdown, wireguard-tools
-              (Notzugang), openssh-server, logrotate, tzdata
+              (Notzugang), openssh-server, logrotate, tzdata,
+              unattended-upgrades
     BASE-020  freeradius, freeradius-mysql
     BASE-030  strongswan (charon, swanctl), accel-ppp (Quelle und Bau
               nennt BASE-030)
@@ -186,18 +187,38 @@ ZWECK:
   linux-headers-* sind gehalten (apt-mark hold). Sie aendern sich NUR in
   der WARTUNG; die uebrigen Pakete erhalten ihre Sicherheits-Updates
   automatisch (unattended-upgrades, ohne Neustart des Systems).
+  FRIST BIS MOD-008: Ein Update eines gehaltenen Pakets wird binnen 7
+  Tagen in einer Wartung eingespielt. vpn-platform-check liest bei jedem
+  Lauf die ausstehenden Updates der gehaltenen Pakete (apt list
+  --upgradable, nach dem taeglichen apt-get update von apt-daily.timer)
+  und vermerkt ihr erstes Auftreten in /var/lib/retrotunnel/platform/
+  updates-seen.json (BASE-005_040 Abschnitt 4); steht eines seit mehr
+  als 7 Tagen aus, meldet er PLATFORM_UPDATES_PENDING mit den Paketen
+  (ANF-PF-10), bis es eingespielt ist.
   WARTUNG (root, angekuendigt; Plan und Rhythmus spaeter MOD-008,
   ANF-PF-07):
     (1) vpn-platform-stop: haelt die Units mit Start PLATTFORM in
         umgekehrter Reihenfolge von S-4 und die Zeitgeber an
         (BASE-005_080 Abschnitt 3); die Tunnel-Daemons laufen weiter,
         neue Anmeldungen scheitern (fail-closed).
-    (2) Aktualisieren der gehaltenen Pakete. Paketskripte starten keine
-        Unit mit Start PLATTFORM, denn diese sind deaktiviert (PF-21);
-        startet ein Paket sie doch, meldet das der naechste Start der
-        Plattform (PLATFORM_UNIT_ENABLED).
+    (1a) Wird mariadb-server aktualisiert, zuerst eine Sicherung:
+        "systemctl start vpn-db-backup" und warten, bis sie mit Marke
+        vorliegt (BASE-005_060 Abschnitt 3; wie Schritt 5 des
+        Einspielablaufs, BASE-000_010 SS-3). Ohne Marke wird MariaDB
+        nicht aktualisiert.
+    (2) Aktualisieren der gehaltenen Pakete. Annahme zu Debian
+        (BASE-005_080 S-00): Paketskripte aktivieren eine Unit nur bei
+        der Neuinstallation und starten beim Upgrade nur eine laufende
+        neu; nach (1) laeuft keine Unit mit Start PLATTFORM. Was ein
+        Paket dennoch aktiviert oder startet, raeumt der naechste Start
+        der Plattform in S-00 auf (PLATFORM_UNIT_ENABLED,
+        PLATFORM_UNIT_STARTED_OUTSIDE).
     (3) Wurde MariaDB aktualisiert: mariadb-upgrade als root ueber den
-        Socket (aendert nur die Systemtabellen, nicht das Soll).
+        Socket. Annahme zu mariadb-upgrade: Es prueft alle Datenbanken und
+        aendert allein die Systemtabellen (mysql.*), nicht das Soll;
+        weicht danach dennoch etwas ab, faengt es PRUEFEN in (5) (T-PF-30
+        (c)), und die Sicherung aus (1a) ist die Quelle des
+        Zuruecksetzens.
     (4) Wurde der Kernel aktualisiert: das DKMS-Modul amneziawg ist fuer
         den neuen Kernel gebaut (dkms status), sonst kein Neustart; dann
         Neustart des Systems (Pruefung nach dem Kernel-Update: BASE-040
@@ -226,9 +247,13 @@ ZWECK:
     vpn-sessiond               16     vpn-wg-controller            4
     Hooks von vpn-policy-apply 64     Laeufe und Zeitgeber        32
     Werkzeuge der Plattform     8     Reserve                    164
-  Die Hooks laufen in keiner Unit (BASE-080_070); ihre gleichzeitigen
-  Verbindungen begrenzt BASE-080 (ANF-PF-12). innodb_buffer_pool_size =
-  1 GiB (Annahme: mindestens 4 GiB Arbeitsspeicher).
+  Die Hooks laufen nach BASE-080_070 in keiner eigenen Unit; ihre
+  gleichzeitigen Verbindungen begrenzt BASE-080 (ANF-PF-12). Annahme:
+  Ein Hook, den accel-ppp startet, liegt in dessen Cgroup; TasksMax=4096
+  und die Haertung von accel-ppp gelten dann auch fuer ihn, und das
+  Budget der Tasks deckt die Hooks mit (ANF-PF-12 klaert es).
+  innodb_buffer_pool_size = 1 GiB (Annahme: mindestens 4 GiB
+  Arbeitsspeicher).
   KERNEL: conntrack und die Netzparameter der Weiterleitung setzt
   BASE-050 (nf_conntrack_max als Setting, BASE-050_070 Abschnitt 6).
   UEBER DER GRENZE (fail-closed, gemeldet): Mehr Sitzungen als die

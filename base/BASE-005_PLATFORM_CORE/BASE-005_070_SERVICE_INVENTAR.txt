@@ -22,13 +22,18 @@ ZWECK:
     Kritisch          Ja / Nein / Bedingt
     User              Linux-User (Referenz auf BASE-005_050)
     Start             SYSTEMD (die Dienstverwaltung startet die Unit beim
-                      Boot) oder PLATTFORM (allein vpn-platform-start
-                      startet sie; BASE-005_080 Abschnitt 3)
+                      Boot), PLATTFORM (allein vpn-platform-start
+                      startet sie; BASE-005_080 Abschnitt 3), VON HAND
+                      (der Betreiber ruft sie, oder ein Ablauf ruft sie
+                      als Schritt; BASE-005_010 Abschnitt 7) oder
+                      ONFAILURE (die Dienstverwaltung startet sie, wenn
+                      die Unit scheitert, die sie in OnFailure= nennt)
 
   FORM: Jede Tabelle der Abschnitte 2 bis 4 hat die Spalten Unit,
-  Owner, User, Kritisch und Start in dieser Reihenfolge; die Rolle steht
-  in der Zeile darunter in Klammern, der Typ folgt aus dem Abschnitt
-  (Abschnitt 4: job, die Zeile nennt Lauf und Zeitgeber gemeinsam).
+  Owner, User, Kritisch und Start in dieser Reihenfolge; die Zeile
+  darunter nennt in Klammern die Rolle, wo noetig (Abschnitt 4: Raster
+  und Takt, in jeder Zeile). Der Typ folgt aus dem Abschnitt (Abschnitt
+  4: job, die Zeile nennt Lauf und Zeitgeber gemeinsam).
 
   GELTUNGSBEREICH: Das Inventar fuehrt jede Unit von RetroTunnel und
   jeden Dienst aus den Paketen, die BASE-005_020 Abschnitt 6 als
@@ -46,7 +51,11 @@ ZWECK:
   Dienstverwaltung von sich aus (BASE-000_010 SS-3 f START DER
   PLATTFORM; ANF-SQL-02 b). Solche Units sind deaktiviert (kein
   WantedBy=) und tragen kein Requires= auf mariadb.service
-  (BASE-005_080 Abschnitt 1).
+  (BASE-005_080 Abschnitt 1). AUSGENOMMEN sind die Units, die den Start
+  selbst tragen oder von Hand laufen: vpn-platform-start (SYSTEMD; er
+  haelt die Sperre und prueft, bevor eine dieser Units startet) sowie
+  vpn-schema-apply und die Werkzeuge ohne Unit-Datei (VON HAND,
+  Abschnitt 3).
 
 ================================================================================
 2) KERN-DIENSTE (dauerhaft)
@@ -114,8 +123,13 @@ ZWECK:
     (oneshot, OnFailure des Controllers: stoppt awg0, meldet
      WG_CONTROLLER_FAILED)
   Die uebrigen Werkzeuge der Plattform (vpn-db-setup, vpn-platform-stop,
-  vpn-cek) laufen ohne eigene Unit, von Hand oder aus einem Ablauf
-  (BASE-005_010 Abschnitt 7).
+  vpn-cek) haben keine Unit-Datei (Start VON HAND): Der Betreiber ruft
+  sie, oder ein Ablauf ruft sie als Schritt (vpn-schema-apply ruft
+  vpn-platform-stop und nach jeder Wiederherstellung "vpn-cek pruefen";
+  vpn-db-setup --erneuern ruft vpn-platform-stop --konto). Ausloeser je
+  Werkzeug: BASE-005_010 Abschnitt 7. vpn-db-setup und vpn-cek laufen
+  dabei als transiente Unit mit ihrem Profil (BASE-005_050 Abschnitt
+  5).
 
   ENTFALLEN gegenueber v1.0: boot-janitor.service - den ersten
   Bereinigungslauf nach dem Start steuert vpn-session-janitor selbst
@@ -132,44 +146,46 @@ ZWECK:
   Regel U-1); eine Aenderung des Takts braucht keine neue Unit. [Bis v1.0
   stand hier ein einheitlicher Takt von 60 s; ANF-PA-13.]
 
-  Spalten wie Abschnitt 1 FORM, dazu Raster und Takt; Kritisch ist bei
-  allen Laeufen Nein (ihr Ausfall ist ein Alarm), Start ist PLATTFORM
-  ausser bei vpn-fw-check und vpn-platform-check (SYSTEMD, START unten).
+  Spalten nach Abschnitt 1 FORM; die Zeile darunter nennt Raster und
+  Takt. Kritisch ist bei allen Laeufen Nein (ihr Ausfall ist ein Alarm);
+  Start SYSTEMD haben allein vpn-fw-check und vpn-platform-check (START
+  unten).
 
-  Unit (.timer/.service)  Owner     User            Raster  Takt aus
-  ----------------------- --------- --------------- ------- --------------------
-  vpn-policy-pending      BASE-080  root            5 s     je Auftrag
-  vpn-policy-reconcile    BASE-080  root            10 s    vpn_reconcile_
-                                                            interval_seconds
-  vpn-policy-eval         BASE-080  rt-policy-eval  30 s    vpn_policy_eval_
-                                                            interval_seconds
-  vpn-session-janitor     BASE-070  root            kurz    vpn_janitor_
-                                                            interval_seconds
-  vpn-quota-period        BASE-070  root            kurz    faellige Perioden
-  vpn-l2tp-sync           BASE-030  root            kurz    BASE-070_020
-                                                            Abschnitt 7
-  vpn-fw-check            BASE-050  root            = Takt  vpn_fw_check_
-                                                            interval_seconds
-                                                            (ohne DB)
-  vpn-settings-check      BASE-090  root            60 s    settings_check_
-                                                            interval_seconds
-  vpn-rights-check        BASE-100  root            60 s    policy_check_
-                                                            interval_seconds
-  vpn-plan-run            MOD-010   rt-plan-run     5 min   Einstellung von
-                                                            MOD-010
-  vpn-schema-check        BASE-005  root            1 h     mindestens
-                                                            taeglich (BASE-
-                                                            000_010 SS-3 f)
-  vpn-db-backup           BASE-005  root            6 h     RPO 6 h
-                                                            (BASE-005_060
-                                                            Abschnitt 3)
-  vpn-platform-check      BASE-005  root            5 min   fest (ohne DB:
-                                                            zaehlt die
-                                                            Verbindungen
-                                                            am Socket,
-                                                            meldet sich
-                                                            nicht an)
-  "kurz": festes Raster, das BASE-070 bzw. BASE-030 festlegt.
+  Unit (.timer/.service)  Owner     User            Kritisch  Start
+  ----------------------- --------- --------------- --------- ---------
+  vpn-policy-pending      BASE-080  root            Nein      PLATTFORM
+    (Raster 5 s; Takt je Auftrag)
+  vpn-policy-reconcile    BASE-080  root            Nein      PLATTFORM
+    (Raster 10 s; Takt vpn_reconcile_interval_seconds)
+  vpn-policy-eval         BASE-080  rt-policy-eval  Nein      PLATTFORM
+    (Raster 30 s; Takt vpn_policy_eval_interval_seconds)
+  vpn-session-janitor     BASE-070  root            Nein      PLATTFORM
+    (Raster 10 s*; Takt vpn_janitor_interval_seconds)
+  vpn-quota-period        BASE-070  root            Nein      PLATTFORM
+    (Raster 60 s*; Takt: faellige Perioden)
+  vpn-l2tp-sync           BASE-030  root            Nein      PLATTFORM
+    (Raster 10 s*; Takt vpn_runtime_activity_check_interval_seconds,
+     BASE-070_020 Abschnitt 7)
+  vpn-fw-check            BASE-050  root            Nein      SYSTEMD
+    (Raster = Takt vpn_fw_check_interval_seconds, beim Rendern gesetzt;
+     ohne Datenbank)
+  vpn-settings-check      BASE-090  root            Nein      PLATTFORM
+    (Raster 60 s; Takt settings_check_interval_seconds)
+  vpn-rights-check        BASE-100  root            Nein      PLATTFORM
+    (Raster 60 s; Takt policy_check_interval_seconds)
+  vpn-plan-run            MOD-010   rt-plan-run     Nein      PLATTFORM
+    (Raster 5 min; Takt nach der Einstellung von MOD-010)
+  vpn-schema-check        BASE-005  root            Nein      PLATTFORM
+    (Raster 1 h; mindestens taeglich, BASE-000_010 SS-3 f)
+  vpn-db-backup           BASE-005  root            Nein      PLATTFORM
+    (Raster 6 h; RPO 6 h, BASE-005_060 Abschnitt 3)
+  vpn-platform-check      BASE-005  root            Nein      SYSTEMD
+    (Raster 5 min, fest; ohne Anmeldung an der Datenbank: zaehlt die
+     Verbindungen am Socket)
+  *: Der Owner nennt keinen Wert (BASE-070_070 U-1: "fest, kurz"). Der
+  Wert ist eine Vorgabe der Plattform: hoechstens der kleinste
+  zulaessige Takt des Settings (BASE-090_060), so dass jeder zulaessige
+  Takt erreichbar ist. Nennt der Owner einen Wert, gilt seiner.
 
   START: vpn-fw-check.timer und vpn-platform-check.timer startet die
   Dienstverwaltung (SYSTEMD, frueh; beide laufen ohne Datenbank und
@@ -180,8 +196,14 @@ ZWECK:
   vpn-db-backup und vpn-schema-check nehmen zusaetzlich die Sperre der
   Datenbank ohne zu warten (BASE-000_010 SS-3 a, PLANMAESSIG): Haelt
   sie ein anderer, enden sie mit Exit 75, und die Dienstverwaltung
-  wiederholt sie alle 5 min (Restart=on-failure, RestartSec=5min), bis
-  sie liefen - so holen sie es nach, sobald die Sperre frei ist.
+  wiederholt sie alle 5 min, bis sie liefen - so holen sie es nach,
+  sobald die Sperre frei ist. Wiederholt wird ALLEIN Exit 75
+  (Restart=no, RestartForceExitStatus=75, RestartSec=5min); jeder
+  andere Fehlschlag endet mit der Meldung des Laufs (BACKUP_FAILED,
+  BASE-005_060 Abschnitt 3; SCHEMA_MISMATCH), und der naechste Versuch
+  kommt mit dem Zeitgeber. Annahme zu systemd: RestartForceExitStatus=
+  wiederholt auch einen gescheiterten Lauf mit Type=oneshot; T-PF-28
+  (e) prueft es.
 
 ================================================================================
 5) OPTIONALE / ZUKUENFTIGE DIENSTE

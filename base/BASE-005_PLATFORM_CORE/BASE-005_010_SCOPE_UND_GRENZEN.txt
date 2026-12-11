@@ -128,7 +128,12 @@ Wenn auch nur einer dieser 4 Punkte NICHT erfuellt ist:
   ANTI-4: "Alles was Admin-Ops betrifft landet hier"
     -> Operationen wie Backup, Monitoring, Health-Checks sind Module
        (MOD-007, MOD-008). BASE-005 beschreibt nur die Plattform-
-       Grundlage auf der diese Module arbeiten.
+       Grundlage auf der diese Module arbeiten. VORBEHALT: Bis es
+       MOD-007 und MOD-008 gibt, fuehrt die Plattform die Sicherung,
+       die Abholung und die Pruefungen samt ihren Meldungen selbst
+       (Abschnitt 2 H und I, 6.1; BASE-005_060 Abschnitt 3,
+       BASE-005_040 Abschnitt 6); die Alarmierung bleibt bei MOD-007
+       (ANF-PF-10), die Uebernahme regelt ANF-PF-07.
 
 ================================================================================
 5) PRUEFFRAGE FUER NEUE INHALTE
@@ -202,9 +207,14 @@ Wenn du ueberlegst ob ein Thema in BASE-005 gehoert, frage:
   und melden ihr Ergebnis im Journal und als Exit-Code.
 
   ROOT a Einrichtung; Angleichen der Rechte von system_schema
-         vpn-db-setup --einrichten | --angleichen. Hand; das Angleichen
-         ruft vpn-schema-apply vor jedem Ablauf, dessen Fassung von der
-         zuletzt gesetzten abweicht. Sperre, Wartezeit 120 s.
+         vpn-db-setup --einrichten | --angleichen. Hand; vor jedem
+         Ablauf, dessen Fassung von der zuletzt gesetzten abweicht, ruft
+         vpn-schema-apply das Angleichen (vpn-db-setup --angleichen,
+         unter seiner Sperre); endet Schritt 1 dennoch an dieser
+         Abweichung (BASE-000_010 SS-3 (1)), fuehrt das Angleichen von
+         Hand heraus. --einrichten erzeugt auch die Schluessel der
+         Sicherung, wenn sie fehlen (BASE-005_060 G-1, G-2). Sperre,
+         Wartezeit 120 s.
   ROOT b system_schema ent- und sperren
          in vpn-schema-apply (Schritte 1, 2 und Ende) und im Start der
          Plattform (S-2). Unter der Sperre des Ablaufs.
@@ -228,8 +238,15 @@ Wenn du ueberlegst ob ein Thema in BASE-005 gehoert, frage:
   ROOT h Erneuern von Zugangsdaten
          vpn-db-setup --erneuern <Konto>; ohne die Sperre nur mit
          --ohne-sperre --bestaetigt-von <Name> --grund <Text>
-         (BASE-000_010 ROOT h). Sperre, Wartezeit 120 s. Danach startet
-         es die Dienste mit "vpn-platform-start --unter-sperre".
+         (BASE-000_010 ROOT h). Sperre, Wartezeit 120 s. Vorher haelt
+         es die Units des Kontos an ("vpn-platform-stop --konto
+         <Konto>"; ZUORDNUNG unten), danach
+         beendet es die Verbindungen des Kontos (g) und startet die Units
+         unter der Sperre mit "vpn-platform-start --unter-sperre". Ohne
+         die Sperre startet es sie mit "systemctl restart
+         vpn-platform-start" (Modus --boot, der die Sperre nimmt; wie
+         BASE-000_010 ROOT h es verlangt). Ergebnis und Exit-Code des
+         Starts zeichnet es auf (unten) und meldet sie.
   SS-3   Einspielablauf
          vpn-schema-apply --einspielen <Fassung>. Hand (nach einer
          Auslieferung). Sperre, Wartezeit 120 s. Schritt 3 haelt die
@@ -243,8 +260,14 @@ Wenn du ueberlegst ob ein Thema in BASE-005 gehoert, frage:
          --grund (die Wahl der Sicherung, W1, ist die Entscheidung).
          Hand. Sperre, Wartezeit 120 s.
   §2.6   Sicherung
-         vpn-db-backup. Zeitgeber (6 h) und Schritt 5 des Ablaufs.
-         Planmaessig ohne zu warten (Wiederholung alle 5 min).
+         vpn-db-backup. Zeitgeber (6 h), Schritt 5 des Ablaufs und vor
+         der Aktualisierung von MariaDB (BASE-005_020 Abschnitt 7).
+         Planmaessig ohne zu warten (Wiederholung allein bei Exit 75,
+         alle 5 min).
+  CEK    vpn-cek pruefen | holen <key_id>. Letzter Schritt jeder
+         Wiederherstellung in vpn-schema-apply (nach SS-7 W7, vor dem
+         Start der Dienste) und Schritt (6) des Neuaufbaus; erzeugen,
+         rotieren: Hand (BASE-005_060 Abschnitt 6).
   SS-3 f Start der Plattform
          vpn-platform-start --boot (Unit) bzw. --unter-sperre (Aufruf aus
          einem Ablauf, der die Sperre haelt). Boot: Wartezeit 600 s, dann
@@ -256,6 +279,14 @@ Wenn du ueberlegst ob ein Thema in BASE-005 gehoert, frage:
   a laesst sie ihr); ein Ablauf, der die Wartezeit ueberschreitet, endet
   ohne Aenderung mit Meldung. Ein zweiter Ablauf waehrend eines laufenden
   scheitert an der Sperre.
+  ZUORDNUNG KONTO ZU UNITS (Leser nach BASE-005_060 Abschnitt 1 D; fuer
+  ROOT h und vpn-platform-stop --konto): radius - freeradius; webpanel -
+  php-fpm; system - alle uebrigen Units und Zeitgeber mit Start
+  PLATTFORM (fast alle: vpn-platform-stop haelt sie an wie Schritt 3
+  eines Ablaufs); system_backup - vpn-db-backup.timer; system_<komp> -
+  die Units von <komp> (BASE-005_070); system_schema und system_cek -
+  keine Unit (allein Werkzeuge von Hand, die waehrend des Erneuerns
+  nicht laufen).
   ENTSCHEIDUNG DES BETREIBERS: Sie steht als --bestaetigt-von <Name> und
   --grund <Text> im Aufruf; ohne beide beginnt der Ablauf nicht, wo
   BASE-000 die Entscheidung verlangt. Beides geht in die Aufzeichnung.
@@ -289,12 +320,17 @@ Wenn du ueberlegst ob ein Thema in BASE-005 gehoert, frage:
       Beschreibung und Migrationen _040 Abschnitt 2 und 5; Konten und
       root: Abschnitt 7.
     b ERFUELLT: Start der Plattform _080 Abschnitt 3; Einspielablauf
-      und planmaessiges PRUEFEN Abschnitt 7, _070 Abschnitt 4.
+      und planmaessiges PRUEFEN Abschnitt 7, _070 Abschnitt 4. Die
+      Startbedingung von FreeRADIUS als Zugang radius (BASE-000_010
+      SS-5) WEITERGEGEBEN an BASE-020 (ANF-PF-01 e); die Plattform
+      startet FreeRADIUS erst nach bestandenem PRUEFEN (_080 S-3, S-4).
     c ERFUELLT: _020 Abschnitt 5.
     d ERFUELLT: SCHEMA_MISMATCH, _080 Abschnitt 3 S-5 und ERGEBNISSE.
     e ERFUELLT: CEK _060 Abschnitt 6.
     f ERFUELLT: Server-Protokolle aus, _020 Abschnitt 5.
-    g ERFUELLT: Sicherung _060 Abschnitt 3; Uebernahme durch MOD-008
+    g ERFUELLT: Sicherung _060 Abschnitt 3 (reiner Datendump, Marke,
+      Meldungen BACKUP_FAILED, BACKUP_UNMARKED, BACKUP_INCOMPLETE,
+      BACKUP_STALE, Abholung je Art); Uebernahme durch MOD-008
       WEITERGEGEBEN (ANF-PF-07).
     h ERFUELLT: T-PF-20 (a) prueft die Laufzeit nach BASE-070 statt
       einer Zeile in vpn_sessions (_095).
