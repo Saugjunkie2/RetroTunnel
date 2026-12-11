@@ -26,7 +26,16 @@ ARCHITEKTUR UND ROLLEN
   WT-03  Der Controller veraendert weder Peer-Set noch nftables noch tc und
          schreibt weder op_status noch op_reason_code. Sein einziger
          Kernel-Eingriff ist Start/Stop der Unit awg-quick@awg0 im
-         Grace-Automaten.
+         Grace-Automaten. Den Abgleich nach einem Start des Interfaces
+         fordert er an (Anforderung wg-restart), er ruft ihn nicht;
+         vpn-policy-apply ruft er nur fuer eine Connection, als
+         Kindprozess mit aeusserer Zeitgrenze (erweitert in v1.4;
+         ANF-PA-07 j, k).
+         BEGRUENDUNG: Nur wenn Beobachten und Buchen (Controller) von
+         Veraendern (WG-Treiber) getrennt sind, bilden Gate, Policy und
+         Peer-Eintrag eine einzige serialisierte Sequenz (R-11); ein
+         schreibender Controller waere ein zweiter Schreiber fuer den
+         Kernel-Zustand.
 
 ================================================================================
 INTERFACE
@@ -47,9 +56,18 @@ INTERFACE
   WT-11  Fuer 10.77.0.0/16 und fd77:0:0::/48 existieren dauerhaft
          Rueckfallrouten vom Typ "unreachable". Bei fehlendem awg0 verlaesst
          kein Paket an eine Tunneladresse den Host ueber das WAN.
+         BEGRUENDUNG: Faellt awg0 weg (Grace-Stop, Wartung), verschwinden
+         die Pool-Routen; ohne Rueckfallroute liefen Pakete an
+         Tunneladressen ueber die Standardroute ins WAN (Adress- und
+         Datenleck). In keiner Altquelle behandelt.
 
   WT-12  awg0 arbeitet mit Table = off. Tunnelrouten sind ausschliesslich
          die Pool-Routen der Rollen; aus AllowedIPs entstehen keine Routen.
+         BEGRUENDUNG: L2TP und WireGuard nutzen die Rollen-Pools
+         gemeinsam. Routen aus AllowedIPs (Standard von awg-quick) waeren
+         tausende Hostrouten ohne Nutzen und entstuenden bei dynamisch
+         gepflegten Peers nicht verlaesslich; feste Pool-Routen sind
+         deterministisch.
 
 ================================================================================
 PEER-ZUSTAND
@@ -132,8 +150,16 @@ SCHLUESSEL UND PROFILE
          unverschluesselten Datei: PresharedKeys als AEAD-Chiffrat unter dem
          CEK, Client-PrivateKeys nur innerhalb verschluesselter Profile.
          Schlaegt die AEAD-Pruefung fehl, gibt es keinen Klartext-Rueckfall.
+         Das Chiffrat des PresharedKey liest der allgemeine Zugang system
+         nicht; lesen duerfen es allein der WG-Treiber ueber das Konto
+         system_wgpeer, der Reveal-Helfer und system_cek (erweitert in
+         v1.4; ANF-SQL-08 a, b; BASE-040_070 Abschnitt 4).
 
   WT-23  Jeder Peer hat einen PresharedKey.
+         BEGRUENDUNG: Die Baseline fuehrt den PresharedKey als optional.
+         Als Pflicht ist er eine zusaetzliche symmetrische Schutzschicht
+         ohne Betriebsnachteil und vermeidet zwei Klassen von Peers in
+         Rendern, Treiber und Tests (BASE-040_040 Abschnitt 2).
 
   WT-24  Im Client-Profil stammen die Adressen 1:1 aus fixed_ip (/32) und
          fixed_ipv6 (/128). Die DNS-Zeile enthaelt genau die IPv4- und die
@@ -144,11 +170,19 @@ SCHLUESSEL UND PROFILE
   WT-26  Gueltig ist genau das Profil, dessen Digest dem aus dem aktuellen
          SQL-Stand berechneten entspricht. Veraltete Profile werden
          geloescht; mit dem Loeschen der Auth-Row werden alle Profile der
-         Connection geloescht.
+         Connection geloescht. Eine Datei, die nicht das gueltige Profil
+         ist, loescht die Aufraeumregel erst, wenn sie aelter als 15 min
+         ist; bei Tombstone, Entzug und Widerruf loescht der Ablauf die
+         Profile nach dem Commit (erweitert in v1.4; ANF-ID-08 c, d).
 
   WT-27  Schluesselrotation erzwingt eine neue Sitzungsgrenze. Zu keinem
          Zeitpunkt sind laut SQL zwei Schluessel einer Connection gueltig;
          nach dem Apply funktioniert die alte Konfiguration nicht mehr.
+         Die Auth-Zeile wechselt allein die Schreibprozedur "WireGuard-
+         Zugangsdaten wechseln" (BASE-010_070 H-7), in derselben
+         Transaktion wie der Auftrag an vpn-policy-apply; eine
+         widerrufene Connection wechselt keine Zugangsdaten (erweitert in
+         v1.4; ANF-ID-08 b, ANF-PA-07 f).
 
   WT-28  Profile werden nur von root-Prozessen gelesen. Das Panel erhaelt
          Klartext ausschliesslich ueber den Reveal-Helfer: Nutzer nur fuer
@@ -158,6 +192,9 @@ SCHLUESSEL UND PROFILE
   WT-29  Provisioning und Rotation schreiben das verschluesselte Profil
          dauerhaft, BEVOR die Transaktion committet. Es gibt keine
          Connection mit Auth-Row, zu der nie ein Profil existiert hat.
+         vpn-wg-profile schreibt keine Tabelle; die Auth-Zeile schreibt
+         die Schreibprozedur von BASE-010 in der Transaktion der Anlage
+         (AN-8) bzw. der Rotation (H-7) (erweitert in v1.4; ANF-ID-08 a).
 
 ================================================================================
 LAUFZEIT UND AKTIVITAET
@@ -169,6 +206,10 @@ LAUFZEIT UND AKTIVITAET
   WT-31  Ein Aktivitaetsbeginn wird nur verbucht, wenn die aktuelle SQL-
          Zeile die Zulassung bestaetigt. Bei Abweichung wird kein Beginn
          verbucht und sofort ein Apply fuer die Connection ausgeloest.
+         Jeder solche Aufruf hat eine aeussere Zeitgrenze. Liefert er
+         Ergebnis 6 (kein Auftrag der Herkunft CHANGE), bleibt der Peer
+         bis zum Abgleich, und weitere Aufrufe folgen mit wachsendem
+         Abstand (erweitert in v1.4; ANF-PA-07 d, j).
 
   WT-32  Ein Endpoint-Wechsel bei aktiver Episode ist Fortsetzung: kein
          neuer Beginn, kein Ende, keine Abweisung.
@@ -219,6 +260,12 @@ VERBRAUCHSBUCHUNG
          und derselben Tagesreihe. Gelingt die Schlussbuchung nicht, liegt
          der Zaehlerstand im Spool, BEVOR der Peer entfernt wird - ausser
          wenn auch der Spool nicht schreibbar ist (WT-16).
+         BEGRUENDUNG: Eigene Schreibwege von Treiber und Controller haetten
+         keinen Vergleich gegen gleichzeitige Bucher und keine Tagesreihe;
+         eine Implementierung fuer alle Bucher schliesst beides aus
+         (BASE-070 SZ-5: Verbrauch genau einmal). Der Snapshot vor dem
+         Entfernen haelt den Zaehlerstand fest, der sonst mit dem Peer
+         verschwaende. Anlass: BF-0026, BF-0033.
 
   WT-57  Einen Einzel-Snapshot bucht genau EIN Nachbucher nach - der
          WG-Treiber unter dem Single-Writer-Lock -, nur bei
@@ -227,6 +274,10 @@ VERBRAUCHSBUCHUNG
          Cursor einer Connection wird nicht genullt, solange ein
          Einzel-Snapshot von ihr im Spool liegt. Kein Nachbuchen zaehlt
          Verkehr doppelt. (Kennung nachgetragen.)
+         BEGRUENDUNG: BASE-070 SZ-5 (Verbrauch genau einmal). Ohne Epoche,
+         mit zwei moeglichen Nachbuchern und ueber den Reset-Zweig haette
+         ein Einzel-Snapshot ein zweites Mal gebucht werden koennen
+         (Nachpruefung der Behebung BASE-070, Teil B, N-01).
 
   WT-55  Ein Fehler einer einzelnen Anweisung im Buchungslauf (eine
          Connection; die Tagesreihe - auch eine Sperre oder ein Wartelimit
@@ -236,9 +287,16 @@ VERBRAUCHSBUCHUNG
          Buchung bzw. fuehren zu einer Wiederholung. Sie gelten nicht als
          Datenbankstoerung und zaehlen nicht zur Stoerzeit des
          Grace-Automaten.
+         BEGRUENDUNG: Ein dauerhafter Fehler allein der Statistik-Tabelle
+         haette sonst jede Buchung verhindert und am Ende awg0 fuer alle
+         Kunden gestoppt (SZ-9: kein Massenabwurf). Anlass: BF-0031.
 
   WT-56  Der Controller fuehrt auf Anforderung sofort einen Buchungslauf
          aus. Buchungslaeufe des Controllers ueberlappen nicht.
+         BEGRUENDUNG: Der Periodenwechsel verlangt unmittelbar davor eine
+         Buchung, damit Verkehr der alten Periode nicht der neuen
+         zugerechnet wird (ANF-SC-09); dass Laeufe nicht ueberlappen, war
+         vorher unbenannt vorausgesetzt.
 
   WT-41  Der Controller sammelt keine Verbrauchsdaten im Speicher an, die
          ueber die jeweils letzten Zaehlerstaende je Peer hinausgehen
@@ -250,23 +308,42 @@ DB-STOERUNG UND FAIL-CLOSED
 
   WT-42  Waehrend einer DB-Stoerung wird das Peer-Set nicht veraendert.
          vpn-policy-apply endet mit TEMPFAIL_DB ohne Kernel-Aenderung; es
-         gibt kein Apply aus Cache.
+         gibt kein Apply aus Cache. Ein Schema-Stand ungleich dem Soll
+         oder unbestimmt gilt als DB-Stoerung; kein Werkzeug dieses Moduls
+         schreibt dann (BASE-000_010 SS-5; erweitert in v1.4, ANF-SQL-09).
 
   WT-43  Die Stoerzeit wird kumuliert und erst nach ununterbrochen stabiler
          DB ueber wg_grace_reset_stable_seconds zurueckgesetzt. Erreicht sie
-         wg_failclosed_grace_seconds, wird awg0 gestoppt.
+         die geltende Grenze, wird awg0 gestoppt. Grenze ist der zuletzt
+         gueltig gelesene Wert von wg_failclosed_grace_seconds (hoechstens
+         900 s); sie gilt ueber einen Neustart des Controllers, ohne
+         gelesenen Wert gilt der Notwert 300 s. Eine Notverlaengerung hebt
+         sie nur in der Stoerung, nur nach oben und hoechstens auf 900 s
+         (erweitert in v1.4; ANF-AAA-10 e, f; BM-0036).
 
   WT-44  Ein ohne Automaten-Marker gestopptes awg0 (Admin-Stop) wird nicht
          selbsttaetig wieder gestartet.
 
   WT-45  Faellt der Controller dauerhaft aus, wird awg0 gestoppt
          (Watchdog, begrenzte Neustarts, OnFailure). WireGuard laeuft nicht
-         dauerhaft ohne Controller.
+         dauerhaft ohne Controller: ohne arbeitenden Controller hoechstens
+         etwa 250 s (BASE-040_060 Abschnitt 7; erweitert in v1.4,
+         ANF-AAA-10 g). Haelt die Plattform den Controller an
+         (vpn-platform-stop), ist das kein Ausfall: awg0 laeuft mit
+         eingefrorenem Peer-Set weiter, bis der Start der Plattform ihn
+         wieder startet (BASE-040_INDEX Abschnitt 5 o; OPEN-WT-01).
+         BEGRUENDUNG: Grace-Ueberwachung, Admission-Waechter und Buchung
+         haengen am Controller. Ohne die Kopplung liefe WireGuard bei
+         einem Ausfall des Controllers unbegrenzt ohne Fail-Closed-Mechanik
+         (Luecke im Hybrid-Modell aus BASE-020_040).
 
   WT-46  Die Alarmierung der Grace-Stufen funktioniert ohne Datenbank.
 
   WT-47  Ohne erreichbare DB werden keine Peers eingetragen. Ein Kaltstart
-         ohne DB ergibt ein Interface ohne Peers.
+         ohne DB ergibt ein Interface ohne Peers. Den Controller startet
+         die Plattform nach ihrer Pruefung (Start PLATTFORM); die
+         Weiterleitung schaltet allein vpn-fw-load, BASE-040 setzt dafuer
+         keinen Kernel-Wert (erweitert in v1.4; ANF-PF-03).
 
   WT-48  Waehrend einer DB-Stoerung abgelehnte Panel-Aktionen werden nicht
          vorgemerkt und nicht spaeter stillschweigend ausgefuehrt.
@@ -275,13 +352,21 @@ DB-STOERUNG UND FAIL-CLOSED
 SETTINGS, AENDERUNGEN, GRENZEN
 ================================================================================
 
-  WT-49  Alle wg_*-Settings haben Scope GLOBAL. Fehlt ein STRICT-Wert oder
-         ist er ungueltig, wird die Aktion verweigert; die Nutzung eines
-         Failsafe-Werts erzeugt ein Ereignis (kein stiller Default).
+  WT-49  Alle wg_*-Settings haben Scope GLOBAL und die Fehlerklasse des
+         Katalogs (BASE-090_060). Ist ein FC-Wert nicht gueltig lesbar,
+         unterbleibt der Vorgang, der ihn braucht, und nichts Bestehendes
+         wird abgebaut (BASE-040_020 Abschnitt 1); fuer einen HC-Wert gilt
+         der Notwert, und seine Nutzung erzeugt ein Ereignis (kein
+         stiller Default). Neu gefasst in v1.4 (ANF-ST-02); v1.3 nannte
+         STRICT und Failsafe-Werte.
 
   WT-50  S1, S2 und H1-H4 sind auf Server und in allen gueltigen Profilen
          identisch. Parameter der Wirkungsklassen RESTART/REISSUE werden nur
          ueber das dokumentierte Wartungsverfahren geaendert.
+         BEGRUENDUNG: S1, S2 und H1 bis H4 muessen auf beiden Seiten gleich
+         sein; eine ungeplante Aenderung sperrt alle Clients aus.
+         Wirkungsklassen und Wartungsverfahren machen diese Kopplung zu
+         einem pruefbaren Vertrag.
 
   WT-51  Die Obfuskation ist keine Sicherheitsfunktion. Zugang beruht
          ausschliesslich auf WireGuard-Kryptographie und dem aus SQL

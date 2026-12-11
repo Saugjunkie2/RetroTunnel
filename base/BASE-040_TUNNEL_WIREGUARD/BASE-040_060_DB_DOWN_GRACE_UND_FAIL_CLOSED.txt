@@ -15,11 +15,15 @@ ZWECK:
 ================================================================================
 
   WireGuard kennt keine Rueckfrage beim Verbindungsaufbau. Fail-Closed wird
-  deshalb auf Dienstebene hergestellt (Hybrid-Entscheidung des Owners):
+  deshalb auf Dienstebene hergestellt (Betreiberentscheidung vom
+  2026-04-18; Obergrenze und Notverlaengerung: Betreiberentscheidung
+  BM-0036 vom 2026-12-11; Vertrag BASE-020_040 Abschnitt 3; neu gefasst
+  in v1.4, ANF-AAA-10):
     - Bei DB-Stoerung bleiben bestehende Peers zunaechst eingetragen.
     - Es werden keine Peers hinzugefuegt, entfernt oder umgepolict.
-    - Dauert die Stoerung kumuliert laenger als
-      wg_failclosed_grace_seconds, wird awg0 gestoppt.
+    - Erreicht die kumulierte Stoerzeit die geltende Grenze - den Wert
+      von wg_failclosed_grace_seconds oder die einer Notverlaengerung
+      (Abschnitt 3) -, wird awg0 gestoppt.
     - Nach stabiler DB-Rueckkehr wird awg0 gestartet und aus SQL neu
       abgeglichen.
   TUNNEL-UNABHAENGIGKEIT: Stop und Start von awg0 betreffen ausschliesslich
@@ -27,8 +31,16 @@ ZWECK:
   (BASE-005_080 Abschnitt 8).
   RESTRISIKO (bewusst akzeptiert, begrenzt): Waehrend der Grace-Zeit kann
   ein Peer weiter arbeiten, dessen Zugang in dieser Zeit haette entzogen
-  werden sollen. Obergrenze: wg_failclosed_grace_seconds. Sofortmittel:
-  manueller Dienst-Stop (Abschnitt 4, WG-GRACE-05).
+  werden sollen. Obergrenze: die geltende Grenze - wg_failclosed_grace_
+  seconds (60..900 s, Vorschlag und Notwert 300 s) oder eine
+  Notverlaengerung, hoechstens 900 s; faellt der Controller aus, gilt
+  Abschnitt 7. Was ein Peer in dieser Zeit kann und was nicht, und die
+  Bewertung: BASE-020_040 Abschnitt 3 (BF-0061). Sofortmittel: der Stop
+  von Hand fuer alle (Abschnitt 4, WG-GRACE-05) oder das Entfernen eines
+  einzelnen Peers von Hand ueber den Notzugang (awg set awg0 peer
+  <Schluessel> remove; keine Handlung des Normalbetriebs, GW-3). Nach
+  der Rueckkehr der Datenbank traegt der Abgleich ihn wieder ein,
+  solange SQL ihn verlangt.
 
 ================================================================================
 2) DB-HEALTH-PRUEFUNG
@@ -36,8 +48,17 @@ ZWECK:
 
   Takt wg_db_health_interval_seconds, Zeitlimit wg_db_health_timeout_ms.
   PROBE = (bestehende Verbindung nutzen oder neu aufbauen) + SELECT 1 +
-          Lesen einer Zeile aus settings_global als DB-User system.
-  Ergebnis OK nur, wenn alle Teile innerhalb des Zeitlimits gelingen.
+          Lesen einer Zeile aus settings_global + Lesen des Schema-Stands
+          (BASE-000_010 SS-2) als DB-User system.
+  Ergebnis OK nur, wenn alle Teile innerhalb des Zeitlimits gelingen und
+  der Stand gleich dem Soll ist, das der Controller in seiner Fassung
+  fuehrt. SCHEMA-STAND (neu in v1.4; ANF-SQL-09 a, b; BASE-000_010 SS-5):
+  Ein ungleicher oder unbestimmter Stand zaehlt als FEHLER wie eine nicht
+  erreichbare Datenbank (B052 DB_UNKNOWN) - Grace-Automat, keine Buchung,
+  kein Schreiben, keine stillen Standardwerte; der Controller meldet
+  SCHEMA_MISMATCH im Statusweg der Plattform. So liest er den Stand beim
+  Start (BASE-040_050 Abschnitt 8), nach jedem Wiederverbinden und im
+  Betrieb im Abstand wg_db_health_interval_seconds.
   Als FEHLER zaehlen ausserdem: ein an der VERBINDUNG gescheiterter
   Buchungslauf (BASE-040_050 F6: nicht erreichbar, Zeitlimit) und
   TEMPFAIL_DB aus vpn-policy-apply.
@@ -62,6 +83,12 @@ ZWECK:
     stabil_seit      Beginn der laufenden ununterbrochenen OK-Phase
     stufe            hoechste bereits gemeldete Alarmstufe (0..3)
     geschrieben_um   Zeitpunkt des letzten Schreibens
+    grenze           geltende Grenze in Sekunden (neu in v1.4)
+    quelle           DATENBANK (zuletzt gueltig gelesener Wert von
+                     wg_failclosed_grace_seconds), NOTWERT (300 s, nur
+                     ohne gelesenen Wert) oder NOTVERLAENGERUNG
+    gelesen_um       Zeitpunkt, zu dem der Wert aus der Datenbank gelesen
+                     wurde
 
   UEBERGAENGE:
 
@@ -72,7 +99,7 @@ ZWECK:
         g waechst weiter. Schwellen:
           g >= wg_grace_warn_seconds   -> Alarmstufe 1
           g >= wg_grace_alert_seconds  -> Alarmstufe 2
-          g >= wg_failclosed_grace_seconds -> STOP-AKTION -> GESTOPPT
+          g >= grenze                  -> STOP-AKTION -> GESTOPPT
 
     STOERUNG --Probe OK--> NORMAL
         g bleibt ERHALTEN. stabil_seit := jetzt.
@@ -82,7 +109,7 @@ ZWECK:
         g := 0, stufe := 0, Ereignis WG_GRACE_RESET, Entwarnung.
         Vorher fuehrt JEDER weitere Fehler zurueck nach STOERUNG mit dem
         erhaltenen g (WG-GRACE-03: Flattern summiert sich; ist g bereits
-        >= Grace-Grenze, folgt sofort die STOP-AKTION).
+        >= grenze, folgt sofort die STOP-AKTION).
 
     GESTOPPT --ununterbrochen OK fuer
                wg_recovery_min_stable_seconds--> START-AKTION -> NORMAL
@@ -97,9 +124,50 @@ ZWECK:
   also nichts zu schuetzen. Erreicht g die Grenze, wird awg0 gestoppt und
   erst nach DB-Rueckkehr gestartet.
 
-  SCHWELLEN-KONSISTENZ: warn < alert < grace wird vom Settings-Katalog
-  erzwungen; sind die gelesenen Werte inkonsistent, gelten die Failsafe-
-  Werte des Katalogs und es entsteht ein Ereignis.
+  HALTEN UEBER EINEN NEUSTART DES CONTROLLERS (neu in v1.4; ANF-AAA-10 f;
+  Ausnahme zu BASE-090 DEC-ST-06, ANF-AAA-06): Jeder gueltig aus der
+  Datenbank gelesene Wert von wg_failclosed_grace_seconds und jede laufende
+  Notverlaengerung stehen in grace.state (grenze, quelle, gelesen_um).
+  Startet der Controller ohne erreichbare Datenbank neu, gilt die
+  gespeicherte Grenze. Erst wenn /run leer ist (Neustart des Servers),
+  gilt ohne Datenbank der Notwert 300 s. Liest der Controller den Wert
+  wieder aus der Datenbank, gilt dieser; eine Notverlaengerung endet
+  damit.
+
+  NOTVERLAENGERUNG (neu in v1.4; ANF-AAA-10 e; BM-0036): Solange die
+  Datenbank gestoert ist, laesst sich der Key nicht aendern. Fuer die
+  laufende Stoerung hebt root die Grenze lokal an:
+    BEFEHL      vpn-wg-grace verlaengern <Sekunden> (/usr/local/bin,
+                root:root 0750), erreichbar ueber den Notzugang rtmgmt0
+                oder die Konsole. Das Werkzeug legt den Wunsch atomar als
+                /run/retrotunnel/wg/grace-extend (root 0600) ab, weckt den
+                Controller (SIGUSR2) und wartet hoechstens 10 s auf
+                /run/retrotunnel/wg/grace-extend.result.
+    ANGENOMMEN  nur im Zustand STOERUNG (Datenbank gestoert, awg0 noch
+                nicht gestoppt), nur nach oben und hoechstens bis 900 s:
+                grenze := Wunsch, quelle := NOTVERLAENGERUNG.
+    ABGEWIESEN  im Zustand NORMAL (Datenbank gesund: den Wert in der
+                Verwaltung aendern), im Zustand GESTOPPT (der Wiederanlauf
+                folgt nach der Rueckkehr der Datenbank) und fuer einen Wert
+                nicht ueber der geltenden Grenze oder ueber 900 s - jeweils
+                ohne Aenderung, mit Grund und eigenem Rueckgabewert.
+    GILT        fuer die laufende Stoerung, bis der Controller den Wert
+                wieder aus der Datenbank liest - danach gilt der Wert der
+                Datenbank, auch wenn die Stoerung vor dem Ruecksetzen der
+                Stoerzeit (WG-GRACE-03) wieder einsetzt.
+    MELDUNG     sofort Ereignis WG_GRACE_EXTENDED (URGENT) mit neuer Grenze
+                und neuem Zeitpunkt des Stops; den Stop kuendigt Stufe 2
+                erneut an, im selben Abstand wie zuvor
+                (wg_failclosed_grace_seconds minus wg_grace_alert_seconds).
+    SPUR        eine Zeile im Journal (Akteur root, alte und neue Grenze);
+                nach der Rueckkehr der Datenbank ein Nachtrag im
+                Ereignisprotokoll (BASE-020 T-AAA-75).
+
+  SCHWELLEN-KONSISTENZ: warn < alert < grace sind Regelgruppen des
+  Katalogs (WK-d, WK-e; BASE-040_020 Abschnitt 1); verletzt ein gelesener
+  Stand sie, gelten die Notwerte des Katalogs, und es entsteht ein
+  Ereignis. Nach einer Notverlaengerung bleiben Stufe 1 und 2 bei ihren
+  Werten; den neuen Stop kuendigt Stufe 2 erneut an (oben).
 
 ================================================================================
 4) VERHALTEN WAEHREND STOERUNG (WG-GRACE-02, WG-GRACE-05)
@@ -210,9 +278,17 @@ ZWECK:
   START-AKTION (DB stabil):
     T1  systemctl start awg-quick@awg0 (Gating gegen nftables wirkt)
     T2  Nachbuchen + Generationswechsel
-    T3  vpn-policy-apply --reconcile-all (Gate, Policy, Peers)
+    T3  Abgleich anfordern (neu gefasst in v1.4; ANF-PA-07 k): die leere
+        Datei /run/retrotunnel/policy/reconcile.request.d/wg-restart
+        anlegen (liegt sie schon, bleibt es bei ihr) und die Unit des
+        Abgleichs starten, ohne zu warten ("systemctl start --no-block
+        vpn-policy-reconcile.service"; BASE-080_040 Abschnitt 2). Gate,
+        Policy und Peers stellt der Abgleich her; bis dahin bleibt
+        geschlossen, was geschlossen ist. v1.3 rief --reconcile-all
+        selbst.
     T4  Marker stopped-by-grace entfernen; Entwarnung mit Hinweis, dass g
-        bis zum Stabilitaetsfenster erhalten bleibt
+        bis zum Stabilitaetsfenster erhalten bleibt. Die Entwarnung meldet
+        den Tunnel, nicht die Zulassungen (die stellt der Abgleich her).
     Scheitert T1, bleibt der Zustand GESTOPPT; erneuter Versuch fruehestens
     nach 60 s; CRITICAL-Alarm.
 
@@ -226,6 +302,9 @@ ZWECK:
   2      g >= wg_grace_alert_seconds     Ereignis URGENT, Banner rot, E-Mail
   3      STOP-AKTION                     Ereignis CRITICAL, E-Mail
   -      Start-Aktion / WG_GRACE_RESET   Ereignis INFO, Banner weg, E-Mail
+  -      Notverlaengerung (Abschnitt 3)  Ereignis URGENT WG_GRACE_EXTENDED,
+                                         E-Mail; Stufe 2 erneut vor dem
+                                         neuen Stop (neu in v1.4)
   Jede Stufe wird je Stoerungsepisode genau einmal gemeldet.
 
   DB-UNABHAENGIGER WEG (MUST): Ereignisse gehen ins Journal und in den
@@ -248,18 +327,38 @@ ZWECK:
 ================================================================================
 
   Ohne Controller gibt es keine Grace-Ueberwachung, keine Buchung und
-  keinen Admission-Waechter. Deshalb:
-    - Restart=always, WatchdogSec=30 (haengender Controller wird beendet)
-    - StartLimitBurst=5 in StartLimitIntervalSec=300: danach Unit "failed"
+  keinen Admission-Waechter. Deshalb (neu gefasst in v1.4; ANF-AAA-10 g,
+  F-G017-10):
+    - Restart=always, RestartSec=3; WatchdogSec=30 und TimeoutStartSec=30
+      (ein haengender Controller wird nach hoechstens 30 s beendet, auch
+      vor READY); TimeoutAbortSec=10 (Beenden nach dem Watchdog)
+    - StartLimitBurst=5 in StartLimitIntervalSec=600: danach Unit
+      "failed". v1.3 nannte 300 s: Dauerte ein Versuch laenger als 60 s
+      (Watchdog 30 s, Beenden bis 30 s, RestartSec 3 s), fielen nie fuenf
+      Starts in das Fenster, und die Grenze griff nicht.
     - OnFailure=vpn-wg-failclosed.service: stoppt awg0 (PreDown-Snapshot
       laeuft), legt Marker stopped-by-failclosed an, CRITICAL-Alarm
-  Obergrenze fuer "WireGuard ohne Controller": etwa 5 Neustartversuche
-  (je hoechstens Watchdog-Zeit + RestartSec), danach Stop. Der Wiederanlauf
+  OBERGRENZE fuer "WireGuard ohne arbeitenden Controller": fuenf Versuche
+  zu je hoechstens 43 s (30 s bis zum Beenden, 10 s Beenden, 3 s bis zum
+  naechsten Start) - 215 s -, dazu der Stop von awg0 durch
+  vpn-wg-failclosed (TimeoutStartSec 30 s): zusammen hoechstens etwa
+  250 s. Bei kleiner Grenze (etwa 60 s) kann das die Kulanzzeit
+  uebersteigen (BASE-020_040 Abschnitt 3; F-G017-10). Startet der
+  Controller zwischendurch, zaehlt die pessimistische Regel (Abschnitt 3)
+  die Zeit ohne Controller zur Stoerzeit. Der Wiederanlauf nach dem Stop
   erfordert Admin-Eingriff (Ursache beheben, Unit starten); der Controller
   behandelt den Marker beim Start wie GESTOPPT.
+  ANHALTEN DURCH DIE PLATTFORM (neu in v1.4): Haelt vpn-platform-stop den
+  Controller an, ist das kein Ausfall - OnFailure greift nicht. awg0 und
+  seine Peers bleiben, das Peer-Set ist eingefroren (WG-GRACE-02 gilt
+  sinngemaess), es gibt keine Buchung (die Zaehler laufen im Kernel weiter)
+  und keine Obergrenze, bis der Start der Plattform den Controller wieder
+  startet. Den Stop von Hand erlaubt WG-GRACE-05 jederzeit. Ob die
+  Obergrenze auch hier gelten soll: OPEN-WT-01 (BASE-040_INDEX
+  Abschnitt 8).
 
 ================================================================================
-8) ERFUELLUNG DES GRACE-VERTRAGS (Zuordnung)
+8) ERFUELLUNG DES GRACE-VERTRAGS (Zuordnung; BASE-020_040 Abschnitt 3)
 ================================================================================
 
   Klausel      Vertrag (BASE-020_040)                Mechanik hier
@@ -273,6 +372,14 @@ ZWECK:
   WG-GRACE-04  Dreistufige Warnung, DB-unabhaengig   Abschnitt 6
   WG-GRACE-05  Manueller Stop jederzeit              Abschnitt 4 (kein Auto-
                                                      Restart nach Admin-Stop)
+  OBERGRENZE   wg_failclosed_grace_seconds 60..900   Abschnitte 3 und 7
+               s, Vorschlag und Notwert 300 s
+               (BM-0036)
+  NOTVERL.     Grenze ohne Datenbank anheben, nur    Abschnitt 3
+               in der Stoerung, nur nach oben,       (NOTVERLAENGERUNG)
+               hoechstens 900 s
+  HALTEN       Wert und Notverlaengerung ueber       Abschnitt 3 (HALTEN)
+               einen Neustart des Controllers
   Offene Punkte aus Changelog v2.1.3 (RAM-Puffer-Struktur, Counter-
   Persistierung, DB-unabhaengiger Alarmweg, Banner, systemctl-Logik) sind
   damit geschlossen bzw. an MOD-007/BASE-110 mit konkretem Vertrag uebergeben.

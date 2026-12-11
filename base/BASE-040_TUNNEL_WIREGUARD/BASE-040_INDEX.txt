@@ -2,8 +2,8 @@
 BASE-040 — TUNNEL WIREGUARD (INDEX)
 ================================================================================
 DATEI: BASE-040_INDEX.txt
-VERSION: v1.3
-DATUM: 2026-11-17
+VERSION: v1.4
+DATUM: 2026-12-11
 STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
 
 ================================================================================
@@ -99,67 +99,132 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
   - MOD-003   (Shaping auf awg0), MOD-007 (Alerts), MOD-008 (Backup)
 
 ================================================================================
-5) PLATTFORM-CONTRACT (BASE-005)
+5) PLATTFORM-CONTRACT (BASE-005_000 Abschnitt 5; ANF-PF-02, ANF-PF-05)
 ================================================================================
 
-  a) PAKETE
-     - amneziawg (Kernel-Modul via DKMS), amneziawg-tools (awg, awg-quick)
-     - linux-headers passend zum laufenden Kernel (DKMS-Voraussetzung)
-     - conntrack (Hard-Cut), iproute2
-     Bezugsquelle und Paketverfuegbarkeit fuer Debian 13 sind EMPIRISCH zu
-     bestaetigen (BASE-040_080 Abschnitt 5, T-WT-01).
+  Drei Units und vier Werkzeuge ohne eigene Unit; der WG-Treiber ist Teil
+  von vpn-policy-apply (BASE-080). Die Registries von BASE-005 fuehren die
+  Eintraege (ANF-WT-18; neu ANF-WT-21). Neu gefasst in v1.4 nach den
+  Punkten a bis o von BASE-005_000 Abschnitt 5 (v1.3: a bis i in anderer
+  Ordnung, ohne Haertung, Grenzen, Statusdatei, Konto und Anhalten).
 
-  b) SYSTEMD-UNITS (Owner BASE-040; Nachtrag im Inventar BASE-005_070)
-     awg-quick@awg0.service       core    Interface-Lebenszyklus
-     vpn-wg-controller.service    core    AWG Session Controller (Polling,
-                                          Buchung, DB-Health, Grace-Automat)
-     vpn-wg-failclosed.service    helper  oneshot: stoppt awg0, wenn der
-                                          Controller dauerhaft ausfaellt
-     Kein eigener Timer: Der Controller ist ein Daemon.
-
-  c) LINUX-USER: root (Kernel-Netzwerk-Operationen, BASE-005_050)
-
-  d) ENDPUNKTE
-     UDP wg_listen_port (Default 49392) auf WAN ens18, IPv4 und IPv6
-     -> schliesst OPEN-NET-01; Nachtrag in der Port-Registry BASE-005_030
-     SERVICE_GW_WG 10.77.0.11 / fd77:0:0:0::11 als Non-Bind-Anchor direkt
-     auf awg0 (Nachtrag BASE-005_030 Abschnitt 1)
-
-  e) PFADE (Nachtrag in BASE-005_040)
-     /etc/amnezia/amneziawg/awg0.conf        gerendert, OHNE Secret, 0600 root
-     /etc/amnezia/amneziawg/awg0.key         Server-PrivateKey, 0600 root
-     /etc/amnezia/amneziawg/awg0.pub         Server-PublicKey, 0644 root
-     /usr/local/bin/vpn-wg-controller        Daemon
-     /usr/local/bin/vpn-wg-render            Renderer awg0.conf
-     /usr/local/bin/vpn-wg-profile           Client-Profil erzeugen/ablegen
-     /usr/local/bin/vpn-wg-snapshot          Zaehler-Snapshot (PreDown-Hook)
-     /run/retrotunnel/wg/                    Laufzeit (Generation, Status,
-                                             Grace-Zustand, Marker)
-     /var/lib/retrotunnel/wg-profiles/       Client-Profile, AEAD-verschluesselt
-     /var/lib/vpn-accounting/wg-snapshot/    Snapshot-Spool (D004 P-02)
-
-  f) SECRETS (Nachtrag BASE-005_060)
-     Server-PrivateKey (Klasse A, Datei), PresharedKeys und Client-
-     PrivateKeys (Connection-Credentials, at-Rest AEAD unter dem CEK)
-
-  g) DEPENDENCIES
-     awg-quick@awg0:     Requires=+After=nftables.service (F-001-Gating),
-                         After=lo-service-ips.service network-online.target
-     vpn-wg-controller:  Wants=+After=awg-quick@awg0.service,
-                         After=mariadb.service nftables.service;
-                         KEIN Requires/PartOf (laeuft bei gestopptem awg0
-                         und bei DB-Stoerung weiter)
-
-  h) READINESS
-     awg0:        Interface existiert, Schluessel gesetzt, Port gebunden,
-                  Pool-Routen vorhanden
-     Controller:  erster Abgleich mit SQL abgeschlossen ODER DB-Stoerung
-                  festgestellt und Grace-Automat aktiv
-
-  i) RESTART
-     awg-quick@awg0: kein Auto-Restart (oneshot/RemainAfterExit)
-     vpn-wg-controller: Restart=always, WatchdogSec, OnFailure=
-     vpn-wg-failclosed.service
+  a) UNITS:
+     awg-quick@awg0.service     Paket-Unit mit Drop-in von RetroTunnel;
+                                Start SYSTEMD, aktiviert, Phase 3
+                                (BASE-040_020 Abschnitt 6)
+     vpn-wg-controller.service  Start PLATTFORM, deaktiviert; gestartet
+                                von vpn-platform-start nach PRUEFEN
+                                (Phase 5; BASE-005_070 Abschnitt 2,
+                                BASE-005_080 Abschnitt 3; ANF-PF-03)
+     vpn-wg-failclosed.service  oneshot; nur ueber OnFailure= des
+                                Controllers
+     Kein eigener Zeitgeber: Der Controller ist ein Daemon.
+     WERKZEUGE OHNE UNIT (/usr/local/bin, root:root 0755; vpn-wg-grace
+     0750): vpn-wg-render (Installation, Aenderungsverfahren, PostUp von
+     awg0 mit --write-generation, Abgleich mit --check; BASE-040_020
+     Abschnitt 2), vpn-wg-profile (Ablaeufe von Anlage und Rotation),
+     vpn-wg-snapshot (PreDown von awg0), vpn-wg-grace (neu in v1.4; root
+     ueber den Notzugang oder die Konsole).
+  b) LINUX-USER: root fuer alle (Kernel-Netz, Schluessel; BASE-005_050).
+  c) ENDPUNKTE: UDP wg_listen_port (Vorschlag 49392) am WAN ens18, IPv4
+     und IPv6 (Klasse WAN; BASE-005_030; schliesst OPEN-NET-01);
+     SERVICE_GW_WG 10.77.0.11 / fd77:0:0:0::11 als Non-Bind-Anchor auf
+     awg0 (DEC-WT-12). Der Controller spricht den Socket der Datenbank,
+     D-Bus zu systemd und Netlink (awg show); sonst keine Verbindung.
+  d) PFADE:
+     Konfiguration: /etc/amnezia/amneziawg/ (root:root 0700) mit
+       awg0.conf (gerendert, ohne Peers und ohne Secret, 0600; + .prev),
+       awg0.key (0600), awg0.pub (0644); Drop-in /etc/systemd/system/
+       awg-quick@awg0.service.d/10-retrotunnel.conf.
+     Programme: /usr/local/bin/vpn-wg-controller, -render, -profile,
+       -snapshot, -grace.
+     Daten: /var/lib/retrotunnel/wg-profiles/ (Client-Profile,
+       AEAD-verschluesselt), /var/lib/vpn-accounting/wg-snapshot/
+       (Snapshot-Spool, D004 P-02).
+     Laufzeit: siehe j).
+  e) SECRETS (BASE-005_060): B-2 Server-PrivateKey awg0.key (Klasse A,
+     Leser awg-quick); PresharedKeys als Chiffrat unter dem CEK in
+     wg_connection_auth (Leser: WG-Treiber ueber system_wgpeer, Reveal-
+     Helfer, system_cek); Client-PrivateKeys nur in den verschluesselten
+     Profilen (Leser: vpn-wg-profile, Reveal-Helfer). D-8:
+     /etc/retrotunnel/db/system_wgpeer.cnf (ANF-WT-20).
+  f) DEPENDENCIES: awg-quick@awg0: Requires= und After= nftables.service
+     (keine Firewall, kein WireGuard; WT-07), After= lo-service-ips.service
+     und network-online.target. vpn-wg-controller: Wants= und After=
+     awg-quick@awg0, After= mariadb.service und nftables.service, KEIN
+     Requires=/PartOf= (laeuft bei gestopptem awg0 und bei DB-Stoerung
+     weiter; ANF-PF-05).
+  g) READINESS: awg0 - Interface vorhanden, Schluessel gesetzt, Port
+     gebunden, Pool-Routen vorhanden. Controller - READY=1 nach dem
+     ersten Zyklus: Abgleich angefordert (wg-restart) ODER Datenbank-
+     stoerung festgestellt und Grace-Automat aktiv. READY meldet den
+     Tunnel, nicht die Zulassungen (ANF-PA-07 k).
+  h) RESTART/RELOAD/RECOVERY: awg-quick@awg0 ohne automatischen Neustart
+     (oneshot, RemainAfterExit); Aenderungen nach BASE-040_020
+     Abschnitt 7. vpn-wg-controller: Restart=always, RestartSec 3,
+     WatchdogSec 30, StartLimitBurst 5 in 600 s, OnFailure=
+     vpn-wg-failclosed.service; ohne arbeitenden Controller laeuft awg0
+     hoechstens etwa 250 s (BASE-040_060 Abschnitt 7). Nach einem Start
+     von awg0 fordert der Controller den Abgleich an (wg-restart).
+  i) CAPABILITIES UND SCHREIBBARE PFADE (H-1 bis H-5 nach BASE-005_050
+     Abschnitt 5; neu in v1.4):
+     vpn-wg-controller.service: H-1; H-2: ReadWritePaths
+       /run/retrotunnel/wg, /var/lib/vpn-accounting/wg-snapshot,
+       /run/retrotunnel/policy/reconcile.request.d und die Pfade, die
+       vpn-policy-apply als Aufruf aus dem Controller braucht (BASE-080
+       nennt sie, ANF-WT-19); H-3: CAP_NET_ADMIN (awg show; Peers, Sets
+       und conntrack durch vpn-policy-apply), weitere nur nach ANF-WT-19;
+       H-4: AF_UNIX (Datenbank, D-Bus, Journal), AF_NETLINK,
+       IPAddressDeny=any; H-5: TimeoutStartSec 30 s, WatchdogSec 30 s,
+       TimeoutStopSec 30 s.
+     awg-quick@awg0.service: H-1 im Drop-in. ABWEICHUNG von H-2 bis H-4:
+       Die Paket-Unit legt Interface und Routen an (Kernel-Netz, ip und
+       awg) und ruft PreDown (vpn-wg-snapshot schreibt den Spool); eine
+       engere Haertung nur nach Laborbefund (T-WT-01).
+     vpn-wg-failclosed.service: H-1; H-2: ReadWritePaths
+       /run/retrotunnel/wg und der Spool des Alarmwegs (MOD-007,
+       ANF-WT-16); H-3: keine Faehigkeit (der Stop laeuft ueber
+       systemd); H-4: AF_UNIX, IPAddressDeny=any; H-5: TimeoutStartSec
+       30 s.
+     Werkzeuge ohne Unit laufen mit den Rechten ihres Aufrufers (root).
+  j) LOCK-DATEIEN, LAUFZEITORDNER: /run/retrotunnel/wg/ (root:root 0700;
+     BASE-005_040) mit generation, status.json (0644), grace.state,
+     stopped-by-grace, stopped-by-failclosed, awg0.conf.sha256 und neu in
+     v1.4 grace-extend und grace-extend.result (0600). Den Single-
+     Writer-Lock /run/vpn-policy-apply.lock fuehrt BASE-080; Massen-Add-
+     Dateien liegen nur waehrend des Aufrufs unter /run/retrotunnel/wg/.
+  k) GRENZEN: vpn-wg-controller LimitNOFILE 8192 (BASE-005_020
+     Abschnitt 8), Datenbankbudget 4 Verbindungen. OBERGRENZE DER PEERS
+     (neu in v1.4; ANF-PF-03): Jede WireGuard-Connection traegt eine feste
+     Adresse aus den Rollen-Pools, und Peers sind persistent (DEC-WT-01).
+     Hoechstens so viele Peers wie Adressen: 253 (ADMIN) + 253 (MODERATOR)
+     + 1.021 (VIP) + 4.093 (USER) = 5.620, geteilt mit L2TP
+     (NETWORK_MODEL). Zielgroesse der Messungen: 5.000 Peers (E-WT-06,
+     T-WT-22, T-WT-41); Auslegung der Plattform: 1.200 gleichzeitige
+     Verbindungen (BASE-005_020 Abschnitt 8). Peers ohne Aktivitaet
+     kosten nur Speicher im Kernel.
+  l) STATUS: /run/retrotunnel/wg/status.json (je Zyklus atomar ersetzt;
+     Inhalt BASE-040_050 Abschnitt 7); Meldecodes sind die Ereignisse
+     WG_* (BASE-040_050, _060) und die Zustaende des Grace-Automaten.
+  m) DATENBANKKONTO: system fuer Controller, vpn-wg-profile und die
+     Ablaeufe; system_wgpeer allein fuer den WG-Treiber (BASE-040_070
+     Abschnitt 4; ANF-SQL-08 b; neu in v1.4).
+  n) ZEIT UND SCHEMA-STAND: Der Controller traegt Peers nicht ein; Peers
+     traegt erst der Abgleich nach dem Start der Plattform ein, also nach
+     S-0 (Zeit) und PRUEFEN (Schema-Stand). awg0 selbst haengt an keinem
+     von beiden (startet ohne Peers). Ein Zeitsprung rueckwaerts gilt als
+     Anomalie (WG_CLOCK_ANOMALY; BASE-040_050 Abschnitt 8). Den
+     Schema-Stand prueft der Controller mit jeder Probe, die Werkzeuge
+     bei ihrem Beginn; ungleich oder unbestimmt gilt wie eine nicht
+     erreichbare Datenbank (BASE-000_010 SS-5; neu in v1.4, ANF-SQL-09).
+  o) ANHALTEN UND WIEDERANLAUF: vpn-platform-stop haelt den Controller an
+     (letzter Buchungslauf). Das ist kein Ausfall (BASE-040_060
+     Abschnitt 7): awg0 und seine Peers laufen weiter (Start SYSTEMD), wie
+     bei L2TP die bestehenden Sitzungen; das Peer-Set ist eingefroren, es
+     gibt keine Buchung (die Zaehler laufen im Kernel weiter und werden
+     beim Wiederanlauf gebucht), keinen Admission-Waechter und keine
+     Obergrenze (OPEN-WT-01, Abschnitt 8). Der Start der Plattform startet
+     den Controller; er fordert den Abgleich an.
 
 ================================================================================
 6) PANEL-CONSUMABILITY (R-17, DP-07)
@@ -171,7 +236,9 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
   - Je Connection: Peer-Zustand (ABSENT/PENDING/PRESENT), SOLL laut SQL,
     letzter Handshake, Endpoint (nur ADMIN), runtime_activity, Zaehler der
     laufenden Kernel-Epoche, quota_used
-  - Grace-Automat: Zustand, kumulierte Stoerzeit, naechste Schwelle
+  - Grace-Automat: Zustand, kumulierte Stoerzeit, naechste Schwelle,
+    geltende Grenze und ihre Quelle (Datenbank, Notwert oder
+    Notverlaengerung; neu in v1.4)
   - Drift-Liste: Peers ohne SQL-Grundlage, fehlende Peers
   STEUERN (immer ueber vpn-policy-apply / vpn-session-kill, nie direkt)
   - Peer-Abgleich fuer eine Connection oder gesamt
@@ -205,6 +272,71 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
   (WG-GRACE), v2.1.4/v2.1.5 (D004), v2.1.9 (AWG-Naming, Pfade), v2.1.13
   (Credential-Sichtbarkeit), v2.1.14 (Boot-Gating), v2.1.15 (Option C);
   model/state_machines/SM_SESSION.txt Abschnitte 5, 7, 8.2.
+
+================================================================================
+8) STAND UND NACHZUG (neu in v1.4)
+================================================================================
+
+  BELEGSTAND: Konzept. Keine Implementierung, kein Labor- und kein
+  Praxistest; alle Tests in BASE-040_095 sind GEPLANT. Unabhaengig
+  geprueft wurden bisher einzelne Teile (Befunde unten); eine Pruefung
+  des ganzen Moduls folgt in Block M2-040 (BF-0056 d: dieser Abschnitt
+  fehlte bis v1.3).
+
+  NEU IN v1.4 (Nachzug Block M2-040):
+    - Settings nach dem Katalog: Fehlerklassen FC/HC, Notwerte,
+      Regelgruppen WK-a bis WK-g, FC-1 (_020 Abschnitt 1; ANF-ST-02)
+    - Weiterleitung allein vpn-fw-load; Controller mit Start PLATTFORM;
+      neue Zeiten der Unit (_020 Abschnitte 5 und 6; ANF-PF-03,
+      ANF-AAA-10 g)
+    - Abgleich nur ueber die Anforderung wg-restart; aeussere Zeitgrenze;
+      Ergebnis 6; S6 als eine Transaktion (_030, _050, _060;
+      ANF-PA-07 d, g, j, k)
+    - Konto system_wgpeer; Anlage und Rotation ueber die Schreib-
+      prozeduren von BASE-010; Aufraeumregel 15 min; Tombstone, Entzug
+      und Widerruf (_040, _070; ANF-SQL-08, ANF-ID-08)
+    - Kulanzzeit: Obergrenze 900 s, Halten ueber einen Neustart,
+      Notverlaengerung, Dauer ohne Controller (_060; ANF-AAA-10)
+    - Schema-Stand nach BASE-000_010 SS-5 fuer Controller und Werkzeuge
+      (_020, _040, _050, _060, _070; ANF-SQL-09)
+    - Anforderungen ANF-WT-19 bis -21 und Stand der Antworten (_070)
+    - Begruendungen der neu begruendeten Invarianten im Modul (_090;
+      BF-0084); Proof-Rueckverweise in den Tests (_095; BF-0056 b)
+    - DEC-WT-02 an den Notzugang angeglichen (BF-0098)
+    Keine neue Invariante und kein neuer Test: Die neuen Regeln stehen
+    in WT-03, -22, -26, -27, -29, -31, -42, -43, -45, -47 und -49, die
+    Tests in T-WT-05, -19, -25, -29, -34, -37, -39, -50, -51, -52, -56
+    und -57.
+
+  OFFENE BEFUNDE AN DIESEM MODUL (sperren AP-K040; REVIEW_STANDARD
+  10.6 c):
+    BF-0061 (KRITISCH) Restrisiko der Kulanzzeit - Zuordnung in
+            _060 Abschnitt 8, Bewertung in Runde 1
+    BF-0097  Controller nie unabhaengig geprueft - Runde 1
+    BF-0046, BF-0049  eingearbeitet am 2026-11-14, nicht bestaetigt
+    BF-0031, BF-0040, BF-0041, BF-0052, BF-0125  Anteil BASE-040
+            eingearbeitet, nicht bestaetigt (BF-0125 Punkt 1 durch
+            BASE-010_060 erledigt)
+    BF-0084, BF-0056, BF-0098  in v1.4 bearbeitet, nicht bestaetigt
+    BF-0053  Fundament-Dateien Stufe 1 (sperrt DONE, nicht TRAGFAEHIG)
+
+  OFFENE PUNKTE:
+    OPEN-WT-01  ANHALTEN DURCH DIE PLATTFORM (Abschnitt 5 o; WT-45):
+                Waehrend vpn-platform-stop laeuft awg0 ohne Controller
+                weiter, ohne Obergrenze - wie bei L2TP die bestehenden
+                Sitzungen, aber jeder eingetragene Peer kann sich neu
+                verbinden. Kommt die Plattform nicht wieder (etwa
+                SCHEMA_MISMATCH), bleibt das so, bis root eingreift; die
+                Meldung des Starts zeigt es an. GELTENDE REGEL bis zur
+                Entscheidung: weiterlaufen (Verfuegbarkeit waehrend der
+                Wartung; Entscheidungen von Verwaltung und Fristen werden
+                nach dem Wiederanlauf aus SQL nachgeholt). ALTERNATIVE: die
+                Obergrenze der Kulanzzeit gilt auch hier (ein fluechtiger
+                Zeitgeber stoppt awg0, wenn der Controller nicht
+                rechtzeitig wieder laeuft); das unterbricht WireGuard bei
+                Wartungen ueber der Grenze. Zu bewerten in Runde 1; die
+                Wahl trifft der Betreiber (BM-0036 regelt nur den Ausfall
+                der Datenbank).
 
 ================================================================================
 CHANGELOG

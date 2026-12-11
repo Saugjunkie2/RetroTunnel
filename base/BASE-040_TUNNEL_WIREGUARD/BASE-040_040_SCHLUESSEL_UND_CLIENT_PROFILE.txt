@@ -35,9 +35,22 @@ ZWECK:
     auf das Profilverzeichnis.
   - Kein Schluesselmaterial in Kommandozeilen-Argumenten, Umgebungs-
     variablen, Logs, Diag-Ausgaben oder Fehlermeldungen (R-12, WT-20).
-  - Schema-Aenderung gegenueber BASE-010_030 (Baseline): Spalte
-    wg_preshared_key VARCHAR(64) wird ersetzt durch wg_preshared_key_enc
-    VARBINARY(160) NOT NULL. Nachzug: AP-Q04.
+  - Die Spalte wg_preshared_key_enc (VARBINARY(160) NOT NULL) fuehrt
+    BASE-010_030; die Klartextspalte der Baseline ist entfallen (ANF-WT-11
+    erfuellt; neu gefasst in v1.4).
+  - LESEN DER CHIFFRATE (neu in v1.4; ANF-SQL-08 a, b): Das Chiffrat
+    liest der allgemeine Zugang system nicht (Spaltenrecht ohne diese
+    Spalte; BASE-000_010 ZG-4). Lesen duerfen es allein der WG-Treiber
+    ueber das eigene Konto system_wgpeer (SELECT an vpn_connection_id,
+    wg_public_key, wg_preshared_key_enc; BASE-010_080 Abschnitt 9,
+    "Kernel-Setzer"), der Reveal-Helfer (BASE-110) und system_cek
+    (Rotation des CEK; BASE-005 ANF-PF-08). Anlage und Rotation schreiben
+    es ueber die Schreibprozeduren von BASE-010, ohne es zu lesen.
+  - SCHEMA-STAND (neu in v1.4; ANF-SQL-09 a, b; BASE-000_010 SS-5):
+    vpn-wg-profile und der Ablauf der Rotation fuehren das Soll des
+    Schema-Stands, lesen den Stand bei ihrem Beginn und arbeiten nur,
+    wenn er gleich ist. Sonst schreiben sie nichts - keine Datei, keine
+    Zeile - und melden SCHEMA_MISMATCH.
 
 ================================================================================
 2) ERZEUGUNG
@@ -59,9 +72,17 @@ ZWECK:
     Client-Schluessel lesen. Eine Betriebsart "Nutzer liefert nur seinen
     PublicKey" ist als optionale Erweiterung gefuehrt (VERBESSERUNGEN).
 
-  ATOMARITAET (AS-02): Die Rows in vpn_connections und wg_connection_auth
-  entstehen in EINER Transaktion; das verschluesselte Profil wird VOR dem
-  Commit geschrieben (Abschnitt 4). Kein Zustand "Connection ohne Auth-Row".
+  ANLAGE UND ATOMARITAET (AS-02; neu gefasst in v1.4, ANF-ID-08 a): Der
+  Ablauf der Anlage (BASE-010_070 AN-6 bis AN-11) legt die Zeile in
+  vpn_connections an und ruft danach, VOR dem Commit, vpn-wg-profile mit
+  deren id (AN-7): Es erzeugt Schluesselpaar und PresharedKey, bildet das
+  Chiffrat (AAD mit dieser id), legt das verschluesselte Profil ab
+  (Abschnitt 4) und gibt Public Key und Chiffrat zurueck. vpn-wg-profile
+  schreibt keine Tabelle; die Auth-Zeile schreibt die Schreibprozedur
+  "Auth-Zeile anlegen" (AN-8) in derselben Transaktion. Kein Zustand
+  "Connection ohne Auth-Row". Bricht der Ablauf vor dem Commit ab, bleibt
+  eine Profildatei ohne Auth-Zeile; die Aufraeumregel loescht sie nach
+  15 min (Abschnitt 4).
 
 ================================================================================
 3) CLIENT-PROFIL (INHALT)
@@ -141,9 +162,15 @@ ZWECK:
   Prozess gibt und jeden Aufruf protokolliert (Akteur, Rolle, Ziel-
   Connection, Zeit; bei Fremdeinsicht durch ADMIN Pflicht-Audit).
 
-  AUFRAEUMREGEL (idempotent, Teil des Reconcile): Dateien ohne zugehoerige
-  wg_connection_auth-Row oder mit abweichendem Digest werden geloescht;
-  fehlt fuer eine PRESENT-Connection das gueltige Profil, entsteht das
+  AUFRAEUMREGEL (idempotent, Teil des Reconcile; neu gefasst in v1.4,
+  ANF-ID-08 c): Eine Datei, die nicht das gueltige Profil ist - ohne
+  zugehoerige wg_connection_auth-Row ODER mit abweichendem Digest -, wird
+  erst geloescht, wenn sie aelter als 15 min ist (laenger als das
+  groesste Zeitlimit der Werkzeuge, 360 s): So loescht ein Abgleich
+  zwischen AN-7 und dem Commit der Anlage oder zwischen K3 und K4 der
+  Rotation die neue Datei nicht (F-G015-04). Das Loeschen veralteter
+  Dateien in K6 bleibt. Fehlt fuer eine PRESENT-Connection das gueltige
+  Profil, entsteht das
   Ereignis WG_PROFILE_MISSING (Neu-Rendern nur moeglich, solange ein
   veraltetes Profil derselben Connection den Client-PrivateKey noch
   enthaelt; sonst ist eine Rotation noetig).
@@ -162,16 +189,28 @@ ZWECK:
   5.2 ROTATION DES CLIENT-SCHLUESSELS (Vertrag BASE-020_040 Abschnitt 4)
     Ausloeser: Nutzer im Panel (mit Passwortbestaetigung, AS-04), ADMIN,
     Sicherheitsvorfall.
-    K1  Mutex vpn_session_locks fuer die Connection erwerben (BASE-070).
+    K1  Sperre der Connection mit dem Zweck KEY_ROTATION erwerben
+        (vpn_session_locks; BASE-070_030; BASE-010_070 H-7).
     K2  Neues Schluesselpaar + neuer PSK; neues Profil im Speicher rendern.
     K3  Neues Profil verschluesselt ablegen (neuer Digest, eigener Name).
-    K4  EINE Transaktion: wg_connection_auth (wg_public_key,
-        wg_preshared_key_enc, rotated_at, profile_due_since)
-        aktualisieren; Ereignis KEY_ROTATED in log_connection_lifecycle;
-        Auftrag in vpn_policy_outbox (BASE-080_050 Abschnitt 3). COMMIT.
-    K5  vpn-policy-apply fuer die Connection: alter Peer wird entfernt
-        (Hard-Cut, Grund AUTH_KEY_ROTATED), neuer Peer ueber die Gate-
-        Sequenz eingetragen.
+    K4  EINE Transaktion (neu gefasst in v1.4; ANF-ID-08 b): Die
+        Schreibprozedur "WireGuard-Zugangsdaten wechseln" von BASE-010
+        (Konto system; Parameter id, Public Key, Chiffrat des PresharedKey;
+        BASE-010_070 H-7) prueft "nicht widerrufen" und schreibt
+        wg_public_key, wg_preshared_key_enc, rotated_at, profile_due_since
+        und das Ereignis KEY_ROTATED; der Ablauf schreibt in derselben
+        Transaktion den Auftrag in vpn_policy_outbox (BASE-080_050
+        Abschnitt 3; BASE-010_070 AM-4). COMMIT. Lehnt die SP ab
+        (ACTION_NOT_ALLOWED: die Connection ist inzwischen widerrufen),
+        rollt K4 zurueck, gibt die Sperre KEY_ROTATION frei und endet ohne
+        Aenderung; die Datei aus K3 raeumt die Aufraeumregel (Abschnitt
+        4). Der Ablauf haelt BASE-010_070 AM-1 bis AM-6 ein
+        (BASE-010_070 Abschnitt 3b).
+    K5  vpn-policy-apply fuer die Connection, mit aeusserer Zeitgrenze wie
+        BASE-040_050 B2 (neu in v1.4; ANF-PA-07 j): alter Peer wird
+        entfernt (Hard-Cut, Grund AUTH_KEY_ROTATED), neuer Peer ueber die
+        Gate-Sequenz eingetragen. Endet der Aufruf nicht rechtzeitig,
+        fuehrt der Auftrag aus K4 die Herstellung aus (Garantien unten).
     K6  Veraltete Profildateien der Connection loeschen.
     K7  Zustellung anstossen (BASE-110); Mutex freigeben.
     GARANTIEN:
@@ -186,10 +225,11 @@ ZWECK:
       abgearbeitet (Abschnitt 6).
     - Die alte Konfiguration funktioniert nach K5 nicht mehr.
 
-  5.3 TOMBSTONE / DISABLE MIT REVOCATION
-    Mit dem Loeschen der Auth-Row (BASE-010_070 Abschnitt 5) werden die
-    Profildateien der Connection geloescht (Aufruf vpn-wg-profile --purge
-    im selben Ablauf; zusaetzlich durch die Aufraeumregel abgesichert).
+  5.3 TOMBSTONE, ENTZUG UND WIDERRUF (neu gefasst in v1.4; ANF-ID-08 d)
+    Mit dem Loeschen der Auth-Row (BASE-010_070 Abschnitt 5), beim Entzug
+    (T-10) und beim Widerruf ruft der Ablauf NACH dem Commit
+    "vpn-wg-profile --purge" fuer die Connection; die Profildateien werden
+    geloescht. Die Aufraeumregel sichert das zusaetzlich ab (Abschnitt 4).
 
   5.4 ROTATION DES SERVER-SCHLUESSELS (Ausnahmevorgang)
     Wirkungsklasse REISSUE: Alle Client-Profile enthalten den Server-
@@ -221,7 +261,11 @@ ZWECK:
   Connection kein Auftrag in vpn_policy_outbox mehr offen ist - vorher
   traefe das Profil auf einen Server ohne den neuen Peer. Nach der
   Zustellung wird der Vermerk geloescht; endet der Umbau vorher, bleibt
-  er und wird unabhaengig vom Umbau abgearbeitet.
+  er und wird unabhaengig vom Umbau abgearbeitet. Den Vermerk setzt die
+  Schreibprozedur des jeweiligen Ablaufs (BASE-010_070 H-7, Rollenwechsel
+  und H-10; BASE-010 AS-10), also in einer fremden Transaktion; bei einer
+  gesperrten Connection bleibt er stehen, zugestellt wird erst nach der
+  Wiederherstellung (BASE-080_060 Abschnitt 9; neu in v1.4, ANF-PA-07 i).
   QR-CODE: wird im Panel aus dem entschluesselten Profil im Speicher
   erzeugt und nicht abgelegt.
   PANEL WAEHREND DB-STOERUNG: keine Profilanzeige (Digest nicht berechenbar),
@@ -246,6 +290,11 @@ ZWECK:
   Doppelter PublicKey (UNIQUE-Verletzung) Neuer Schluessel wird erzeugt; die
                                          Kollision ist praktisch ausgeschlossen
                                          und wird als Ereignis gemeldet.
+  Profilwert nicht gueltig lesbar       Anlage und Rotation brechen vor
+  (FC-Key, BASE-040_020 Abschnitt 1)     dem Commit ab; Neu-Rendern
+                                         unterbleibt (FC-1). Bestehende
+                                         Profile und Peers bleiben (neu in
+                                         v1.4).
   Kunde meldet Profilverlust/Diebstahl   Rotation 5.2 (kein Sperr-Sonderweg).
 
 ================================================================================

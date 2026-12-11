@@ -45,7 +45,9 @@ ZWECK:
       verarbeiteten Wert. Abweichung = Interface wurde neu erzeugt:
       laufende Buchung aussetzen, Ereignis WG_GENERATION_CHANGED, Vorwerte
       verwerfen, Nachbuchen + Generationswechsel (BASE-040_060 Abschnitt 5),
-      danach --reconcile-all anstossen.
+      danach den Abgleich anfordern: Anforderung wg-restart anlegen und die
+      Unit des Abgleichs starten, ohne zu warten (wie BASE-040_060 Schritt
+      T3; neu gefasst in v1.4, ANF-PA-07 k).
   Z3  Zuordnung PublicKey -> Connection aus dem SOLL-Abbild im Speicher.
       Das Abbild wird je Buchungslauf (Abschnitt 5) aus SQL erneuert und
       zusaetzlich sofort, wenn ein unbekannter PublicKey auftaucht.
@@ -57,7 +59,10 @@ ZWECK:
   Z7  Status schreiben (Abschnitt 7), Watchdog bedienen.
 
   Der Zyklus enthaelt keinen blockierenden Aufruf ohne Zeitlimit; DB-
-  Zugriffe laufen mit wg_db_health_timeout_ms.
+  Zugriffe laufen mit wg_db_health_timeout_ms. Aufrufe von
+  vpn-policy-apply laufen als Kindprozess neben dem Zyklus, mit aeusserer
+  Zeitgrenze (Abschnitt 3, B2); der Zyklus wartet nicht auf sie und
+  bedient den Watchdog weiter (neu in v1.4; ANF-PA-07 j).
 
 ================================================================================
 3) RUNTIME_ACTIVITY (Fall A / B / C unter D004)
@@ -88,16 +93,31 @@ ZWECK:
         Peer ist durch seine Praesenz bereits zugelassen und gepolict.
     B2  ADMISSION-WAECHTER: aktuelle SQL-Zeile lesen. Erwartet:
         op_status IN (ACTIVE, RESTRICTED), revoked_at IS NULL, Auth-Row mit
-        genau diesem PublicKey. Abweichung -> KEIN Beginn; Ereignis
-        WG_PEER_DISABLED_ACTIVE bzw. WG_PEER_UNKNOWN; sofort
-        vpn-policy-apply --connection-id. Das stellt den SOLL-Zustand
-        her: Der Peer einer gesperrten oder unbekannten Connection wird
-        entfernt; ist die Zeile nicht auswertbar, bleibt er unveraendert
-        und der Zustand wird gemeldet (BASE-040_030 Abschnitt 1).
-        Haelt der Abgleich eine Massenkorrektur zurueck (BASE-080_040
-        Regel M-7), liefert der Aufruf fuer einen Peer ohne Auftrag
-        Ergebnis 6: Der Peer bleibt, die Lage ist gemeldet, ein Beginn
-        wird nicht verbucht.
+        genau diesem PublicKey. Abweichung -> KEIN Beginn; Mutex
+        freigeben; Ereignis WG_PEER_DISABLED_ACTIVE bzw. WG_PEER_UNKNOWN;
+        sofort vpn-policy-apply --connection-id als Kindprozess (unten).
+        Das stellt den SOLL-Zustand her: Der Peer einer gesperrten oder
+        unbekannten Connection wird entfernt; ist die Zeile nicht
+        auswertbar, bleibt er unveraendert und der Zustand wird gemeldet
+        (BASE-040_030 Abschnitt 1).
+        ERGEBNIS 6 (neu gefasst in v1.4; ANF-PA-07 d): Besteht fuer die
+        Connection kein Auftrag der Herkunft CHANGE, liefert der Aufruf
+        Ergebnis 6 - gleich, ob der Abgleich eine Massenkorrektur
+        zurueckhaelt (BASE-080_040 Regel MB-7; v1.3 nannte nur diesen
+        Fall und die Regel "M-7"): Der Peer bleibt, bis der angeforderte
+        Abgleich ihn entfernt; die Lage ist gemeldet; ein Beginn wird
+        nicht verbucht. Danach ruft der Controller fuer diesen Peer nicht
+        in jedem Zyklus erneut, sondern mit wachsendem Abstand (ab dem
+        Takt jeweils verdoppelt, hoechstens
+        vpn_reconcile_interval_seconds); ein neuer Auftrag fuer die
+        Connection hebt den Abstand auf. Schliessen kann den Peer nur der
+        Abgleich.
+        AEUSSERE ZEITGRENZE (neu in v1.4; ANF-PA-07 j): Der Controller
+        beendet den Aufruf hart nach der Summe aus BASE-080_070 Regel
+        UP-5 fuer einen Einzelauftrag (vpn_policy_apply_timeout_seconds,
+        zweimal vpn_policy_lock_wait_seconds und
+        vpn_hardcut_kill_timeout_seconds) und 5 s Reserve; Ereignis
+        WG_APPLY_TIMEOUT, Wiederholung wie nach TEMPFAIL (Abschnitt 8).
     B3  Beginn melden (Abschnitt 6): runtime_active_since := Handshake-Zeit,
         last_runtime_seen_at := Handshake-Zeit; Ereignis ACTIVITY_START.
     B4  Mutex freigeben (erst nach erfolgreichem Commit von B3).
@@ -316,13 +336,20 @@ ZWECK:
 ================================================================================
 
   START:
-    1  Settings laden (LKG/Failsafe gemaess BASE-040_020 Abschnitt 1)
+    1  Settings laden (Klassen des Katalogs, BASE-040_020 Abschnitt 1;
+       die gehaltene Grenze der Kulanzzeit, BASE-040_060 Abschnitt 3)
     2  Generation merken
-    3  DB erreichbar: Snapshot-Spool nachbuchen, ggf. Generationswechsel
-       (BASE-040_060 Abschnitt 5), --reconcile-all anstossen, Fall-B-
-       Bereinigung, READY melden
-       DB nicht erreichbar: Grace-Automat im Zustand STOERUNG beginnen,
-       READY melden (Readiness BASE-040_INDEX 5h)
+    3  DB erreichbar und Schema-Stand gleich dem Soll (BASE-040_060
+       Abschnitt 2; neu in v1.4, ANF-SQL-09): Snapshot-Spool nachbuchen,
+       ggf. Generationswechsel
+       (BASE-040_060 Abschnitt 5), Abgleich anfordern (Anforderung
+       wg-restart, Unit starten ohne Warten; neu gefasst in v1.4,
+       ANF-PA-07 k), Fall-B-Bereinigung, READY melden. READY meldet den
+       Controller, nicht die Zulassungen; die stellt der Abgleich her.
+       DB nicht erreichbar oder Stand ungleich bzw. unbestimmt
+       (SCHEMA_MISMATCH): Grace-Automat im Zustand STOERUNG beginnen
+       (Grenze nach BASE-040_060 Abschnitt 3, HALTEN), READY melden
+       (Readiness BASE-040_INDEX 5h)
   STOP (SIGTERM):
     letzter Buchungslauf (best effort). Wird das Interface danach entfernt,
     sichert dessen PreDown-Hook die Zaehler im Spool.
@@ -334,6 +361,8 @@ ZWECK:
     vpn-policy-apply meldet TEMPFAIL -> erneuter Anstoss im naechsten
                                   Buchungslauf, hoechstens einmal je Lauf
                                   und Connection (kein Sturm)
+    Aufruf ueber der Zeitgrenze -> hart beendet, WG_APPLY_TIMEOUT; weiter
+                                  wie nach TEMPFAIL (neu in v1.4)
     Uhr springt rueckwaerts    -> Handshake-Alter negativ: als 0 behandeln,
                                   Ereignis WG_CLOCK_ANOMALY; Zeitbasis:
                                   BASE-060
