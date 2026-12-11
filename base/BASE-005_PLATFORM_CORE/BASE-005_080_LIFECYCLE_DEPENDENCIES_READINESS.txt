@@ -49,9 +49,11 @@ KERNPUNKT:
      DB-User koennen sich verbinden.
 
   C) Plattform-Start (vpn-platform-start)
-     Bereit wenn: PRUEFEN bestanden, der Stand gleicht dem Soll, und
-     die Units mit Start PLATTFORM sind gestartet (status-start.json
-     meldet OK). Sonst meldet er SCHEMA_MISMATCH (Abschnitt 3).
+     Bereit wenn: die Zeit ist synchronisiert oder von Hand bestaetigt,
+     PRUEFEN bestanden, der Stand gleicht dem Soll, und die Units mit
+     Start PLATTFORM sind gestartet (status-start.json meldet OK).
+     Sonst meldet er PLATFORM_TIME_UNCONFIRMED bzw. SCHEMA_MISMATCH
+     (Abschnitt 3).
 
   D) AAA (FreeRADIUS)
      Bereit wenn: Prozess laeuft UND DB-Verbindung etabliert.
@@ -114,7 +116,27 @@ KERNPUNKT:
   PHASE 4  DIENSTE OHNE DATENBANK
     - unbound, AdGuardHome, Zeitdienst, openresty
   PHASE 5  START DER PLATTFORM (vpn-platform-start.service; Requires= und
-           After= nftables.service, After= mariadb.service)
+           After= nftables.service, After= mariadb.service;
+           Type=simple mit RemainAfterExit=yes: Das Warten in S-0 und
+           die Wiederholung halten den Boot nicht auf, und die Units,
+           die der Start selbst startet, warten nicht auf ihn)
+    S-0  Zeit (BASE-070 ANF-SC-14 c): Der Start wartet, bis die
+         Zeitbasis die Systemzeit als synchronisiert meldet (Signal von
+         BASE-060). Jede Sitzung beginnt ueber FreeRADIUS (L2TP) oder
+         ueber die Peers, die vpn-wg-controller eintraegt (WireGuard);
+         beide startet erst S-4. So beginnt keine Sitzung vor einer
+         grossen Zeitkorrektur beim Systemstart. ANF-SC-14 c ist damit
+         fuer die Anmeldedienste woertlich erfuellt, fuer die
+         Tunnel-Daemons dem Zweck nach: Sie laufen ab Phase 3 ohne
+         Anmeldung bzw. ohne Peers und haengen bewusst nur am Regelwerk
+         (Abschnitt 3a). Fehlt das Signal nach einer Wartezeit
+         (Vorschlag 5 min): Meldung PLATFORM_TIME_UNCONFIRMED (ALERT);
+         der Start wartet weiter. root kann die Zeit von Hand bestaetigen
+         (vpn-platform-start --zeit-bestaetigt, mit Grund; Eintrag im
+         Systemprotokoll und in status-start.json); dann setzt der Start
+         mit S-1 fort. Ein spaeterer Start in derselben Laufzeit des
+         Systems (nach einem Ausfall der Datenbank oder dem Erneuern)
+         findet das Signal vor; S-0 haelt ihn nicht auf.
     S-1  Sperre der Datenbank nehmen (BASE-000_010 SS-3 a; haelt sie ein
          anderer, hoechstens eine Wartezeit, sonst Ende mit Meldung).
     S-2  system_schema sperren, falls offen (BASE-000_010 Abschnitt 2.4).
@@ -142,6 +164,8 @@ KERNPUNKT:
     - Ist die Datenbank beim Start nicht erreichbar, bleibt der Zustand
       VERSIEGELT: WireGuard ohne Peers, L2TP ohne Anmeldung (FreeRADIUS
       laeuft nicht), Notzugang und Verwaltung ueber lo verfuegbar.
+    - Vor synchronisierter oder von Hand bestaetigter Zeit beginnt
+      keine Sitzung (S-0).
 
 ================================================================================
 3a) BOOT-FIREWALL: EARLY-LOAD UND ORDERING/GATING-VERTRAG (F-001)
