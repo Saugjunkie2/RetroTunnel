@@ -2,7 +2,7 @@
 BASE-020 - L2TP/IPsec: FREERADIUS-REALISIERUNG
 ================================================================================
 DATEI: BASE-020_030_L2TP_IPSEC_RADIUS.txt
-VERSION: v1.3
+VERSION: v1.4
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
         Abschnitt 6)
@@ -222,8 +222,9 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
         AR-1 bis AR-7 in radacct schreiben (BASE-020_050 Abschnitt 3);
         Fehler nach den Fehlerklassen in BASE-020_050 Abschnitt 4.
     M6  War es eine Start-Meldung mit Class: Freigabe der Sperre (unten).
-    M7  Die Stelle hinter dem Eintrag dauerhaft vermerken; er ist
-        erledigt (FORTSCHRITT, BASE-020_050 Abschnitt 4).
+    M7  Die Stelle hinter dem Eintrag dauerhaft vermerken (nach jedem
+        Eintrag oder gesammelt; FORTSCHRITT, BASE-020_050 Abschnitt 4);
+        er ist erledigt.
   Im Regelbetrieb liegt zwischen Annahme und Zeile weniger als eine
   Sekunde.
 
@@ -256,9 +257,11 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
 5) POSTAUTH (radpostauth)
 ================================================================================
 
-  JEDER Zugangsversuch (ACCEPT und REJECT) erzeugt eine Zeile; die
-  Standardabfrage wird ERSETZT (BF-0124 Fund 18: sie schreibt den
-  Pakettyp statt des Grundes und nennt die Spalte pass):
+  JEDER Zugangsversuch mit einer Entscheidung der Ablaufsprache (ACCEPT
+  und REJECT; nicht die Ablehnung an der letzten Zeitgrenze, RM-1)
+  erzeugt eine Zeile; die Standardabfrage wird ERSETZT (BF-0124 Fund
+  18: sie schreibt den Pakettyp statt des Grundes und nennt die Spalte
+  pass):
     username          der gesendete Name, wenn er A1 bestanden hat;
                       sonst der Platzhalter '-' (Abschnitt 2, A1)
     reply             der Grund (genau ein Code aus BASE-020_070) bei
@@ -336,21 +339,24 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
   ohne Zusage nach Ablauf (T-AAA-65).
 
   START OHNE DATENBANK (v1.2; F-G016-07): Die Startpruefung
-  (ExecStartPre; BASE-020_INDEX Abschnitt 5 n) unterscheidet:
+  (ExecCondition; BASE-020_INDEX Abschnitt 5 n) unterscheidet:
     Stand gleich dem Soll              Start
     Stand bestimmt und ungleich, oder  KEIN Start (SCHEMA_MISMATCH;
-    eine Migration laeuft              Exit 78, keine Wiederholung)
+    UNBESTIMMT nach BASE-000_010 SS-2  Exit 78: Start uebersprungen,
+    (RUNNING, FAILED, Luecke, Marke    kein neuer Versuch)
+    Version 0)
     Datenbank nicht erreichbar,        Start im PUFFERBETRIEB:
-    antwortet nicht binnen 10 s,       Anmeldungen enden mit
-    Zugang abgelehnt oder Stand        R_AUTH_BACKEND_SQL_DOWN,
-    nicht lesbar                       Abrechnung geht in den Puffer,
+    antwortet nicht binnen 3 s,        Anmeldungen enden mit
+    Zugang abgelehnt oder das Buch     R_AUTH_BACKEND_SQL_DOWN,
+    nicht lesbar (Lesefehler)          Abrechnung geht in den Puffer,
                                        der Pufferleser wartet
                                        (Fehlerklasse wiederholbar)
   (Exit-Codes und Meldungen: BASE-020_INDEX Abschnitt 5 n; neu gefasst in
-  v1.3, F-G017-03.) Voraussetzung: FreeRADIUS startet ohne Verbindung zur
-  Datenbank und verbindet beim ersten Zugriff (Abschnitt 8 h; E-AAA-11).
-  So nimmt ein Dienst, der waehrend einer Datenbankstoerung neu startet
-  (Absturz, Neustart von Hand), weiter Abrechnungsmeldungen an. Die
+  v1.3 und v1.4, F-G017-03, F-G018-01, -08; E-AAA-12.) Voraussetzung:
+  FreeRADIUS startet ohne Verbindung zur Datenbank und verbindet beim
+  ersten Zugriff (Abschnitt 8 h; E-AAA-11). So nimmt ein Dienst, der
+  waehrend einer Datenbankstoerung neu startet (Absturz, Neustart von
+  Hand), weiter Abrechnungsmeldungen an. Die
   Pruefung je Anfrage (A3, AR-7) bleibt: Ist die Datenbank zurueck, aber
   im falschen Stand, wird nichts geschrieben. Beim Start der Plattform
   aendert sich nichts: Sie startet den Dienst erst nach bestandenem
@@ -436,7 +442,7 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
      kein Acct-Interim-Interval und erwartet Zwischenmeldungen in diesem
      Abstand. Bestaetigt: Vorschlag 60.
   g) SOLL-SCHEMA-STAND: eine Zahl in der ausgelieferten Fassung der
-     Konfiguration; dieselbe prueft der Start (ExecStartPre).
+     Konfiguration; dieselbe prueft der Start (ExecCondition).
   h) PARALLELITAET: hoechstens 64 Bearbeiter und 64 Verbindungen zur
      Datenbank (Budget BASE-005_020 Abschnitt 8); Verbindungen
      mit den Sitzungswerten VR-1 bis VR-4 und den Zeitlimits aus
@@ -444,7 +450,8 @@ VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
      beim Start keine Verbindung auf (start = 0) und verbindet bei
      Bedarf; nach einem gescheiterten Verbindungsversuch wartet er
      hoechstens 1 s (retry_delay; E-AAA-11, F-G017-04).
-  i) PROTOKOLL: je Entscheidung eine Zeile ins Journal mit den Feldern
+  i) PROTOKOLL: je Entscheidung der Ablaufsprache (nicht an der letzten
+     Zeitgrenze, RM-1) eine Zeile ins Journal mit den Feldern
      Ergebnis, Grund, Fehlversuch (ja/nein nach BASE-020_070 Abschnitt
      1 - eine feste Zuordnung je Grund), Detail, Name nur nach
      bestandenem A1, Gegenstelle; nie Kennwort, Hash, Challenge oder
