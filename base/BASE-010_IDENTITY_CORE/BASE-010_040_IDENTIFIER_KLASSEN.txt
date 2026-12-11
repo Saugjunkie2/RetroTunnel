@@ -1,120 +1,168 @@
 ================================================================================
-BASE-010 — IDENTIFIER-KLASSEN
+BASE-010 - IDENTIFIER-KLASSEN
 ================================================================================
 DATEI: BASE-010_040_IDENTIFIER_KLASSEN.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Kanonische Definition der 4 Identifier-Klassen im System.
-  Verhindert Verwechslung zwischen Auth-Credentials, Connection-
-  Referenzen, UI-Anzeigenamen und DB-Primaerschluesseln.
+  Kanonische Definition der Identifier-Klassen. Verhindert die
+  Verwechslung von Zugangsdaten, Connection-Referenzen, Anzeigenamen,
+  Claim-Token und Primaerschluesseln.
 
 VORGAENGER: BASE-000_030_IDENTIFIER_KLASSEN.txt (Grundlagen),
-  DISKUSSION_IDENTITY_SCHEMA §3 (Detail-Diskussion)
+  DISKUSSION_IDENTITY_SCHEMA 3 (Detail-Diskussion)
+
+GEMEINSAME REGELN (gelten fuer jede erzeugte Kennung dieser Datei):
+  IK-1  ERZEUGUNG per CSPRNG des Kernels; Alphabet [a-z2-7] (RFC 4648
+        Base32 in Kleinbuchstaben). Keine Ableitung aus Zeit, Zaehler
+        oder id.
+  IK-2  KOLLISION: Die Eindeutigkeit sichert der UNIQUE-Index. Trifft
+        eine neue Kennung auf eine vorhandene, wird neu gezogen,
+        hoechstens dreimal; danach scheitert die Anlage ohne Aenderung
+        (Meldung IDENT_COLLISION). Bei 60 Bit und 10^6 Connections ist
+        schon EINE Kollision unwahrscheinlich (Abschnitt 2).
+  IK-3  VERGLEICH byteweise (BASE-000_010 KO-2): binaere Kollation,
+        keine Umwandlung in Abfragen (KO-3). -> INV-96
 
 ================================================================================
-1) CREDENTIAL (Auth-Material, tunnelspezifisch)
+1) CREDENTIAL (Zugangsdaten, tunnelspezifisch)
 ================================================================================
 
   L2TP_IPSEC:
-    subaccount_login + subaccount_nt_hash
+    subaccount_login + subaccount_nt_hash (+ subaccount_password_enc)
     Tabelle: vpn_connection_l2tp_ipsec_auth
-    RADIUS liest. Format: vpn_[a-z2-7]{16}
+    Der AAA-Dienst liest Anmeldename und NT-Hash. Format des Namens:
+    vpn_[a-z2-7]{16}
 
   WIREGUARD:
-    wg_public_key + wg_preshared_key
+    wg_public_key + wg_preshared_key_enc; Client-PrivateKey nur im
+    verschluesselten Profil (BASE-040_040)
     Tabelle: wg_connection_auth
-    RADIUS sieht NIE.
+    Der AAA-Dienst sieht sie NIE.
 
   GLOBAL:
-    ipsec_psk (Datei, nicht DB — BASE-005_060)
+    IPsec-PSK (Datei, nicht in der Datenbank - BASE-005_060)
 
 ================================================================================
-2) CONNECTION-REFERENZ (tunnelneutral, generiert)
+2) CONNECTION-REFERENZ (tunnelneutral, erzeugt)
 ================================================================================
 
   Feld: vpn_connections.connection_ref
-  Format: con_[a-z2-7]{12}
-  Beispiel: con_a3bk7qm2wxyz
+  Format: con_[a-z2-7]{12}         Beispiel: con_a3bk7qm2wxyz
 
   EIGENSCHAFTEN:
-  - Server-generiert (SYSTEM, bei Provisioning)
-  - Immutable nach INSERT
-  - UNIQUE (DB-Constraint)
-  - Tunnelneutral (gleich fuer L2TP_IPSEC und WIREGUARD)
-  - Supporttauglich (kurz genug fuer Tickets, lang genug fuer
+  - vom Server erzeugt (Anlage; IK-1, IK-2)
+  - unveraenderlich nach der Anlage
+  - UNIQUE (Datenbank)
+  - tunnelneutral (gleich fuer L2TP_IPSEC und WIREGUARD)
+  - supporttauglich (kurz genug fuer Tickets, lang genug fuer
     Eindeutigkeit)
-  - KEIN Auth-Credential (darf nicht fuer Login verwendet werden)
+  - KEIN Zugangsdatum (nie fuer eine Anmeldung verwendbar)
 
   WARUM con_ UND NICHT vpn_ ODER cx_:
-  - con_ ist lesbarer als cx_ (sofort verstaendlich)
-  - con_ verwechselt sich nicht mit vpn_[a-z2-7]{16}
-    (Legacy-Login-Format), weder im Laengen- noch im Prefix-Muster
-  - vpn_ waere doppeldeutig (Login vs Referenz)
+  - con_ ist sofort verstaendlich
+  - con_ verwechselt sich nicht mit vpn_[a-z2-7]{16} (Anmeldename),
+    weder im Praefix noch in der Laenge
+  - vpn_ waere doppeldeutig (Anmeldung oder Referenz)
 
   WARUM 12 ZEICHEN (NICHT 8):
-  - 8 Zeichen = 40 Bit Entropie → Birthday-Collision bei 100k
-    Connections ~0,45%: zu riskant fuer einen Dauer-Identifier.
-  - 12 Zeichen = 60 Bit Entropie → Birthday-Collision bei 1M
-    Connections ~4,3e-7: praktisch ausgeschlossen.
-  - 16 waere fuer Support/UI unnoetig lang.
+  - 8 Zeichen = 40 Bit: Kollision schon bei 10^5 Connections mit etwa
+    0,45 % Wahrscheinlichkeit - zu riskant fuer eine Dauerkennung.
+  - 12 Zeichen = 60 Bit: bei 10^6 Connections etwa 4,3e-7.
+  - 16 waere fuer Support und Anzeige unnoetig lang.
 
 ================================================================================
 3) WG_CONNECTION_NAME (deterministisch aus connection_ref)
 ================================================================================
 
   Feld: wg_connection_auth.wg_connection_name
-  Ableitung: wg_ + connection_ref Payload (12 Zeichen)
-  Beispiel: connection_ref = con_a3bk7qm2wxyz
-            wg_connection_name = wg_a3bk7qm2wxyz
+  Ableitung: "wg_" + die 12 Zeichen nach "con_"
+  Beispiel: con_a3bk7qm2wxyz -> wg_a3bk7qm2wxyz
 
-  WARUM DETERMINISTISCH (NICHT zweite Zufalls-ID):
-  - Kein zweiter unabhaengiger Zufallsraum
-  - Kein Drift zwischen zwei verschiedenen Random-Namen
-  - Supporttauglich: Aus connection_ref kann man sofort
-    wg_connection_name ableiten (und umgekehrt)
+  WARUM DETERMINISTISCH (nicht ein zweiter Zufallswert):
+  - kein zweiter Zufallsraum, keine Abweichung zwischen zwei Namen
+  - Support leitet den Namen sofort aus connection_ref ab (und
+    umgekehrt)
 
-  HIERARCHIE (Identitaets-Rangfolge, MUST):
-  1. Technische Peer-Identitaet = wg_public_key
-  2. Panelweiter Fallback = connection_ref
-  3. Tunnelspezifischer Hilfsname = wg_connection_name
-  wg_connection_name darf NICHT wichtiger werden als wg_public_key.
-  Es ist ein Profil-/Export-/Panel-Name, keine Primaeridentitaet.
+  RANGFOLGE DER IDENTITAET (MUST):
+  1. technische Peer-Identitaet = wg_public_key
+  2. Rueckfall im Panel = connection_ref
+  3. tunnelspezifischer Hilfsname = wg_connection_name
+  wg_connection_name darf NICHT wichtiger werden als wg_public_key. Er
+  ist Profil-, Export- und Panelname (Dateiname beim Herunterladen:
+  <wg_connection_name>.conf, BASE-040_040 PR-06).
 
 ================================================================================
-4) ANZEIGENAME (optional, User-waehlbar)
+4) ANZEIGENAME (optional, vom Kunden waehlbar)
 ================================================================================
 
   Feld: vpn_connections.display_name
-  Typ: VARCHAR(100), NULL erlaubt
-  Zweck: Frei waehlbarer Name im Panel ("Mein PC", "Laptop").
-  Kein Einfluss auf Auth/Policy/IP. Kein UNIQUE.
+  Typ: VARCHAR(100), NULL erlaubt, Freitext (KO-1)
+  Zweck: frei waehlbarer Name im Panel ("Mein PC", "Laptop").
+  Kein Einfluss auf Anmeldung, Policy oder Adressen. Nicht eindeutig.
 
-  FALLBACK BEI NULL (ENTSCHIEDEN, OFFEN-ID-03):
-  connection_ref ist der EINZIGE Fallback — fuer beide Tunneltypen.
-  Keine tunnelspezifischen Fallbacks.
-  Panel-Logik: display_name ?? connection_ref
+  RUECKFALL BEI NULL (ENTSCHIEDEN; in v1.0 als "OFFEN-ID-03"
+  bezeichnet, BF-0124 Fund 15): connection_ref ist der EINZIGE
+  Rueckfall - fuer beide Tunneltypen. Keine tunnelspezifischen
+  Rueckfaelle. Anzeige: display_name, sonst connection_ref.
 
 ================================================================================
-5) PRIMAERSCHLUESSEL (DB-intern)
+5) PRIMAERSCHLUESSEL (intern)
 ================================================================================
 
   vpn_connections.id (BIGINT UNSIGNED, AUTO_INCREMENT)
-  Nicht fuer Panel, nicht fuer Support, nicht fuer Logs.
-  Nur fuer DB-interne Joins/FKs.
-  connection_ref ist der externe Identifier.
+  Nicht fuer Panel, Support, Meldungen oder Tickets: Die id verraet
+  Reihenfolge und Anzahl der Anlagen. In Protokolltabellen steht sie
+  nur als Fremdschluessel NEBEN dem Snapshot connection_ref
+  (BASE-010_060). Kryptographisch bindet die AAD der verschluesselten
+  Spalten und Profile an sie (BASE-005_060 K-3; BASE-040_040).
+  connection_ref ist die Kennung nach aussen.
 
 ================================================================================
-6) ZUSAMMENFASSUNG: Prefix-Systematik
+6) ZUSAMMENFASSUNG: Praefix-Systematik
 ================================================================================
 
-  Prefix    Kontext           Beispiel              Laenge
-  ───────── ───────────────── ───────────────────── ──────
-  vpn_      L2TP/IPsec Login  vpn_a3bk7qm2wxyz1234  20 (4+16)
-  con_      Connection-Ref    con_a3bk7qm2wxyz       16 (4+12)
-  wg_       WG Profilname     wg_a3bk7qm2wxyz        15 (3+12)
+  Praefix  Kontext            Beispiel                     Laenge
+  -------- ------------------ ---------------------------- ------
+  vpn_     L2TP/IPsec-Login   vpn_a3bk7qm2wxyz1234         20 (4+16)
+  con_     Connection-Ref     con_a3bk7qm2wxyz             16 (4+12)
+  wg_      WG-Profilname      wg_a3bk7qm2wxyz              15 (3+12)
+  (keins)  Claim-Token        26 Zeichen [a-z2-7]          26
 
-  Keine Verwechslungsgefahr: Unterschiedliche Prefixe UND
-  unterschiedliche Laengen. Support kann am Prefix sofort
-  erkennen was es ist.
+  Keine Verwechslung: verschiedene Praefixe UND Laengen. Support
+  erkennt am Praefix, was es ist.
+
+================================================================================
+7) CLAIM-TOKEN (neu in v1.1; BASE-000 ANF-SQL-01 e)
+================================================================================
+
+  ZWECK: Ein Token weist bei Weg A (Anlage ohne Kunden) nach, dass der
+  Einloesende die Connection uebernehmen darf (T-01).
+
+  CT-1  ERZEUGUNG: 26 Zeichen aus [a-z2-7] per CSPRNG = 130 Bit. Der
+        Wert entsteht im Speicher des Anlage-Werkzeugs.
+  CT-2  GESPEICHERT wird NUR SHA-256 des Tokens als BINARY(32) in
+        vpn_connections.claim_token_hash (UNIQUE). Bei 130 Bit Zufall
+        ist der Hash kein Geheimnis im Sinne von BASE-000_010 ZG-4;
+        eine Pruefung durch Gleichheit ueber die Eindeutigkeit ist
+        zulaessig.
+  CT-3  DER KLARTEXT erscheint genau einmal: in der Zustellung an den
+        Besteller (E-Mail, BASE-110) bzw. bei der Anlage in der Ausgabe
+        an die Verwaltung. Er steht nie in der Datenbank, in
+        Protokollen, Meldungen oder Kommandozeilen.
+  CT-4  EINLOESEN: Das Werkzeug des Claims bildet SHA-256 der Eingabe
+        und sucht die Zeile ueber claim_token_hash (byteweise
+        Gleichheit). Kein Vergleich von Klartext, kein LIKE.
+  CT-5  VERBRAUCH: Mit dem Claim wird claim_token_hash NULL (INV-72).
+        Ein verlorenes Token ersetzt die Verwaltung durch ein neues
+        (Handlung H-4, BASE-010_070 Abschnitt 3b), solange die
+        Connection ohne Kunden und nicht gesperrt ist.
+  -> INV-107
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
 ================================================================================

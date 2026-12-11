@@ -1,155 +1,229 @@
 ================================================================================
-BASE-010 — AUTH SPLIT (L2TP/IPsec + WireGuard Kindtabellen)
+BASE-010 - AUTH SPLIT (L2TP/IPsec + WireGuard Kindtabellen)
 ================================================================================
 DATEI: BASE-010_030_AUTH_SPLIT.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Auth-Credentials leben in separaten Kindtabellen, NICHT auf
-  vpn_connections. Physische Trennung = GRANT-Trennung = Sicherheitszonen.
+  Zugangsdaten leben in eigenen Kindtabellen, NICHT auf
+  vpn_connections. Getrennte Tabellen = getrennte Rechte =
+  Sicherheitszonen.
 
-ARCHITEKTUR-ENTSCHEIDUNG (3 Parteien konvergiert, 2026-04-15):
-  Marco + Claude + ChatGPT: Shared Base + getrennte Auth-Kindtabellen.
-  NICHT: eine breite Mischtabelle mit NULL-Feldern.
-  NICHT: zwei komplett getrennte Haupttabellen.
+ARCHITEKTUR-ENTSCHEIDUNG (drei Parteien, 2026-04-15):
+  Gemeinsame Basis + getrennte Auth-Kindtabellen. NICHT eine breite
+  Mischtabelle mit NULL-Feldern; NICHT zwei getrennte Haupttabellen.
 
 BEGRUENDUNG:
-  a) Sicherheitszonen: vpn_connection_l2tp_ipsec_auth lebt in vpn_-Zone
-     (RADIUS darf lesen). wg_connection_auth lebt in wg_-Zone
-     (RADIUS darf NICHT lesen). Physische Trennung = GRANT-Trennung.
-  b) RADIUS-Flooding-Schutz: AWG-Keys in vpn_*-Zone wuerden RADIUS
-     ermoeglichen fuer jede Connection einen DB-Lookup + Hash-Vergleich
-     zu machen. Mit wg_-Zone sieht RADIUS diese Daten physisch nicht.
-  c) Semantische Klarheit: L2TP_IPSEC hat 2 Auth-Felder (login + hash).
-     WIREGUARD hat 3 Auth-Felder (pubkey + psk + name).
-  d) Kein NULL-Muell: Jede Tabelle hat nur die Felder die sie braucht.
+  a) Sicherheitszonen: vpn_connection_l2tp_ipsec_auth liegt in der Zone
+     vpn_ (der AAA-Dienst darf lesen), wg_connection_auth in der Zone
+     wg_ (der AAA-Dienst darf NICHT lesen).
+  b) Schutz vor Abfragen in Menge: Laegen WireGuard-Schluessel in der
+     Zone vpn_, koennte der AAA-Dienst fuer jede Connection suchen und
+     vergleichen. In der Zone wg_ sieht er sie nicht.
+  c) Klarheit: L2TP_IPSEC und WIREGUARD haben verschiedene Felder.
+  d) Keine NULL-Felder, die eine Tabelle nicht braucht.
 
 ================================================================================
 1) SCHEMA: vpn_connection_l2tp_ipsec_auth
 ================================================================================
 
-  Tabelle fuer L2TP/IPsec-spezifische Auth-Daten.
-  RADIUS darf diese Tabelle lesen (vpn_-Zone GRANT).
+  Feld                    Typ              Constraint         Beschreibung
+  ----------------------- ---------------- ------------------ --------------
+  id                      BIGINT UNSIGNED  PK AUTO_INCREMENT
+  vpn_connection_id       BIGINT UNSIGNED  NOT NULL, UNIQUE,  1:0..1 zu
+                                           FK -> vpn_connec-  vpn_connections
+                                           tions.id ON DELETE
+                                           CASCADE
+  subaccount_login        VARCHAR(20)      NOT NULL, UNIQUE,  Anmeldename
+                                           ascii_bin, CHECK   vpn_[a-z2-7]{16};
+                                           Format             unveraenderlich
+                                                              (AS-03, AS-05)
+  subaccount_nt_hash      VARCHAR(255)     NOT NULL           RADIUS-Auth-
+                                                              Artefakt fuer
+                                                              MSCHAPv2; Format
+                                                              BASE-020; kein
+                                                              Klartext; nie
+                                                              angezeigt
+  subaccount_password_enc VARBINARY(160)   NOT NULL           Kennwort, AEAD
+                                                              unter der CEK
+                                                              (AS-07)
+  credential_version      INT UNSIGNED     NOT NULL DEFAULT 1 +1 bei jedem
+                                                              Kennwortwechsel
+                                                              (AS-09)
+  created_at              TIMESTAMP        NOT NULL
+  rotated_at              TIMESTAMP        NULL               letzter Wechsel;
+                                                              NULL = nie
 
-  Feld                  Typ             Constraint          Beschreibung
-  ───────────────────── ─────────────── ─────────────────── ────────────────────
-  id                    BIGINT UNSIGNED PK AUTO_INCREMENT   Primaerschluessel
-  vpn_connection_id     BIGINT UNSIGNED FK, UNIQUE          1:1 zu vpn_connections
-  subaccount_login      VARCHAR(64)     UNIQUE, NOT NULL    PPP/RADIUS Username
+  HINWEIS EIGENER PK: Beide Auth-Kindtabellen haben ein eigenes id statt
+  vpn_connection_id als Primaerschluessel (Konvention, Flexibilitaet der
+  Migration). vpn_connection_id ist UNIQUE. [BF-0124 Fund 15: Der
+  Hinweis stand in v1.0 mitten in der Feldtabelle.]
 
-  HINWEIS EIGENER PK: Beide Auth-Kindtabellen haben ein eigenes id
-  (AUTO_INCREMENT) statt vpn_connection_id als PK. Das ist eine
-  bewusste Entscheidung: MariaDB-Konvention fuer ORM-Kompatibilitaet
-  und Migrations-Flexibilitaet. vpn_connection_id ist UNIQUE (1:1),
-  aber nicht PK.
-                                                            Format: vpn_[a-z2-7]{16}
-                                                            Server-generiert, immutable.
-                                                            Nicht enumerierbar.
-  subaccount_nt_hash    VARCHAR(255)    NOT NULL            MSCHAPv2 NT-Hash.
-                                                            Kein Klartext-SoT.
-  created_at            TIMESTAMP       NOT NULL            Erstellungszeitpunkt
-  rotated_at            TIMESTAMP       NULL                Letzte Credential-Rotation
-                                                            NULL = nie rotiert
+  ZUORDNUNG 1:0..1: Eine Connection hat ihre Auth-Zeile von der Anlage
+  bis zum Widerruf (AS-01); Tombstone und T-10 loeschen sie (BASE-010_070
+  Abschnitt 5).
 
-  Indices:
-    UNIQUE(vpn_connection_id)
-    UNIQUE(subaccount_login)
+  QUELLE DER WAHRHEIT: Diese Tabelle ist die Quelle fuer die L2TP/IPsec-
+  Anmeldung. radcheck/radreply sind keine Quelle. Wie der AAA-Dienst die
+  Daten liest: BASE-020.
 
-  SoT-REGEL:
-  - Diese Tabelle ist die kanonische Quelle fuer L2TP/IPsec Auth.
-  - radcheck/radreply sind NICHT Truth-Quelle (abgeleitet/materialisiert).
-  - Sync-Mechanik (wie RADIUS die Daten bekommt) → BASE-020_AAA_CORE.
+  VERGLEICH: subaccount_login byteweise (binaere Kollation), eindeutig in
+  dieser Vergleichsweise. Ein gesendeter Name, der dem Format nicht
+  Zeichen fuer Zeichen entspricht, wird vor der Suche abgewiesen
+  (BASE-070 ANF-SC-16; BASE-020).
 
 ================================================================================
 2) SCHEMA: wg_connection_auth
 ================================================================================
 
-  Tabelle fuer WireGuard-spezifische Auth/Profil-Daten.
-  RADIUS darf diese Tabelle NICHT lesen (wg_-Zone, kein GRANT).
+  Feld                  Typ              Constraint          Beschreibung
+  --------------------- ---------------- ------------------- --------------
+  id                    BIGINT UNSIGNED  PK AUTO_INCREMENT
+  vpn_connection_id     BIGINT UNSIGNED  NOT NULL, UNIQUE,   1:0..1 zu
+                                         FK ON DELETE        vpn_connections
+                                         CASCADE
+  wg_public_key         VARCHAR(44)      NOT NULL, UNIQUE,   Client-
+                                         ascii_bin           PublicKey
+                                                             (Base64);
+                                                             technische
+                                                             Peer-Identitaet
+  wg_preshared_key_enc  VARBINARY(160)   NOT NULL            PresharedKey,
+                                                             AEAD unter der
+                                                             CEK; Pflicht je
+                                                             Peer (BASE-040
+                                                             DEC-WT-11)
+  wg_connection_name    VARCHAR(15)      NOT NULL, UNIQUE,   wg_ + Payload
+                                         ascii_bin           von
+                                                             connection_ref
+                                                             (AS-06)
+  profile_due_since     TIMESTAMP        NULL                Vermerk "Profil
+                                                             faellig" (AS-10)
+  created_at            TIMESTAMP        NOT NULL
+  rotated_at            TIMESTAMP        NULL                letzte Rotation;
+                                                             NULL = nie
 
-  Feld                  Typ             Constraint          Beschreibung
-  ───────────────────── ─────────────── ─────────────────── ────────────────────
-  id                    BIGINT UNSIGNED PK AUTO_INCREMENT   Primaerschluessel
-  vpn_connection_id     BIGINT UNSIGNED FK, UNIQUE          1:1 zu vpn_connections
-  wg_public_key         VARCHAR(64)     UNIQUE, NOT NULL    WireGuard PublicKey
-                                                            Technische Peer-Identitaet.
-  wg_preshared_key      VARCHAR(64)     NULL                WireGuard PresharedKey
-                                                            Optional (Extra-Layer).
-  wg_connection_name    VARCHAR(20)     UNIQUE, NOT NULL    Generierter Profilname.
-                                                            Deterministisch aus
-                                                            connection_ref abgeleitet:
-                                                            wg_ + gleicher Payload.
-                                                            Siehe BASE-010_040 §3.
-                                                            NICHT die technische
-                                                            Peer-Identitaet (das ist
-                                                            wg_public_key).
-  created_at            TIMESTAMP       NOT NULL            Erstellungszeitpunkt
-  rotated_at            TIMESTAMP       NULL                Letzte Credential-Rotation
-                                                            NULL = nie rotiert
-
-  Indices:
-    UNIQUE(vpn_connection_id)
-    UNIQUE(wg_public_key)
-    UNIQUE(wg_connection_name)
-
-================================================================================
-3) AUTH-SPLIT INVARIANTE (MUST)
-================================================================================
-
-  AS-01  Fuer jede Row in vpn_connections MUSS gelten:
-         tunnel_type='L2TP_IPSEC'
-           → GENAU EINE Row in vpn_connection_l2tp_ipsec_auth
-           → KEINE Row in wg_connection_auth
-         tunnel_type='WIREGUARD'
-           → GENAU EINE Row in wg_connection_auth
-           → KEINE Row in vpn_connection_l2tp_ipsec_auth
-
-  AS-02  Auth-Kindtabelle wird ATOMAR mit vpn_connections erstellt
-         (eine Transaktion). Kein Halbzustand (Connection ohne Auth).
-         SYSTEM schreibt (Provisioning-Job).
-
-  AS-03  subaccount_login ist immutable nach Erstellung (INV-45).
-  AS-04  wg_public_key kann durch User-Aktion rotiert werden
-         (neue Config generieren, Panel-Passwort als Bestaetigung).
-         SYSTEM generiert neues Keypair und aktualisiert die Row.
-         Alte Config wird ungueltig. Neue wird per Email zugesandt
-         (passwortgeschuetzte ZIP). Siehe Entwurf Panel-Credential.
-  AS-05  subaccount_login Format: vpn_[a-z2-7]{16} (Legacy-Kanon).
-  AS-06  wg_connection_name ist deterministisch aus connection_ref
-         abgeleitet: wg_ + connection_ref Payload (12 Zeichen).
+  ENTFALLEN: wg_preshared_key VARCHAR(64) (Klartext). Ersetzt durch
+  wg_preshared_key_enc (BASE-040_040 Abschnitt 1; ANF-WT-11; ANF-SQL-01
+  g). Der Client-PrivateKey steht NIE in der Datenbank, nur im
+  verschluesselten Profil (BASE-040_040 Abschnitt 4).
 
 ================================================================================
-4) GRANT-TRENNUNG (DB-Level Enforcement)
+3) AUTH-SPLIT INVARIANTEN (MUST)
 ================================================================================
 
-  DB-User         vpn_connection_l2tp_ipsec_auth   wg_connection_auth
-  ─────────────── ──────────────────────────────── ───────────────────
-  radius_user     SELECT (lesen, Auth-Pruefung)    KEIN ZUGRIFF
-  system_user     SELECT, INSERT, UPDATE, DELETE   SELECT, INSERT,
-                                                   UPDATE, DELETE
-  webpanel_user   SELECT (read-only Anzeige)       SELECT (read-only)
+  AS-01  Fuer jede NICHT widerrufene Zeile in vpn_connections gilt:
+         tunnel_type='L2TP_IPSEC' -> GENAU EINE Zeile in
+         vpn_connection_l2tp_ipsec_auth, KEINE in wg_connection_auth;
+         tunnel_type='WIREGUARD' -> GENAU EINE Zeile in
+         wg_connection_auth, KEINE in vpn_connection_l2tp_ipsec_auth.
+         Eine widerrufene Connection hat KEINE Auth-Zeile mehr, sobald
+         der Widerruf mit Tombstone oder T-10 geschah (INV-81 c).
+         -> INV-42, INV-43
+  AS-02  Die Auth-Zeile entsteht ATOMAR mit der Connection (eine
+         Transaktion); ein WireGuard-Profil wird VOR dem Commit
+         verschluesselt abgelegt (BASE-040_040 Abschnitt 2). -> INV-44
+  AS-03  subaccount_login ist unveraenderlich. -> INV-45
+  AS-04  wg_public_key wird nur durch die Rotation ersetzt (BASE-040_040
+         Abschnitt 5.2: neues Schluesselpaar UND neuer PresharedKey in
+         EINER Transaktion; Ausloeser: der Kunde mit Bestaetigung durch
+         sein Panel-Kennwort, die Verwaltung, ein Sicherheitsvorfall).
+         -> INV-46
+  AS-05  subaccount_login hat das Format vpn_[a-z2-7]{16} (Altkanon),
+         erzeugt per CSPRNG. -> INV-45
+  AS-06  wg_connection_name = "wg_" + die 12 Zeichen nach "con_" in
+         connection_ref. -> INV-47
+  AS-07  KEIN KENNWORT UND KEIN SCHLUESSEL IM KLARTEXT: Das L2TP-
+         Kennwort steht nur in zwei Formen in der Datenbank - als
+         NT-Hash fuer den AAA-Dienst und als subaccount_password_enc
+         (AEAD unter der CEK, Bindung der AAD an vpn_connection_id;
+         BASE-005_060 Abschnitt 6). Der PresharedKey steht nur als
+         wg_preshared_key_enc. Kein Klartext in Spalten, Protokollen,
+         Meldungen, Kommandozeilen oder Sicherungen. -> INV-98
+  AS-08  DAS L2TP-KENNWORT ERZEUGT DER SERVER: zufaellig per CSPRNG,
+         stark (mindestens 24 Zeichen aus [A-Za-z0-9], also mehr als
+         140 Bit), je Connection verschieden. Kein vom Kunden gewaehltes
+         Kennwort. -> INV-99
+  AS-09  credential_version steigt bei jedem Kennwortwechsel um 1, in
+         DERSELBEN Transaktion, die das Kennwort schreibt (BASE-070
+         ANF-SC-01 f; BASE-070_030 P5 b). -> INV-99
+  AS-10  profile_due_since setzen Rotation (Schritt K4), Rollenwechsel
+         und Adress-Reparatur in IHRER Transaktion; der Zustellweg
+         (BASE-110) loescht ihn nach der Zustellung. Zugestellt wird
+         erst, wenn fuer die Connection kein Auftrag in
+         vpn_policy_outbox mehr offen ist (BASE-040_040 Abschnitt 6).
+         -> INV-100
+  AS-11  SCHREIBEN OHNE LESEN: Anlage und Wechsel schreiben die
+         verschluesselten Spalten, ohne sie zu lesen; das Konto system
+         hat an ihnen kein Leserecht (BASE-000 ANF-SQL-08 a;
+         BASE-010_080 Abschnitt 9). -> INV-95
 
-  Begruendung: RADIUS sieht WireGuard-Auth physisch nicht.
-  Ein Angreifer der RADIUS-DB-Credentials erbeutet, kann keine
-  WireGuard-Keys lesen.
+================================================================================
+4) SPEICHERFORM (Changelog v2.1.13; heute BASE-040 DEC-WT-11)
+================================================================================
 
-  PANEL-READ-PFAD (Marco-Entscheidung 2026-04-18):
-  Das Panel IST die Sicherheitsgrenze (Panel-im-VPN).
-  USER sieht SEINE EIGENEN Credentials vollstaendig:
-  - L2TP: Login-Name (subaccount_login) + Passwort fuer
-    Geraete-Einrichtung, Neuinstallation, Zweitgeraet-Setup
-  - WG: Vollstaendige Config-Datei + QR-Code (inkl. Keys)
-  ADMIN sieht ALLE Credentials ALLER Connections:
-  - Vollzugriff fuer Support, Debugging, Abuse-Pruefung
-  - Alle Login-Daten, Passwoerter, Configs, Keys, QR-Codes
-  - Credential-Status (erstellt, rotiert, wann)
-  Credential-Schutz obliegt dem User. Server ist durch DNS-Zwang
-  gesichert. Panel kann Quell-IP-Vergleich implementieren und
-  bei Verdacht auf Leak warnen (Empfehlung, kein Zwang).
-  Detail Features → MOD-006_PANEL_FEATURES.
-  Technische Umsetzung → BASE-110_WEBSTACK_CORE.
-  Nicht-normative Vorstudie: BASE-110_WEBSTACK_CORE/entwuerfe/
-  panel-zentrale/ENTWURF_PANEL_CREDENTIAL_ZUGRIFF.txt (KR-01).
-  Admin-Dashboard Anforderungen: BASE-110_WEBSTACK_CORE/entwuerfe/
-  admin-dashboard/ENTWURF_ADMIN_DASHBOARD.txt (KR-01).
+  L2TP/IPsec: NT-Hash (AAA) + subaccount_password_enc (Anzeige). Die
+    Anzeige entschluesselt nur der Reveal-Helfer (BASE-110) mit der CEK;
+    nie das Panel selbst.
+  WireGuard: wg_public_key (nicht geheim) + wg_preshared_key_enc. Das
+    Client-Profil mit dem PrivateKey liegt verschluesselt unter
+    /var/lib/retrotunnel/wg-profiles/ (BASE-040_040 Abschnitt 4), nicht
+    in der Datenbank und nie im Klartext auf der Platte.
+    [v2.1.13 nannte das Profil als Klartext-.conf mit Dateirechten; das
+    ist durch DEC-WT-11 ueberholt.]
+  IPsec-PSK: global, Datei, nicht in der Datenbank (BASE-005_060).
+  CEK: BASE-005_060 Abschnitt 6 (Datei, nur root; nie in der Datenbank).
+  BEWUSSTE GRENZE: Wer root auf dem Server oder die CEK hat, kann
+    Zugangsdaten lesen (BASE-040_040 Abschnitt 2). Der NT-Hash ist fuer
+    den AAA-Dienst lesbar (MSCHAPv2 braucht ihn).
+
+================================================================================
+5) SICHTBARKEIT (Changelog v2.1.13: "Reveal-light")
+================================================================================
+
+  USER       sieht SEINE Zugangsdaten vollstaendig: L2TP Anmeldename,
+             Kennwort, globaler PSK; WireGuard Profil, QR-Code. Zur
+             Einrichtung, Neuinstallation, fuer ein Zweitgeraet.
+  ADMIN      sieht fremde Zugangsdaten NUR ueber die ausdrueckliche
+             Aktion "Anzeigen"; jede solche Einsicht erzeugt ein Audit-
+             Ereignis (Akteur, Rolle, Ziel, Zeit) beim Reveal-Helfer
+             (BASE-110). Nie dauerhaft gerendert.
+  MODERATOR  sieht KEINE fremden Zugangsdaten im Klartext; Hilfe ueber
+             Status, Neu-Zustellen, Rotation anstossen.
+  NIEMAND    sieht subaccount_nt_hash (technisches Artefakt).
+  Die Einsicht des Kunden in eigene Daten und in den globalen PSK wird
+  nicht protokolliert. [v1.0 gab ADMIN dauerhaften Vollzugriff; das ist
+  seit v2.1.13 ueberholt.] -> INV-75, INV-80
+
+================================================================================
+6) KENNWORTWECHSEL L2TP (Umbau; BASE-070 ANF-SC-01 f, VB-0021)
+================================================================================
+
+  Ausloeser: der Kunde im Panel (Bestaetigung mit dem Panel-Kennwort)
+  oder die Verwaltung (Klasse C). Ablauf:
+    KW-1  Sperre der Connection mit dem Zweck KEY_ROTATION (BASE-070_030
+          Abschnitt 6); sonst TEMPFAIL ohne Aenderung.
+    KW-2  Neues Kennwort erzeugen (AS-08), NT-Hash bilden und mit der
+          CEK verschluesseln - im Speicher des Werkzeugs.
+    KW-3  EINE Transaktion: subaccount_nt_hash, subaccount_password_enc,
+          credential_version + 1, rotated_at; Lifecycle-Ereignis
+          KEY_ROTATED; Auftrag in vpn_policy_outbox mit spaeterer
+          Faelligkeit (jetzt + vpn_policy_apply_timeout_seconds) - steht
+          schon ein Auftrag, gilt die FRUEHERE Faelligkeit (BASE-080
+          ANF-PA-01 n; BASE-080_050 AB-3). Commit.
+    KW-4  Die Bestaetigung an den Kunden wird VOR dem Schnitt
+          ausgeliefert (Panel, MOD-006).
+    KW-5  Hard-Cut der laufenden Sitzung mit dem Grund AUTH_KEY_ROTATED
+          (BASE-070_040); Sperre freigeben.
+  Abbruch vor KW-3: nichts geaendert. Abbruch nach KW-3: Der Auftrag
+  fuehrt den Schnitt spaetestens zu seiner Faelligkeit aus.
+  WireGuard: Rotation nach BASE-040_040 Abschnitt 5.2 (K1 bis K7).
+
+  Rechte der Konten an diesen Tabellen: BASE-010_080 Abschnitt 9.
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
 ================================================================================

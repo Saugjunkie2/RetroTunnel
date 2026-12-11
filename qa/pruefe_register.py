@@ -94,7 +94,7 @@ ALT_PAKETE = {**{f"M0-{i:02d}": "DONE" for i in range(1, 8)}, **{f"M1-{i:02d}": 
 # Module, die vor dem Auftrag geschrieben wurden und (noch) nicht unter der maschinellen Modulpruefung stehen.
 # BASE-000 steht seit seinem Nachzug (Block M2-000, 2026-12-05) in MODULPRUEFUNG.yaml und gehoert nicht mehr dazu:
 # Faellt es dort heraus, meldet pruefe_module das.
-ALT_MODULE = {"BASE-010", "BASE-020", "BASE-030"}  # BASE-000 seit 2026-12-05, BASE-005 seit 2026-12-11 unter der Modulpruefung
+ALT_MODULE = {"BASE-020", "BASE-030"}  # BASE-000 seit 2026-12-05, BASE-005 und BASE-010 seit 2026-12-11 unter der Modulpruefung
 # Welches Modul die Kennungen eines Praefix DEFINIERT (nur dort wird gezaehlt).
 EIGNER = {"SQL": "BASE-000", "T-SQL": "BASE-000", "PF": "BASE-005", "T-PF": "BASE-005", "INV": "BASE-010",
           "AAA": "BASE-020", "T-AAA": "BASE-020", "LT": "BASE-030", "T-LT": "BASE-030",
@@ -103,7 +103,7 @@ EIGNER = {"SQL": "BASE-000", "T-SQL": "BASE-000", "PF": "BASE-005", "T-PF": "BAS
 # Der im Changelog beschriebene, im Repository nicht vorhandene Stand der Altmodule (Befund BF-0010): je Praefix
 # genau EIN geduldeter Wert, und nur neben dem Vermerk "BF-0010". Jede andere Angabe muss dem Bestand im
 # Repository entsprechen - auch neben dem Vermerk (Nachpruefung vom 2026-11-15, F-NKO-001).
-BESCHRIEBEN = {"INV": 84, "LT": 41, "T-LT": 46}  # PF/T-PF entfallen: BASE-005 seit 2026-12-11 nachgezogen
+BESCHRIEBEN = {"LT": 41, "T-LT": 46}  # PF/T-PF und INV entfallen: BASE-005 und BASE-010 seit 2026-12-11 nachgezogen
 assert all(EIGNER.get(p) in ALT_MODULE for p in BESCHRIEBEN)
 # Dokumente, die Vergangenes festhalten: dort werden Zaehlangaben nicht gegen den heutigen Bestand geprueft.
 ZEITDOKUMENTE = {"REVIEW_TRACKER_HISTORIE.txt"}
@@ -1077,7 +1077,11 @@ class Pruefung:
                 self.err(f"MODUL {name}: Verzeichnis fehlt: {pfad}")
                 continue
             n += 1
-            ip, tp = re.escape(m["inv_praefix"]), re.escape(m["test_praefix"])
+            # test_praefix ist ein Praefix oder eine Liste: BASE-010 fuehrt seine Tests in Kategorien mit je eigenem
+            # Praefix (T-OW, T-SR, ...). Nummerierung und Zaehlbereich im Index gelten dann JE Praefix.
+            tps = m["test_praefix"] if isinstance(m["test_praefix"], list) else [m["test_praefix"]]
+            ip = re.escape(m["inv_praefix"])
+            tp = "(?:" + "|".join(re.escape(p) for p in tps) + ")"
             texte = {}
             for f in sorted(os.listdir(d)):
                 fp = os.path.join(d, f)
@@ -1090,7 +1094,8 @@ class Pruefung:
                 continue
             inv = re.findall(rf"^  ({ip}-\d{{2,3}})  \S", inv_txt, re.M)
             tests = re.findall(rf"^  ({tp}-\d{{2,3}})  \S", test_txt, re.M)
-            for liste, art in ((inv, "Invariante"), (tests, "Test")):
+            gruppen = [(inv, "Invariante")] + [([t for t in tests if t.rsplit("-", 1)[0] == p], "Test") for p in tps]
+            for liste, art in gruppen:
                 for x in sorted(set(liste)):
                     if liste.count(x) > 1:
                         self.err(f"MODUL {name}: {art} {x} mehrfach definiert")
@@ -1131,7 +1136,8 @@ class Pruefung:
                         self.err(f"MODUL {name}: Datei {f} fehlt im Index")
                 for f in set(re.findall(rf"{re.escape(name)}_\w+\.txt", idx)) - set(texte):
                     self.err(f"MODUL {name}: Index nennt nicht existierende Datei {f}")
-                for praef, menge in ((m["inv_praefix"], inv_set), (m["test_praefix"], test_set)):
+                for praef, menge in [(m["inv_praefix"], inv_set)] + [
+                        (p, {t for t in test_set if t.rsplit("-", 1)[0] == p}) for p in tps]:
                     mm = re.search(rf"{re.escape(praef)}-01\.\.{re.escape(praef)}-(\d{{2,3}})", idx)
                     if not mm or int(mm.group(1)) != len(menge):
                         self.err(f"MODUL {name}: Index-Zaehlbereich fuer {praef} passt nicht zu {len(menge)} Definitionen")

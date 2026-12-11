@@ -1,416 +1,519 @@
 ================================================================================
-BASE-010 — CROSS-CUTTING INVARIANTEN
+BASE-010 - CROSS-CUTTING INVARIANTEN
 ================================================================================
 DATEI: BASE-010_090_INVARIANTEN.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Gesammelte Invarianten die ueber mehrere Dateien in BASE-010 gelten.
-  Loest SM_CONNECTION §7 (INV-01..INV-35 + LR-01..LR-03) vollstaendig
-  auf. Ergaenzt um Auth-Split, Write-Path und Identity-Invarianten.
+  Invarianten, die ueber mehrere Dateien dieses Moduls gelten. Loest
+  SM_CONNECTION 7 (INV-01..INV-35, LR-01..LR-03) auf und ergaenzt
+  Auth-Split, Schreibwege, Identitaet, Gruppe D, Rechte und Zulassung.
 
-VORGAENGER: SM_CONNECTION §7, DOMAIN_MODEL Invarianten, B055 Constraints
+VORGAENGER: SM_CONNECTION 7, DOMAIN_MODEL, B055; Changelog v2.0
+  (INV-83, INV-84), v2.1.5 (Abschnitt 24), v2.1.13 (AS-07, AS-08)
 
-NUMMERIERUNG: INV-01..INV-XX fortlaufend, nach Kategorie gruppiert.
-  Lifecycle-Regeln (zeitabhaengig, nicht rein statisch): LR-01..LR-03.
+NUMMERIERUNG: INV-01..INV-109 fortlaufend, nach Kategorie gruppiert;
+  Lebenszyklus-Regeln (zeitabhaengig) LR-01..LR-03. Jede Invariante hat
+  mindestens einen Test in BASE-010_095.
 
-================================================================================
-1) OWNERSHIP-INVARIANTEN
-================================================================================
-
-  INV-01  customer_id IS NOT NULL ↔ claimed_at IS NOT NULL
-          (bidirektionale Konsistenz: Claim setzt BEIDE oder KEINES)
-  INV-02  customer_id darf nach Claim nie wieder NULL werden (monotonic)
-  INV-03  claimed_at darf nach Claim nie wieder NULL werden (monotonic)
-  INV-04  PREPROVISIONED = customer_id IS NULL (abgeleitet, kein Feld)
+DURCHSETZUNG: "Schreibprozedur" heisst: Die Schreibprozeduren
+  (BASE-010_070 Abschnitt 0) pruefen die Bedingung und lehnen sonst ab;
+  andere Konten haben an den betroffenen Spalten kein Schreibrecht
+  (BASE-010_080 Abschnitt 9). "Schema" heisst: Bedingung in der Tabelle
+  (NOT NULL, UNIQUE, CHECK, FK).
 
 ================================================================================
-2) STATUS-REASON KONSISTENZ
+1) OWNERSHIP
 ================================================================================
 
-  INV-05  op_status=ACTIVE → op_reason_code IS NULL
-  INV-06  op_status=RESTRICTED → op_reason_code IS NOT NULL
-  INV-07  op_status=DISABLED → op_reason_code IS NOT NULL
-  INV-08  op_status=RESTRICTED → vpn_reason_registry.allowed_op_status
-          = RESTRICTED (FK-Enforcement)
-  INV-09  op_status=DISABLED → vpn_reason_registry.allowed_op_status
-          = DISABLED (FK-Enforcement)
-  INV-10  Enforcement ueber vpn_reason_registry (FK), nicht ueber
-          String-Prefixe. RESTRICT_/DISABLE_ Prefixe sind Lesbarkeits-
-          konvention, NICHT Enforcement-Logik.
+  INV-01  customer_id IS NOT NULL genau dann, wenn claimed_at IS NOT
+          NULL (der Claim setzt beide oder keines). Schema (CHECK).
+  INV-02  customer_id wird nach dem Claim nie wieder NULL (monoton).
+  INV-03  claimed_at wird nach dem Claim nie wieder NULL (monoton).
+  INV-04  PREPROVISIONED = customer_id IS NULL (abgeleitet, kein Feld).
 
 ================================================================================
-3) TIMESTAMP-KONSISTENZ
+2) STATUS UND GRUND
 ================================================================================
 
-  INV-11  op_status=ACTIVE → restricted_at IS NULL AND disabled_at IS NULL
-  INV-12  op_status=RESTRICTED → restricted_at IS NOT NULL
-          AND disabled_at IS NULL
-  INV-13  op_status=DISABLED → disabled_at IS NOT NULL
-  INV-14  op_status != RESTRICTED → restrict_finalize_at IS NULL
-  INV-15  Reason ohne Auto-Finalisierung → restrict_finalize_at IS NULL
-  INV-16  is_restoreable=false → restore_until IS NULL
-  INV-17  op_status != DISABLED → restore_until IS NULL
+  INV-05  op_status=ACTIVE -> op_reason_code IS NULL. Schema (CHECK).
+  INV-06  op_status=RESTRICTED -> op_reason_code IS NOT NULL.
+  INV-07  op_status=DISABLED -> op_reason_code IS NOT NULL.
+  INV-08  op_status=RESTRICTED -> der Grund hat in vpn_reason_registry
+          allowed_op_status=RESTRICTED. Durchsetzung: Schreibprozedur
+          (ein einspaltiger FK kann den Status nicht vergleichen;
+          BF-0124 Fund 9). Der FK sichert nur, dass es den Code gibt.
+  INV-09  op_status=DISABLED -> der Grund hat allowed_op_status=
+          DISABLED. Durchsetzung wie INV-08.
+  INV-10  Massgeblich ist die Registry (FK und allowed_op_status), nicht
+          ein Praefix des Codes. RESTRICT_/DISABLE_ dienen der
+          Lesbarkeit.
 
 ================================================================================
-4) REVOCATION / QUARANTAENE KONSISTENZ
+3) ZEITPUNKTE
 ================================================================================
 
-  INV-18  revoked_at IS NOT NULL → op_status=DISABLED
-  INV-19  revoked_at IS NOT NULL → restore_until IS NULL
-          (revozierte Connection hat kein Restore-Fenster mehr)
-  INV-20  quarantine_until IS NOT NULL ↔ revoked_at IS NOT NULL
-          (bidirektional: Quarantaene existiert NUR bei Revocation)
-  INV-21  quarantine_until IS NOT NULL → quarantine_until > revoked_at
+  INV-11  op_status=ACTIVE -> restricted_at IS NULL AND disabled_at IS
+          NULL.
+  INV-12  op_status=RESTRICTED -> restricted_at IS NOT NULL AND
+          disabled_at IS NULL.
+  INV-13  op_status=DISABLED -> disabled_at IS NOT NULL AND
+          restricted_at IS NULL.
+  INV-14  op_status != RESTRICTED -> restrict_finalize_at IS NULL.
+  INV-15  RESTRICTED mit einem Grund ohne Auto-Finalisierung ->
+          restrict_finalize_at IS NULL; mit Auto-Finalisierung ->
+          gesetzt nach BASE-010_050 FR-1 (bei Eintritt, Grundwechsel
+          und Claim neu, ab jetzt bzw. claim_deadline).
+  INV-16  Grund mit is_restoreable=0 -> restore_until IS NULL.
+  INV-17  op_status != DISABLED -> restore_until IS NULL.
 
 ================================================================================
-5) REVOCATION-MODE LIFECYCLE-REGELN (zeit-/jobabhaengig)
+4) WIDERRUF UND QUARANTAENE
 ================================================================================
 
-  Diese Regeln werden durch Jobs/Transitionen erzwungen, nicht durch
-  DB-Constraints allein.
-
-  LR-01  revocation_mode=IMMEDIATE + Eintritt in DISABLED
-         → revoked_at UND quarantine_until MUESSEN im selben
-           atomaren Write materialisiert werden
-  LR-02  revocation_mode=AFTER_RESTORE_WINDOW + Eintritt in DISABLED
-         → revoked_at IS NULL bis restore_until abgelaufen
-         → Job setzt revoked_at + quarantine_until nach Fristablauf
-  LR-03  revocation_mode=MANUAL_ONLY + DISABLED
-         → Nur explizite Admin-Aktion darf revoked_at setzen
-           (kein Job, kein Reconcile)
+  INV-18  revoked_at IS NOT NULL -> op_status=DISABLED.
+  INV-19  revoked_at IS NOT NULL -> restore_until IS NULL (ein
+          widerrufener Zugang hat kein Restore-Fenster mehr; der
+          Widerruf ist endgueltig).
+  INV-20  quarantine_until IS NOT NULL -> revoked_at IS NOT NULL.
+          Umgekehrt NICHT mehr zwingend: Ein Widerruf darf eine OFFENE
+          Frist haben (quarantine_until NULL, INV-97). [v1.0:
+          bidirektional; geaendert nach BASE-070 ANF-SC-01 h.]
+  INV-21  quarantine_until IS NOT NULL -> quarantine_until > revoked_at.
 
 ================================================================================
-6) MULTI-REASON PRECEDENCE
+5) LEBENSZYKLUS-REGELN DES WIDERRUFS (zeit- und laufabhaengig)
 ================================================================================
 
-  INV-22  op_reason_code bei RESTRICTED ist IMMER der hoechstpriore
-          aktuell gueltige Grund gemaess vpn_reason_registry.
-          precedence_rank (niedrigster Rank = hoechste Prioritaet)
-  INV-23  T-05 (Re-Evaluation) darf op_status=ACTIVE nur setzen wenn
-          KEIN RESTRICT-Grund mehr aktiv ist
-  INV-24  Reason-Re-Evaluation ist idempotent: mehrfaches Ausfuehren
-          mit gleichen Eingaben erzeugt denselben Endzustand
+  Erzwungen durch die Routinen und den Bewerter, nicht durch das Schema.
+
+  LR-01  revocation_mode=IMMEDIATE und Eintritt in DISABLED -> Widerruf
+         (revoked_at, quarantine_until oder offene Frist, Loeschen der
+         Auth-Zeile) in DERSELBEN Transaktion (BASE-010_070 WR-1).
+  LR-02  revocation_mode=AFTER_RESTORE_WINDOW und DISABLED -> revoked_at
+         bleibt NULL, bis restore_until erreicht ist; dann widerruft der
+         Bewerter (BASE-080_020 E4 b). Das Fenster kann nur der Bewerter
+         neu beginnen (H-8).
+  LR-03  revocation_mode=MANUAL_ONLY und DISABLED -> nur eine
+         ausdrueckliche Handlung der Verwaltung widerruft (H-9); kein
+         Lauf. Die Verwaltung kann auch bei AFTER_RESTORE_WINDOW von Hand
+         widerrufen (BASE-080 ANF-PA-01 s).
 
 ================================================================================
-7) SOURCE FACTS
+6) MEHRERE GRUENDE
 ================================================================================
 
-  INV-25  customer_paused_at: Setzen nur durch Customer-Aktion,
-          Loeschen durch Customer ODER Lifecycle (INV-28)
-  INV-26  admin_manual_restricted_at: Setzen nur durch Admin,
-          Loeschen durch Admin ODER Lifecycle (INV-28)
-  INV-27  Source Facts (customer_paused_at, admin_manual_restricted_at)
-          bestimmen ob der jeweilige RESTRICT-Grund aktiv ist.
-          Sie sind UNABHAENGIG von op_reason_code (der zeigt nur
-          den hoechstprioren Grund, nicht alle aktiven).
-  INV-28  Source Facts werden bei Eintritt in DISABLED (T-04/T-06/T-07)
-          IMMER geloescht. Nach Restore (T-08) startet die Connection
-          ohne alte Source Facts.
+  INV-22  Bei RESTRICTED ist op_reason_code der hoechstrangige geltende
+          Grund (niedrigster precedence_rank). AUSNAHME (BASE-080
+          ANF-PA-01 j): Solange eine Auskunft nicht lesbar ist, ist es
+          der hoechstrangige BEKANNTE Grund - ein unbekannter kann ihm
+          vorgehen. Das gilt in drei Faellen: Der gespeicherte Grund
+          bleibt stehen (auch nach Claim oder Rollenwechsel); der
+          Eintritt geschieht mit dem hoechstrangigen bekannten Grund;
+          eine Wiederherstellung endet mit einem bekannt aktiven Grund.
+  INV-23  T-05 setzt ACTIVE nur, wenn KEIN RESTRICT-Grund bekannt aktiv
+          ist und keiner unbekannt.
+  INV-24  Die Bewertung ist idempotent: gleiche Eingaben, gleicher
+          Endzustand; nichts wird geschrieben, wenn sich nichts aendert.
 
 ================================================================================
-8) SLOT / IP INVARIANTEN
+7) TATSACHEN (Gruppe C)
 ================================================================================
 
-  INV-29  ip_slot bleibt auf der Row auch nach DISABLED/Revocation
-          (historischer Snapshot, Forensik)
-  INV-30  fixed_ip/fixed_ipv6 sind immutable im Normalbetrieb (VC-04).
-          Mutation nur bei Rollenwechsel (neue Allokation).
-  INV-31  IP-Pool wird aus access_role abgeleitet (NICHT tunnel_type)
-  INV-32  Rollenwechsel erzeugt neue IP-Allokation. Alter Slot →
-          Quarantaene (Reuse-Policy B064).
+  INV-25  customer_paused_at: setzen und aufheben nur durch den Kunden
+          (H-1); loeschen auch durch den Lebenszyklus (INV-28) und den
+          Rollenwechsel nach ADMIN.
+  INV-26  admin_manual_restricted_at: setzen und aufheben nur durch ADMIN
+          (H-2); loeschen auch wie in INV-25.
+  INV-27  Die Tatsachen bestimmen, ob ihr Grund aktiv ist - UNABHAENGIG
+          von op_reason_code (der zeigt nur den hoechstrangigen).
+  INV-28  Beim Eintritt in DISABLED (T-04, T-06, T-07, T-10, Tombstone)
+          werden die Tatsachen IMMER geloescht; das Ereignis nennt,
+          welche (BASE-080 ANF-PA-01 p). Eine Wiederherstellung (T-08)
+          gibt sie nicht zurueck.
 
 ================================================================================
-9) IDENTITY-INVARIANTEN
+8) SLOT UND ADRESSEN
 ================================================================================
 
-  INV-33  web_customers.email ist UNIQUE (DB-Constraint)
-  INV-34  email_verified_at ist monotonic (nie zurueck auf NULL)
-  INV-35  status=ACTIVE → email_verified_at IS NOT NULL
-  INV-36  access_role Aenderung kaskadiert auf alle Connections (D003-E02)
-  INV-37  connection_ref ist UNIQUE und immutable nach Erstellung
-  INV-38  claim_deadline ist immutable (Hard-Stop, kein Extend)
-  INV-39  tunnel_type ist immutable nach INSERT (VC-08)
-  INV-40  Alle Connections eines Customers haben dieselbe access_role (INV-36)
-  INV-41  plan_id nur bei access_role=USER (VIP/MOD/ADMIN: NULL)
+  INV-29  ip_slot und die Adressen bleiben auf der Zeile, auch gesperrt
+          und widerrufen, bis zur physischen Loeschung (Quarantaene am
+          Datensatz, BASE-070_060 W1).
+  INV-30  fixed_ip und fixed_ipv6 aendert allein der Allokator in T-09
+          und in der Adress-Reparatur (H-10); sonst unveraenderlich.
+  INV-31  Der Pool folgt aus access_role (NICHT aus tunnel_type).
+  INV-32  Der Rollenwechsel vergibt neue Adressen; die alten gehen in
+          Quarantaene (vpn_ip_quarantine, BASE-070_060 W2).
 
 ================================================================================
-10) AUTH-SPLIT INVARIANTEN
+9) IDENTITAET
 ================================================================================
 
-  INV-42  L2TP_IPSEC → genau 1 Row in vpn_connection_l2tp_ipsec_auth,
-          0 Rows in wg_connection_auth
-  INV-43  WIREGUARD → genau 1 Row in wg_connection_auth,
-          0 Rows in vpn_connection_l2tp_ipsec_auth
-  INV-44  Auth-Kindtabelle wird ATOMAR mit Parent erstellt (eine TX)
-  INV-45  subaccount_login ist immutable nach Erstellung
-  INV-46  wg_public_key kann durch User rotiert werden (neue Config,
-          Panel-Passwort als Bestaetigung). SYSTEM fuehrt aus.
-          rotated_at wird aktualisiert (INV-76).
-  INV-47  wg_connection_name ist deterministisch aus connection_ref
-          (wg_ + gleicher Payload)
-  INV-48  RADIUS sieht wg_connection_auth physisch NICHT (GRANT-Trennung)
+  INV-33  web_customers.email ist eindeutig - byteweise, in Normalform
+          (CI-01, CI-01a). Schema (UNIQUE).
+  INV-34  email_verified_at ist monoton (nie zurueck auf NULL).
+  INV-35  status=ACTIVE -> email_verified_at IS NOT NULL.
+  INV-36  Ein Rollenwechsel des Kunden erfasst in EINER Transaktion alle
+          seine NICHT widerrufenen Connections (D003-E02; T-09).
+  INV-37  connection_ref ist eindeutig, im Format con_[a-z2-7]{12} und
+          unveraenderlich.
+  INV-38  claim_deadline ist unveraenderlich (harte Frist).
+  INV-39  tunnel_type ist unveraenderlich nach der Anlage.
+  INV-40  Alle NICHT widerrufenen Connections eines Kunden haben die
+          Rolle des Kunden (D003 R-02). Durchsetzung: Schreibprozeduren
+          von Anlage (Weg U/B), Claim (INV-101) und T-09.
+  INV-41  Buchungen gibt es nur fuer Kunden der Rolle USER (MOD-010
+          DEC-PL-12; frueher: plan_id nur bei USER).
 
 ================================================================================
-11) WRITE-PATH INVARIANTEN
+10) AUTH-SPLIT
 ================================================================================
 
-  INV-49  USER schreibt NIE direkt in Core-Tabellen
-  INV-50  Provisioning ist atomar (eine Transaktion, kein Halbzustand)
-  INV-51  Policy-Zeiten aus Settings-Keys (keine Magic Numbers)
-  INV-52  Claim ist idempotent (Doppelklick = kein Fehler)
-  INV-53  Verify ist idempotent (kein Status-Flip-Flop)
-  INV-54  DB_DOWN = fail-closed (kein halbes Provisioning)
-  INV-55  op_status + op_reason_code nur durch SYSTEM geschrieben
-  INV-56  access_role=ADMIN kann NICHT restricted werden (R-08)
+  INV-42  Nicht widerrufen und L2TP_IPSEC -> genau 1 Zeile in
+          vpn_connection_l2tp_ipsec_auth, 0 in wg_connection_auth.
+  INV-43  Nicht widerrufen und WIREGUARD -> genau 1 Zeile in
+          wg_connection_auth, 0 in vpn_connection_l2tp_ipsec_auth.
+          Widerrufen -> keine Auth-Zeile (BASE-010_070 WR-1).
+  INV-44  Die Auth-Zeile entsteht ATOMAR mit der Connection.
+  INV-45  subaccount_login ist unveraenderlich, im Format
+          vpn_[a-z2-7]{16}, per CSPRNG erzeugt.
+  INV-46  wg_public_key wechselt nur mit der Rotation: neues
+          Schluesselpaar UND neuer PresharedKey, rotated_at, Ereignis
+          KEY_ROTATED in EINER Transaktion (BASE-040_040 K4).
+  INV-47  wg_connection_name = "wg_" + Payload von connection_ref.
+  INV-48  Das Konto radius hat kein Recht an wg_connection_auth.
 
 ================================================================================
-12) REASON-REGISTRY INVARIANTEN
+11) SCHREIBWEGE
 ================================================================================
 
-  INV-57  auto_finalize_to_reason_code → Zielcode hat
-          allowed_op_status=DISABLED
-  INV-58  auto_finalize gesetzt → default_restrict_window_days gesetzt
-  INV-59  revocation_mode=AFTER_RESTORE_WINDOW →
-          default_restore_window_days gesetzt
-  INV-60  precedence_rank UNIQUE ueber alle RESTRICT_*-Codes
+  INV-49  Keine Rolle schreibt direkt in eine Tabelle dieses Moduls;
+          webpanel hat kein Schreibrecht (BASE-010_080 G1).
+  INV-50  Anlage, Claim, Tombstone, Rollenwechsel und T-10 sind atomar
+          (eine Transaktion, kein Halbzustand).
+  INV-51  Fristen kommen aus Settings-Keys oder aus vpn_reason_registry;
+          fehlt ein noetiger Wert, wird nicht angelegt (FAIL_CLOSED).
+  INV-52  Der Claim ist wiederholbar ohne Fehler und ohne Wirkung.
+  INV-53  Die Bestaetigung der E-Mail ist wiederholbar ohne Wirkung.
+  INV-54  Datenbank nicht erreichbar -> nichts wird geschrieben.
+  INV-55  op_status und op_reason_code schreiben allein die
+          Uebergangsroutinen (T-01 bis T-10, Tombstone).
+  INV-56  Connections der Rolle ADMIN werden nie eingeschraenkt (R-08);
+          T-02, T-03, H-1 und H-2 lehnen ab.
 
 ================================================================================
-13) DERIVED POLICY INVARIANTEN
+12) REGISTRY
 ================================================================================
 
-  INV-61  tunnel_type + access_role bestimmen derived_policy
-          deterministisch (total, versionierbar, keine hidden branching)
-  INV-62  derived_policy ist nicht User-editable
+  INV-57  auto_finalize_to_reason_code -> Zielcode mit allowed_op_status
+          =DISABLED und is_restoreable=0 (RR-02). Einschraenkung ist an
+          sich umkehrbar (RR-01).
+  INV-58  Auto-Finalisierung -> default_restrict_window_days gesetzt,
+          ausser bei RESTRICT_UNCLAIMED_OVERDUE (Frist claim_deadline);
+          ohne Auto-Finalisierung NULL (RR-03).
+  INV-59  revocation_mode=AFTER_RESTORE_WINDOW genau dann, wenn
+          default_restore_window_days gesetzt ist (RR-04).
+          is_restoreable=1 nur bei AFTER_RESTORE_WINDOW oder MANUAL_ONLY
+          (RR-06).
+  INV-60  precedence_rank eindeutig und genau bei den RESTRICT_*-Codes
+          gesetzt (RR-05; CHECK C1, UNIQUE). Nach dem Einspielen sind
+          genau die kanonischen Codes vorhanden (RR-07).
 
 ================================================================================
-14) CONNECTION-LIMITS (Zaehlregel)
+13) ABGELEITETE POLICY
 ================================================================================
 
-  INV-63  Aktiv-Budget: ACTIVE + RESTRICTED zaehlen gegen
-          max_active_connections (Policy-System).
-          Gesamt-Budget: max_active + vpn_disabled_connection_buffer
-          (Settings-Key). Alle nicht-terminal-revoked Connections
-          MIT customer_id zaehlen gegen Gesamt.
-          Ownerlose PREPROVISIONED zaehlen erst nach Claim.
+  INV-61  tunnel_type und access_role bestimmen die abgeleitete Policy
+          (Pool, Satz der Firewall, Profil) deterministisch: total,
+          versionierbar, ohne verborgene Verzweigung.
+  INV-62  Die abgeleitete Policy ist nicht vom Kunden aenderbar: Kein
+          Feld, das er ausloesen kann (display_name, Pause), geht in sie
+          ein.
 
 ================================================================================
-15) LETZTE-AKTIVE-CONNECTION SCHUTZ
+14) BUDGET (Zaehlregel)
 ================================================================================
 
-  INV-64  Wenn ein Customer nur noch EINE Connection mit
-          op_status IN (ACTIVE, RESTRICTED) hat, kann diese NICHT
-          geloescht und NICHT deaktiviert werden (User-Aktion).
-          Begruendung: RESTRICTED ist tunnelbar UND panel-faehig.
-          Deaktivierung der letzten panel-faehigen Connection
-          wuerde Selbstaussperrung verursachen.
-          Admin-Aktionen (DISABLE_ADMIN_ABUSE, DISABLE_SECURITY_
-          COMPROMISE) sind ausgenommen.
+  INV-63  Zaehlung, Budget und Pruefung der Connections eines Kunden
+          stehen in BASE-100_040 (eine Regel, ein Ort; ANF-PO-02 b):
+          Aktiv zaehlen ACTIVE und RESTRICTED, gesamt alle nicht
+          widerrufenen; ohne Kunden zaehlt nichts; der Puffer
+          vpn_disabled_connection_buffer liest BASE-100.
 
 ================================================================================
-16) CUSTOMER-STATUS → CONNECTION KONSISTENZ
+15) SCHUTZ DER LETZTEN NUTZBAREN CONNECTION
 ================================================================================
 
-  INV-65  web_customers.status=SUSPENDED → nach Reconcile darf KEINE
-          CLAIMED Connection dieses Customers op_status ACTIVE oder
-          RESTRICTED haben. Alle werden DISABLED
-          (DISABLE_CUSTOMER_SUSPENDED).
-  INV-66  web_customers.status=DELETED → alle CLAIMED Connections
-          dieses Customers werden in Tombstone-Zustand versetzt:
-          op_status=DISABLED, op_reason_code=DISABLE_CUSTOMER_DELETED,
-          revoked_at=NOW() und quarantine_until=NOW()+quarantine_days
-          atomar gesetzt (LR-01, IMMEDIATE-Mode). customer_id bleibt
-          fuer Forensik-Zuordbarkeit. Auth-Kindtabellen-Rows werden im
-          selben atomaren Write physisch entfernt (Credentials sofort
-          weg). Tombstone-Row wird nach Ablauf von quarantine_until
-          durch Janitor physisch entfernt — vor Loeschung wird
-          CONNECTION_DELETED-Event in log_connection_lifecycle
-          geschrieben (INV-78). Detail-Mechanik: INV-81.
-  INV-67  suspended_at IS NOT NULL ↔ status=SUSPENDED
-  INV-68  deleted_at IS NOT NULL ↔ status=DELETED
-  INV-69  deleted_at ist monotonic (einmal gesetzt, nie zurueck auf NULL).
-          DELETED ist terminal — kein Rueckweg.
-
-  OPEN-010-01: [REVISED] DELETE-Semantik (Marco-Entscheidung 2026-05-11)
-
-  HISTORIE:
-  - 2026-04-18 [CLOSED]: Hard-Delete-Vertrag (CASCADE, sofortiges
-    Recycling). Begruendung wurde nicht dokumentiert.
-  - 2026-05-11 [REVISED]: Rueckkehr zum Altkanon-Soft-Delete
-    (B064 §5.1 MUST). Ausloeser: M-02-Befund "Quarantaene-State
-    nach DELETE nicht persistierbar". Bei Rekonstruktion der
-    Hard-Delete-Begruendung 2026-05-11 war diese nicht mehr nach-
-    vollziehbar. Im Lichte von Marcos Quarantaene-Anforderung
-    (Anti-Reuse-Confusion, B064 §5.4) ist Soft-Delete der direktere
-    Weg zur Zuordbarkeit IP→Account. Hard-Delete wurde verworfen.
-
-  Entscheidung (aktuell):
-  a) Tombstone statt Hard-Delete: Bei web_customers.status=DELETED
-     wird jede CLAIMED Connection in den Tombstone-Zustand versetzt
-     (op_status=DISABLED, op_reason_code=DISABLE_CUSTOMER_DELETED,
-     revoked_at=NOW(), quarantine_until=NOW()+quarantine_days).
-     customer_id bleibt fuer Forensik-Zuordbarkeit. Mechanik: INV-66
-     + INV-81.
-  b) Auth-Kindtabellen werden im selben atomaren Write physisch
-     geloescht (Credentials sofort weg, kein RADIUS-Login mehr
-     moeglich). Atomicity: BASE-010_080 R5).
-  c) Tombstone-Row wird nach Ablauf von quarantine_until durch
-     Janitor physisch entfernt. Vor der Loeschung: CONNECTION_DELETED-
-     Event in log_connection_lifecycle (INV-78). Danach: ip_slot
-     wird vergebbar (B064 §5.4, INV-82).
-  d) Janitor-Owner: vertagt auf BASE-070_SESSION_CORE-Ausarbeitung
-     (oder MOD-001). M-02 schreibt nur die Pflicht zur Janitor-
-     Existenz fest, nicht die Implementation.
-  e) DSGVO-Sonderpfad: Falls Customer expliziten Loeschungsanspruch
-     geltend macht, darf ADMIN den Hard-Delete der Tombstone-Row
-     vor Ablauf von quarantine_until manuell ausloesen. Dann gilt
-     bewusst: Compliance > IP-Reuse-Confusion-Schutz. NICHT in M-02
-     implementiert — dokumentiert als spaetere Erweiterung.
-
-  Implementation: Tombstone-Trigger lebt in BASE-010 (Identity-Owner).
-  Janitor-Detail-Verortung folgt bei BASE-070-Ausarbeitung.
-  Settings-Key vpn_quarantine_days (B057 kanonisch): aktuell 365 Tage
-  (variabel reduzierbar auf 180 oder 90, Marco 2026-05-11).
+  INV-64  Hat ein Kunde nur noch EINE Connection in ACTIVE oder
+          RESTRICTED, kann ER sie nicht entziehen (T-10). RESTRICTED ist
+          tunnelbar und erreicht das Panel; der Entzug der letzten
+          solchen Connection sperrte ihn aus. Handlungen der Verwaltung
+          sind ausgenommen.
 
 ================================================================================
-17) CLAIM-/TOKEN-/DEADLINE KONSISTENZ
+16) STATUS DES KUNDEN UND SEINE CONNECTIONS
 ================================================================================
 
-  INV-70  Weg A (Admin-Provisioning): customer_id IS NULL →
-          claim_token_hash MUSS NOT NULL sein.
-          unclaimed_grace_until MUSS gesetzt sein.
-          claim_deadline MUSS gesetzt sein.
-  INV-71  Weg B (Self-Service): customer_id IS NOT NULL ab INSERT →
-          claim_token_hash, unclaimed_grace_until, claim_deadline
-          sind konsistent NULL.
-  INV-72  Nach erfolgreichem Claim: claim_token_hash wird auf NULL
-          gesetzt (Token invalidiert). Ein geclaimter Datensatz
-          darf keinen gueltigen Claim-Token mehr tragen.
-  INV-73  unclaimed_grace_until <= claim_deadline (Grace endet immer
-          vor oder mit dem Hard-Stop).
-  INV-74  claim_deadline ist immutable (INV-38). unclaimed_grace_until
-          kann durch ADMIN per Grace-Reset verlaengert werden, aber
-          nie ueber claim_deadline hinaus.
+  INV-65  status=SUSPENDED -> nach der Kaskade ist KEINE nicht
+          widerrufene Connection des Kunden ACTIVE oder RESTRICTED; sie
+          sind DISABLED mit DISABLE_CUSTOMER_SUSPENDED (schon gesperrte
+          behalten ihren Grund).
+  INV-66  status=DELETED -> jede Connection mit customer_id des Kunden
+          wird Tombstone (BASE-010_070 Abschnitt 5). Connections ohne
+          Kunden sind NIE betroffen; sie enden ueber claim_deadline
+          (T-06 Trigger B) oder durch die Verwaltung.
+  INV-67  suspended_at IS NOT NULL genau bei status=SUSPENDED.
+  INV-68  deleted_at IS NOT NULL genau bei status=DELETED.
+  INV-69  deleted_at ist monoton; DELETED ist terminal.
+
+  OPEN-010-01 [REVISED] (Marco-Entscheidung 2026-05-11):
+    Historie: 2026-04-18 Hard-Delete (CASCADE) - Begruendung nicht
+    dokumentiert, 2026-05-11 nicht mehr nachvollziehbar und verworfen;
+    Rueckkehr zum Soft-Delete des Altkanons (B064 5.1).
+    Entscheidung: a) Tombstone statt Hard-Delete (INV-66, INV-81);
+    b) Auth-Zeilen im selben Schreibvorgang geloescht; c) Loeschung der
+    Zeile nach der Quarantaene mit CONNECTION_DELETED vorher (INV-78);
+    d) den Lauf fuehrt BASE-070 (vpn-session-janitor, BASE-070_060 R2;
+    damit beantwortet); e) Loeschanspruch: vorzeitige Loeschung mit
+    Quarantaene-Eintrag ohne Herkunft (BASE-070_060 W3; der fruehere
+    Verlust des Schutzes entfaellt).
 
 ================================================================================
-18) SECRET-EXPOSURE INVARIANTE
+17) CLAIM, TOKEN, FRISTEN
 ================================================================================
 
-  INV-75  ADMIN hat Vollzugriff auf alle Connection-Credentials
-          im Admin-Panel: Login-Daten (L2TP), Passwort, Config/Keys
-          (WG), QR-Code, Credential-Status, Traffic-Verbrauch.
-          Einzige Ausnahme: subaccount_nt_hash ist ein technisches
-          DB-Artefakt (Hash, nicht Passwort) und wird nicht angezeigt
-          — nicht aus Sicherheitsgruenden sondern weil er nicht
-          menschenlesbar ist. Marco-Entscheidung 2026-04-18.
-          Detail → BASE-110 (technisch) + MOD-006 (Features).
+  INV-70  Weg A: Solange customer_id IS NULL, sind claim_token_hash,
+          unclaimed_grace_until und claim_deadline gesetzt (der Hash bis
+          zur Sperrung oder zum Widerruf; H-4 ersetzt ihn).
+  INV-71  Weg U/B: customer_id ab der Anlage gesetzt; claim_token_hash,
+          unclaimed_grace_until und claim_deadline sind NULL.
+  INV-72  Nach dem Claim ist claim_token_hash NULL (Token verbraucht).
+  INV-73  unclaimed_grace_until <= claim_deadline.
+  INV-74  claim_deadline ist unveraenderlich (INV-38);
+          unclaimed_grace_until kann ADMIN verlaengern (H-5), nie ueber
+          claim_deadline hinaus.
 
 ================================================================================
-19) CREDENTIAL-ROTATION INVARIANTE
+18) SICHTBARKEIT VON ZUGANGSDATEN
 ================================================================================
 
-  INV-76  Bei jeder Credential-Rotation (Passwort-Aenderung L2TP/IPsec,
-          Config-Regeneration WireGuard) MUSS rotated_at auf der
-          betroffenen Auth-Kindtabelle aktualisiert werden.
-          rotated_at = NULL bedeutet: nie rotiert seit Erstellung.
+  INV-75  Der Kunde sieht seine Zugangsdaten vollstaendig; ADMIN sieht
+          fremde nur ueber die ausdrueckliche Aktion "Anzeigen" mit
+          Audit-Ereignis; MODERATOR sieht keine fremden im Klartext;
+          niemand sieht subaccount_nt_hash (BASE-010_030 Abschnitt 5;
+          Changelog v2.1.13). [v1.0: ADMIN mit dauerhaftem
+          Vollzugriff - ueberholt.]
 
 ================================================================================
-20) LIFECYCLE-LOG FORENSIK (ChatGPT-Review, 2026-04-18)
+19) ROTATION
 ================================================================================
 
-  INV-77  Jeder Log-Eintrag MUSS connection_ref als Snapshot-Feld
-          enthalten. Nach physischer Loeschung der Connection
-          (OPEN-010-01) bleibt connection_ref als forensische
-          Referenz erhalten (vpn_connection_id wird SET NULL).
-  INV-78  Bei physischer Loeschung MUSS ein CONNECTION_DELETED
-          Event in log_connection_lifecycle geschrieben werden
-          BEVOR die Connection-Row entfernt wird.
+  INV-76  Jeder Wechsel von Zugangsdaten (L2TP-Kennwort, WireGuard-
+          Rotation) setzt rotated_at der Auth-Zeile; NULL heisst: nie
+          gewechselt.
 
 ================================================================================
-21) IP-SLOT EXKLUSIVITAET (ChatGPT-Review, 2026-04-18)
+20) FORENSIK DES PROTOKOLLS
 ================================================================================
 
-  INV-79  fixed_ip und fixed_ipv6 sind UNIQUE (DB-Constraint).
-          Keine zwei Connections duerfen dieselbe materialisierte
-          IP haben. ip_slot allein ist NICHT UNIQUE-faehig weil
-          verschiedene Pools (access_role) denselben Slot-Wert
-          haben koennen (USER Slot 5 ≠ ADMIN Slot 5 — verschiedene
-          IPs weil verschiedene Pool-Prefixe). Die Eindeutigkeit
-          liegt auf der materialisierten IP, nicht auf dem Slot.
-          NULL-Werte (unprovisioniert) sind von UNIQUE ausgenommen
-          (MariaDB: mehrere NULLs in UNIQUE-Spalte erlaubt).
+  INV-77  Jeder Eintrag in log_connection_lifecycle traegt connection_ref
+          als Snapshot; nach der physischen Loeschung bleibt er (FK SET
+          NULL).
+  INV-78  Vor der physischen Loeschung einer Connection steht
+          CONNECTION_DELETED im Protokoll (dieselbe Transaktion).
 
 ================================================================================
-22) PANEL-AUTH-ZUGRIFF (ChatGPT-Review + Marco-Klarstellung, 2026-04-18)
+21) EXKLUSIVITAET DER ADRESSEN
 ================================================================================
 
-  INV-80  webpanel_user BRAUCHT SELECT auf Auth-Kindtabellen fuer:
-          USER-Sicht: Login-Anzeige, Passwort, Config, QR-Code
-          ADMIN-Sicht: ALLE Connection-Credentials aller User.
-          Admin muss bei Support, Debugging, Abuse-Pruefung und
-          User-Bearbeitung volle Einsicht haben.
-          Panel IST die Sicherheitsgrenze (Panel-im-VPN).
-          Credential-Schutz obliegt dem User.
-          Detail → BASE-110 (technisch) + MOD-006 (Features).
-          Marco-Entscheidung 2026-04-18.
+  INV-79  fixed_ip und fixed_ipv6 sind UNIQUE (Schema): keine zwei Zeilen
+          mit derselben Adresse. ip_slot allein ist nicht eindeutig
+          (gleicher Slot in verschiedenen Pools = verschiedene Adressen).
+          fixed_ip ist NOT NULL; fixed_ipv6 ist bei L2TP_IPSEC NULL
+          (mehrere NULL sind zulaessig).
 
 ================================================================================
-23) TOMBSTONE-LIFECYCLE (OPEN-010-01 [REVISED], 2026-05-11)
+22) ZUGRIFF DES PANELS AUF AUTH-TABELLEN
 ================================================================================
 
-  INV-81  Tombstone-Vertrag bei web_customers.status=DELETED:
-          (a) Connection-Row bleibt erhalten mit op_status=DISABLED,
-              op_reason_code=DISABLE_CUSTOMER_DELETED, revoked_at und
-              quarantine_until atomar gesetzt (LR-01 IMMEDIATE).
-          (b) customer_id bleibt erhalten fuer Forensik-Zuordbarkeit
-              (Anti-Reuse-Confusion, B064 §5.4).
-          (c) Auth-Kindtabellen-Rows werden im selben atomaren Write
-              physisch geloescht (Credentials sofort weg).
-          (d) Tombstone-Row darf NICHT geclaimt, restoret oder
-              modifiziert werden. INV-69 (deleted_at monotonic) gilt
-              transitiv: ein Customer-DELETED ist terminal — auch
-              die zugehoerigen Connections sind nicht wiederherstellbar.
-          (e) Tombstone-Row wird nach Ablauf von quarantine_until
-              durch Janitor physisch entfernt. Vor Loeschung wird
-              CONNECTION_DELETED-Event geschrieben (INV-78).
-          (f) Settings-Key vpn_quarantine_days bestimmt die Wartezeit
-              (B057 kanonisch, aktuell 365 Tage).
-
-  INV-82  Allokator Reuse-Gate (B064 §5.4 Wiederherstellung):
-          Slot-Vergabe einer fixed_ip ist nur moeglich, wenn fuer
-          dieselbe IP keine Connection mit
-          (revoked_at IS NOT NULL AND now < quarantine_until)
-          existiert. Wenn doch: POOL_EXHAUSTED_OR_QUARANTINED
-          Failure (B344 §11.1) — kein stiller Fallback, kein
-          Pool-Wechsel.
+  INV-80  webpanel liest die Auth-Tabellen OHNE die Geheimnisspalten.
+          Die Anzeige von Kennwort, PSK und Profil laeuft allein ueber
+          den Reveal-Helfer (BASE-110; BASE-000_010 ZG-4). [v1.0:
+          direkter SELECT des Panels auf alle Felder - ueberholt nach
+          v2.1.13 und ANF-SQL-01 b.]
 
 ================================================================================
-MAPPING: SM_CONNECTION INV → BASE-010 INV
+23) TOMBSTONE UND QUARANTAENE
 ================================================================================
 
-  SM_CONNECTION    BASE-010       Bemerkung
-  ──────────────── ────────────── ──────────────────────────────
-  INV-01           INV-01         Ownership bidirektional
-  INV-02           INV-02         customer_id monotonic
-  INV-03           INV-03         claimed_at monotonic
-  INV-04..INV-09   INV-05..INV-10 Status-Reason Konsistenz
-  INV-10..INV-12   INV-11..INV-13 Timestamp-Konsistenz
-  INV-13..INV-14   INV-14..INV-15 Restrict-Finalisierung
-  INV-15..INV-16   INV-16..INV-17 Restore
-  INV-17..INV-20   INV-18..INV-21 Revocation/Quarantaene
-  LR-01..LR-03     LR-01..LR-03   Lifecycle-Regeln (unveraendert)
-  INV-24           INV-04         PREPROVISIONED
-  INV-25           INV-29         Slot-Retention
-  INV-26           INV-22         Multi-Reason Precedence
-  INV-27           INV-23         T-05 Re-Eval Guard
-  INV-28           INV-25         customer_paused_at Write-Regel
-  INV-29           INV-26         admin_manual Write-Regel
-  INV-30           INV-22         op_reason_code immer hoechstprior
-  INV-31           INV-24         Re-Eval idempotent
-  INV-32           INV-28         Source Facts bei DISABLE geloescht
-  INV-33           INV-63         Connection-Limits
-  INV-34           INV-40         access_role vom Customer
-  INV-35           INV-64         Letzte-aktive Schutz
-  (NEU)            INV-33..INV-62 Identity, Auth-Split, Write-Path,
-                                  Reason-Registry, Derived Policy
+  INV-81  Tombstone (Kunde DELETED):
+          (a) Die Zeile bleibt: DISABLED, DISABLE_CUSTOMER_DELETED,
+              Widerruf in derselben Transaktion (LR-01).
+          (b) customer_id bleibt fuer die Forensik (B064 5.4).
+          (c) Die Auth-Zeile wird im selben Schreibvorgang geloescht.
+          (d) Ein Tombstone wird nicht uebernommen, nicht
+              wiederhergestellt und nicht veraendert - ausser durch die
+              Loeschung (INV-69 gilt fuer seine Connections mit).
+          (e) Nach der Quarantaene loescht BASE-070 die Zeile (R2) ueber
+              die Routine LO; CONNECTION_DELETED vorher (INV-78).
+          (f) Die Wartezeit bestimmt vpn_quarantine_days (30..3650,
+              Vorschlag 365) - oder sie ist offen (INV-97).
+  INV-82  Sperre der Wiedervergabe: Eine Adresse wird nicht vergeben,
+          solange (a) eine Zeile in vpn_connections sie traegt oder (b)
+          ein Eintrag in vpn_ip_quarantine mit quarantine_until > jetzt
+          oder NULL sie sperrt (BASE-070_060 Abschnitt 6; ANF-SC-01 c).
+          Sonst: POOL_EXHAUSTED_OR_QUARANTINED, kein Ausweichen auf
+          einen anderen Pool.
+  INV-83  ip_slot wird per CSPRNG-Zufall im freien Bereich des Pools
+          gewaehlt (gegen Abzaehlen und gegen das Ablesen der
+          Reihenfolge); eine fortlaufende Vergabe ist VERBOTEN. Der
+          Allokator ist begrenzt, gegen Wettlaeufe fest (UNIQUE als
+          letzte Verteidigung), atomar mit der Anlage und wiederholbar;
+          Pool voll -> POOL_EXHAUSTED_OR_QUARANTINED (Changelog v2.0;
+          B064 5.3; heute BASE-070_060 AV-5).
+  INV-84  Der Tombstone erfasst UNTERSCHIEDSLOS jede Connection des
+          Kunden, auch eine schon gesperrte: (a) der Grund wird
+          ueberschrieben; (b) Widerruf und Quarantaene beginnen neu,
+          auch wenn sie aus anderem Grund schon widerrufen war; (c) das
+          Loeschen der Auth-Zeile ist wiederholbar; (d) das Ereignis
+          nennt den alten Grund. Wiederholbar, solange der Grund nicht
+          schon DISABLE_CUSTOMER_DELETED ist (Changelog v2.0; BASE-080
+          ANF-PA-01 k).
+
+================================================================================
+24) GRUPPE D: ZAEHLER UND HINWEISE (Changelog v2.1.5; BASE-070_050)
+================================================================================
+
+  INV-85  quota_used ist das EINZIGE Aggregat (Bytes, empfangen +
+          gesendet, laufende Periode). last_known_rx/tx_bytes sind
+          Cursor fuer WireGuard; bei L2TP bleiben sie 0.
+  INV-86  counter_epoch steigt nur bei einem erkannten Zaehler-Reset
+          (aktuell < Cursor) oder einem kontrollierten Cursor-Reset -
+          nie bei Beginn oder Ende einer Sitzung, einem Statuswechsel
+          oder einem Abgleich.
+  INV-87  last_runtime_seen_at und runtime_active_since sind HINWEISE,
+          kein Zustand: Keine Entscheidung ueber Zulassung oder Status
+          haengt an ihnen; eine Anzeige heisst "zuletzt gesehen"
+          (D004 R2; BASE-040 WT-35).
+  INV-88  last_counter_seen_at wird auch bei Delta 0 gesetzt ("Zaehler
+          geprueft"); eine Buchung setzt auch last_runtime_seen_at, nicht
+          umgekehrt.
+  INV-89  INV-QUOTA-RESET-ATOMARITY: Der Wechsel der Periode ist atomar
+          gegen jede Buchung - keine Buchung wird der falschen Periode
+          zugerechnet oder geht verloren (Periode: BASE-070_050).
+  INV-90  Die Schreiber der Gruppe D sind abschliessend die aus
+          BASE-070_050 Abschnitt 1 (alle als system); Panel und
+          AAA-Dienst schreiben nie. Die Anlage initialisiert: quota_used
+          0, Periode aus der gemeinsamen Routine, Cursor 0, Epoche 0,
+          Hinweise NULL.
+
+================================================================================
+25) NEU IN v1.1
+================================================================================
+
+  INV-91  FRIST OHNE KUNDEN: Ist eine Connection ohne Kunden RESTRICTED
+          mit einem Grund mit Auto-Finalisierung, ist restrict_
+          finalize_at = claim_deadline (BASE-010_050 FR-1 c). Kein
+          Fenster eines anderen Grundes verkuerzt die zugesagte
+          Claim-Frist (BF-0087).
+  INV-92  RESTRICT_PLAN_MISSING und RESTRICT_PLAN_EXPIRED stehen nur an
+          Connections mit Kunden der Rolle USER (Schreibprozedur);
+          ein Kunde traegt nie beide zugleich.
+  INV-93  ZULASSUNG: Anlage mit Kunden, Claim, Wiederherstellung mit
+          Kunden und Rollenwechsel pruefen das Budget mit BA in IHRER
+          Transaktion (READ COMMITTED) und schreiben nur bei ALLOWED;
+          sie sperren Pools, dann die Kundenzeile, dann Connections
+          (BASE-010_070 AM-2, AM-3).
+  INV-94  EIN SCHREIBWEG: Die geschuetzten Spalten schreiben allein die
+          Schreibprozeduren; jede schreibt ihr Ereignis und, wo der
+          herzustellende Zustand sich aendert, den Auftrag in DERSELBEN
+          Transaktion (BASE-010_070 AM-4).
+  INV-95  RECHTE: Die Geheimnisspalten liest nur, wem BASE-010_080
+          Abschnitt 9 es erteilt (radius den NT-Hash; Reveal-Helfer,
+          Kernel-Setzer, system_cek die Chiffrate); system liest keine
+          und schreibt sie nur ueber system_ident ohne zu lesen.
+  INV-96  Kennungen (connection_ref, subaccount_login,
+          wg_connection_name, wg_public_key, reason_code) und email
+          werden byteweise verglichen und sind in dieser Vergleichsweise
+          eindeutig; keine Abfrage wandelt um (BASE-000_010 KO-2, KO-3;
+          ANF-SC-16 b).
+  INV-97  KEIN ENTZUG SCHEITERT AN FRIST ODER UHR: Widerruf und
+          Tombstone schreiben Sperrung und revoked_at immer; fehlt der
+          Key oder die bestaetigte Zeit, bleibt quarantine_until NULL
+          (offene Frist; BASE-070_060 R0 traegt nach).
+  INV-98  KEIN GEHEIMNIS IM KLARTEXT: Kennwort, PresharedKey,
+          Client-PrivateKey und Claim-Token stehen nie im Klartext in
+          einer Spalte, einem Protokoll, einer Meldung, einer
+          Kommandozeile oder einer Sicherung; die Chiffrate sind AEAD
+          unter der CEK (AS-07; LL-3). Der Client-PrivateKey steht nie in
+          der Datenbank.
+  INV-99  Das L2TP-Kennwort erzeugt der Server (stark, zufaellig, je
+          Connection verschieden; AS-08); jeder Wechsel erhoeht
+          credential_version in derselben Transaktion (AS-09).
+  INV-100  profile_due_since setzen Rotation, Rollenwechsel und Adress-
+          Reparatur in ihrer Transaktion; zugestellt wird erst ohne
+          offenen Auftrag; danach wird er geloescht (AS-10).
+  INV-101  CLAIM nur durch einen Kunden im Status ACTIVE mit derselben
+          Rolle wie die Connection, vor claim_deadline, an einer nicht
+          gesperrten, nicht widerrufenen Connection ohne Kunden; sonst
+          Ablehnung ohne Aenderung.
+  INV-102  Der Rollenwechsel aendert keine widerrufene Connection; sie
+          behaelt Rolle und Adresse bis zur Loeschung.
+  INV-103  Jede Routine C-0 bis C-6 schreibt ihr Ereignis in
+          log_customer_lifecycle in derselben Transaktion; das Protokoll
+          ist INSERT-only und ohne Geheimnis (KP-1 bis KP-3).
+  INV-104  Jede Anlage schreibt genau ein CONNECTION_CREATED, bei Weg U/B
+          mit customer_id (Quelle der Rate, BASE-100_040 RT-4).
+  INV-105  Ein nachgetragenes Ereignis mit event_key steht hoechstens
+          einmal im Protokoll (UNIQUE; LL-4).
+  INV-106  T-10 (Entzug) sperrt, widerruft und loescht die Auth-Zeile in
+          einer Transaktion (Grund DISABLE_CONNECTION_DELETED); die
+          Connection ist nicht wiederherstellbar; der Kunde entzieht nur
+          eigene Connections und nicht die letzte nutzbare (INV-64).
+  INV-107  CLAIM-TOKEN: 130 Bit aus dem CSPRNG; gespeichert nur SHA-256;
+          der Klartext erscheint einmal in der Zustellung und nie in
+          Datenbank, Protokoll oder Meldung (BASE-010_040 CT-1 bis
+          CT-5).
+  INV-108  PANEL: Anzeigename sonst connection_ref; Grund mit
+          Beschreibung aus der Registry; Hinweisfelder als "zuletzt
+          gesehen"; der Log-Viewer zeigt dem Kunden nur eigene
+          Connections; destruktive Aktionen sind Klasse C (DP-07).
+  INV-109  expiry_date: NULL = unbegrenzt; gesetzt und jetzt >
+          expiry_date -> Grund RESTRICT_EXPIRY_PASSED aktiv. Schreiber
+          SYSTEM und ADMIN ueber H-3; nie MOD-010.
+
+================================================================================
+ZUORDNUNG: SM_CONNECTION -> BASE-010
+================================================================================
+
+  Alt (SM_CONNECTION)       BASE-010          Bemerkung
+  ------------------------- ----------------- ------------------------------
+  alt 01                    INV-01            Ownership bidirektional
+  alt 02, 03                INV-02, INV-03    monoton
+  alt 04 bis 09             INV-05 bis 10     Status und Grund
+  alt 10 bis 12             INV-11 bis 13     Zeitpunkte
+  alt 13, 14                INV-14, 15        Finalisierung
+  alt 15, 16                INV-16, 17        Restore
+  alt 17 bis 20             INV-18 bis 21     Widerruf, Quarantaene
+  LR-01 bis LR-03           LR-01 bis LR-03   (unveraendert im Kern)
+  alt 24                    INV-04            PREPROVISIONED
+  alt 25                    INV-29            Slot bleibt
+  alt 26, 30                INV-22            Rang
+  alt 27                    INV-23            T-05
+  alt 28, 29                INV-25, 26        Tatsachen
+  alt 31                    INV-24            idempotent
+  alt 32                    INV-28            Tatsachen bei Sperrung
+  alt 33                    INV-63            Budget
+  alt 34                    INV-40            Rolle vom Kunden
+  alt 35                    INV-64            letzte nutzbare
+  (neu)                     INV-33 bis 62     Identitaet, Auth, Schreibwege
+  (Changelog)               INV-83 bis 90     v2.0, v2.1.5
+  (neu v1.1)                INV-91 bis 109    diese Fassung
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
 ================================================================================

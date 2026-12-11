@@ -1,143 +1,295 @@
 ================================================================================
-BASE-010 — REASON REGISTRY (vpn_reason_registry)
+BASE-010 - REASON REGISTRY (vpn_reason_registry)
 ================================================================================
 DATEI: BASE-010_050_REASON_REGISTRY.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Kanonische Registry aller op_reason_codes mit Policy-Attributen.
-  Bestimmt welcher Reason-Code bei welchem op_status erlaubt ist,
-  ob Restore moeglich ist, wie Revocation ablaeuft, und ob/wann
-  RESTRICTED automatisch zu DISABLED finalisiert.
+  Kanonische Registry aller op_reason_codes mit ihren Attributen.
+  Bestimmt, welcher Grund bei welchem op_status erlaubt ist, ob eine
+  Wiederherstellung moeglich ist, wie widerrufen wird und ob und wann
+  RESTRICTED selbsttaetig zu DISABLED finalisiert.
 
 ABGRENZUNG ZU BASE-020_070 (AAA-REJECT-CODES):
   vpn_reason_registry haelt NUR PERSISTENTE, OPERATIVE Codes
-  (RESTRICT_*, DISABLE_*). Diese sind FK-Ziele von
+  (RESTRICT_*, DISABLE_*). Sie sind FK-Ziele von
   vpn_connections.op_reason_code und beschreiben den DAUERHAFTEN
   Zustand einer Connection.
 
-  TRANSIENTE AAA-REJECT-CODES (R_AUTH_*, R_ACCOUNT_*, R_SIMUSE_*)
-  fuer FreeRADIUS Reply-Messages leben in BASE-020_070 als
-  separate Allowlist. KEIN FK zwischen den beiden Tabellen — sie
-  codieren unterschiedliche Konzepte (persistenter Connection-State
-  vs transiente Auth-Entscheidung). Eine Connection kann z.B.
-  op_reason_code=DISABLE_ADMIN_ABUSE haben (persistent) und ihre
-  RADIUS-Logins werden mit R_ACCOUNT_DISABLED abgewiesen
-  (transient) — beide Codes existieren parallel und unabhaengig.
+  TRANSIENTE AAA-REJECT-CODES (R_AUTH_*, R_ACCOUNT_*, R_SIMUSE_*) fuer
+  die Antworten des AAA-Dienstes leben in BASE-020_070 als eigene
+  Liste. KEIN FK zwischen beiden - sie codieren verschiedene Begriffe
+  (dauerhafter Zustand der Connection gegen einzelne Entscheidung bei
+  der Anmeldung). Eine Connection kann z.B. op_reason_code
+  DISABLE_ADMIN_ABUSE tragen, und ihre Anmeldungen werden mit
+  R_ACCOUNT_DISABLED abgewiesen.
 
-VORGAENGER: DOMAIN_MODEL §7A, SM_CONNECTION §5
-  Tabellenname: vpn_reason_registry (BASE-000 K-03)
+VORGAENGER: DOMAIN_MODEL 7A, SM_CONNECTION 5; XPN B342 Abschnitt 3
+  (Prioritaetenkette). Tabellenname: vpn_reason_registry (BASE-000 K-03)
 
 ================================================================================
 1) SCHEMA: vpn_reason_registry
 ================================================================================
 
-  Feld                           Typ          Constraint     Beschreibung
-  ────────────────────────────── ──────────── ────────────── ──────────────────
-  reason_code                    VARCHAR(64)  PK             Kanonischer Code
-  allowed_op_status              ENUM         NOT NULL       RESTRICTED|DISABLED
-  is_restoreable                 TINYINT(1)   NOT NULL       Admin-Restore erlaubt?
-  precedence_rank                INT          NOT NULL       Prioritaet bei Multi-Reason
-                                                             (1=hoechste, nur RESTRICT_*)
-  default_restore_window_days    INT          NULL           Restore-Fenster in Tagen
-  revocation_mode                ENUM         NOT NULL       NONE|IMMEDIATE|
-                                                             AFTER_RESTORE_WINDOW|
-                                                             MANUAL_ONLY
-  auto_finalize_to_reason_code   VARCHAR(64)  FK→self, NULL  Ziel-DISABLE-Reason
-                                                             bei Restrict-Timeout
-  default_restrict_window_days   INT          NULL           Restrict-Timeout in Tagen
-  description                    TEXT         NOT NULL       Admin-facing Beschreibung
+  Feld                         Typ           Constraint     Beschreibung
+  ---------------------------- ------------- -------------- ----------------
+  reason_code                  VARCHAR(64)   PK, ascii_bin  Kanonischer Code
+  allowed_op_status            ENUM          NOT NULL       RESTRICTED |
+                                                            DISABLED
+  is_restoreable               TINYINT(1)    NOT NULL       T-08 erlaubt?
+  precedence_rank              INT UNSIGNED  NULL, UNIQUE   Rang bei mehreren
+                                                            Gruenden; nur bei
+                                                            RESTRICT_* (1 =
+                                                            hoechster)
+  default_restore_window_days  INT UNSIGNED  NULL           Restore-Fenster
+  revocation_mode              ENUM          NOT NULL       NONE | IMMEDIATE |
+                                                            AFTER_RESTORE_
+                                                            WINDOW |
+                                                            MANUAL_ONLY
+  auto_finalize_to_reason_code VARCHAR(64)   FK -> self,    Ziel-DISABLE-
+                                             NULL           Grund der
+                                                            Finalisierung
+  default_restrict_window_days INT UNSIGNED  NULL           Finalisierungs-
+                                                            fenster
+  description                  TEXT          NOT NULL       Anzeige (KO-1)
+
+  BEDINGUNGEN IN DER TABELLE (CHECK; BASE-000_010 VR-3 strenger sql_mode):
+    C1  (allowed_op_status = 'RESTRICTED') = (precedence_rank IS NOT NULL)
+        - einen Rang tragen genau die RESTRICT_*-Codes. UNIQUE auf
+        precedence_rank laesst mehrere NULL zu; damit ist der Rang unter
+        den RESTRICT_*-Codes eindeutig (RR-05). [BF-0124 Fund 10]
+    C2  default_restore_window_days IS NULL OR
+        default_restore_window_days BETWEEN 1 AND 3650
+    C3  default_restrict_window_days IS NULL OR
+        default_restrict_window_days BETWEEN 1 AND 3650
+    C4  (allowed_op_status = 'RESTRICTED') = (revocation_mode = 'NONE')
+        - genau die DISABLE_*-Codes haben eine Art des Widerrufs.
+  Die Bedingungen RR-02 bis RR-04 und RR-06 vergleichen Zeilen
+  untereinander und stehen deshalb nicht im CHECK: Sie prueft der
+  Pruefschritt der Migration, die die Zeilen schreibt (Abschnitt 5),
+  und der Test T-RR-03.
 
 ================================================================================
 2) KANONISCHE RESTRICT-CODES (op_status=RESTRICTED)
 ================================================================================
 
-  Code                          Prio  Finalisiert zu              Window
-  ───────────────────────────── ───── ─────────────────────────── ──────
-  RESTRICT_ADMIN_MANUAL         1     (keine Auto-Finalisierung)  NULL
-  RESTRICT_UNCLAIMED_OVERDUE    2     DISABLE_UNCLAIMED_TIMEOUT   Settings
-  RESTRICT_PLAN_LIMIT_EXCEEDED  3     DISABLE_PLAN_LIMIT_TIMEOUT  Settings
-  RESTRICT_EXPIRY_PASSED        4     DISABLE_EXPIRY_TIMEOUT      Settings
-  RESTRICT_QUOTA_EXHAUSTED      5     DISABLE_QUOTA_TIMEOUT       Settings
-  RESTRICT_CUSTOMER_PAUSED      6     (keine Auto-Finalisierung)  NULL
+  Code                          Rang Finalisiert zu              Fenster
+  ----------------------------- ---- --------------------------- --------
+  RESTRICT_ADMIN_MANUAL         1    (keine)                     -
+  RESTRICT_UNCLAIMED_OVERDUE    2    DISABLE_UNCLAIMED_TIMEOUT   claim_
+                                                                 deadline
+                                                                 (FR-1)
+  RESTRICT_PLAN_MISSING         3    DISABLE_PLAN_MISSING_       30 Tage
+                                     TIMEOUT
+  RESTRICT_PLAN_EXPIRED         4    DISABLE_PLAN_EXPIRED_       90 Tage
+                                     TIMEOUT
+  RESTRICT_PLAN_LIMIT_EXCEEDED  5    DISABLE_PLAN_LIMIT_TIMEOUT  30 Tage
+  RESTRICT_EXPIRY_PASSED        6    DISABLE_EXPIRY_TIMEOUT      30 Tage
+  RESTRICT_QUOTA_EXHAUSTED      7    DISABLE_QUOTA_TIMEOUT       45 Tage
+  RESTRICT_CUSTOMER_PAUSED      8    (keine)                     -
+
+  Die Fenster sind VORSCHLAEGE dieses Moduls und Werte des Betreibers;
+  geaendert werden sie nur ueber den Weg aus Abschnitt 5. Die Rang-
+  zahlen sind die gespeicherten Werte von precedence_rank.
 
   KLARSTELLUNG RESTRICT_ADMIN_MANUAL (R-08):
-  "ADMIN" im Code-Namen = der AKTEUR (Admin der restrictet),
-  NICHT das Ziel. ADMIN-Connections koennen NICHT restricted werden.
-  Not-Aus fuer ADMIN = DISABLE (IMMEDIATE).
+  "ADMIN" im Code-Namen ist der AKTEUR (die Verwaltung schraenkt ein),
+  NICHT das Ziel. Connections der Rolle ADMIN koennen NICHT
+  eingeschraenkt werden (INV-56). Not-Aus fuer ADMIN = Sperrung.
+
+  DIE ZWEI PLAN-GRUENDE (BASE-100 ANF-PO-02 f; MOD-010 ANF-PL-02 b,
+  DEC-PL-09, DEC-PL-10): RESTRICT_PLAN_MISSING (nie ein Plan gebucht)
+  und RESTRICT_PLAN_EXPIRED (Plan abgelaufen). Sie treffen nur
+  Connections eines Kunden der Rolle USER (INV-92) und nie beide
+  zugleich (BASE-100_050 PF-8). Bedingungsquelle ist die Auskunft AK-6
+  (BASE-100_050 Abschnitt 4a) im Bewerter; die Quellzeile der Bedingung
+  fuehrt BASE-080 (ANF-ID-03 c; ebenso BASE-100 ANF-PO-04 g).
+
+  KLARSTELLUNG RESTRICT_EXPIRY_PASSED: Gilt fuer expiry_date, die
+  Laufzeit EINER Connection, die SYSTEM oder ADMIN setzt (BASE-010_020
+  VC-07). Die Laufzeit eines Plans gehoert dem Kunden und fuehrt zu
+  den Plan-Gruenden; MOD-010 schreibt expiry_date nie.
 
 ================================================================================
 3) KANONISCHE DISABLE-CODES (op_status=DISABLED)
 ================================================================================
 
-  Code                          Restorebar  Revocation-Mode
-  ───────────────────────────── ─────────── ──────────────────
-  DISABLE_UNCLAIMED_TIMEOUT     Nein        IMMEDIATE
-  DISABLE_QUOTA_TIMEOUT         Nein        IMMEDIATE
-  DISABLE_EXPIRY_TIMEOUT        Nein        IMMEDIATE
-  DISABLE_PLAN_LIMIT_TIMEOUT    Nein        IMMEDIATE
-  DISABLE_CUSTOMER_SUSPENDED    Ja          AFTER_RESTORE_WINDOW
-  DISABLE_CUSTOMER_DELETED      Nein        IMMEDIATE
-  DISABLE_ADMIN_MANUAL          Ja          AFTER_RESTORE_WINDOW
-  DISABLE_ADMIN_ABUSE           Nein        IMMEDIATE
-  DISABLE_SECURITY_COMPROMISE   Nein        IMMEDIATE
+  Code                          Restorebar Widerruf              Restore-
+                                                                 fenster
+  ----------------------------- ---------- --------------------- --------
+  DISABLE_UNCLAIMED_TIMEOUT     Nein       IMMEDIATE             -
+  DISABLE_PLAN_MISSING_TIMEOUT  Nein       IMMEDIATE             -
+  DISABLE_PLAN_EXPIRED_TIMEOUT  Nein       IMMEDIATE             -
+  DISABLE_PLAN_LIMIT_TIMEOUT    Nein       IMMEDIATE             -
+  DISABLE_EXPIRY_TIMEOUT        Nein       IMMEDIATE             -
+  DISABLE_QUOTA_TIMEOUT         Nein       IMMEDIATE             -
+  DISABLE_CUSTOMER_SUSPENDED    Ja         AFTER_RESTORE_WINDOW  30 Tage
+  DISABLE_CUSTOMER_DELETED      Nein       IMMEDIATE             -
+  DISABLE_CONNECTION_DELETED    Nein       IMMEDIATE             -
+  DISABLE_ADMIN_MANUAL          Ja         AFTER_RESTORE_WINDOW  30 Tage
+  DISABLE_ADMIN_ABUSE           Nein       IMMEDIATE             -
+  DISABLE_SECURITY_COMPROMISE   Nein       IMMEDIATE             -
 
-  KLARSTELLUNG DISABLE_ADMIN_ABUSE vs DISABLE_SECURITY_COMPROMISE:
+  Kein DISABLE_*-Code hat derzeit MANUAL_ONLY; der Modus bleibt im
+  Wertevorrat (LR-03).
+
+  KLARSTELLUNG DISABLE_ADMIN_ABUSE und DISABLE_SECURITY_COMPROMISE:
   DISABLE_ADMIN_ABUSE = nachgewiesener Missbrauch (Schuldzuweisung).
-  DISABLE_SECURITY_COMPROMISE = Sicherheitsvorfall ohne Schuldzuweisung
-  (z.B. Credential-Leak vermutet, Geraet gestohlen, verdaechtige
-  Login-Muster, praeventive Massnahme auf Kundenwunsch).
+  DISABLE_SECURITY_COMPROMISE = Sicherheitsvorfall ohne Schuld-
+  zuweisung (Zugangsdaten vermutlich bekannt geworden, Geraet
+  gestohlen, verdaechtige Anmeldungen, Vorsorge auf Wunsch des Kunden).
 
-  KLARSTELLUNG DISABLE_CUSTOMER_DELETED (OPEN-010-01 [REVISED] 2026-05-11):
-  Customer-Account wurde geloescht (web_customers.status=DELETED).
-  Connection wird in Tombstone-Zustand versetzt: op_status=DISABLED,
-  op_reason_code=DISABLE_CUSTOMER_DELETED, revoked_at und quarantine_until
-  atomar gesetzt via LR-01 (revocation_mode=IMMEDIATE). Auth-Kindtabellen-
-  Rows werden im selben atomaren Write physisch geloescht (Credentials
-  sofort weg). Connection-Row bleibt fuer quarantine_days als Tombstone
-  — customer_id bleibt fuer Forensik-Zuordbarkeit (Anti-Reuse-Confusion,
-  B064 §5.4). Nach Ablauf entfernt der Janitor die Tombstone-Row physisch
-  und schreibt CONNECTION_DELETED-Event in log_connection_lifecycle
-  (INV-78). Nicht restorebar (DELETED ist terminal, INV-69).
+  KLARSTELLUNG DISABLE_CUSTOMER_DELETED (OPEN-010-01 [REVISED]
+  2026-05-11): Der Kunde ist geloescht (web_customers.status=DELETED).
+  Jede seiner Connections wird Tombstone (BASE-010_070 Abschnitt 5;
+  INV-66, INV-81, INV-84): Sperrung, Widerruf und Loeschen der Auth-
+  Zeile in EINER Transaktion; die Zeile bleibt bis zum Ende der
+  Quarantaene stehen und wird dann von BASE-070 geloescht (BASE-070_060
+  R2). customer_id bleibt fuer die Forensik. Nicht wiederherstellbar
+  (DELETED ist terminal, INV-69).
+
+  KLARSTELLUNG DISABLE_CONNECTION_DELETED (neu in v1.1; BASE-100
+  ANF-PO-02 e): Eine EINZELNE Connection wird entzogen - der Kunde
+  loescht sie im Panel, die Verwaltung loescht sie, oder ein Wechsel
+  des Tunneltyps ersetzt sie (BASE-010_080 R3b). Ablauf wie der
+  Tombstone, nur fuer diese eine Connection (T-10, BASE-010_070
+  Abschnitt 3). Was widerrufen ist, zaehlt nicht mehr gegen das Budget
+  (BASE-100_040 ZR-4); der Verbrauch der Periode zaehlt weiter
+  (BASE-100_050 KQ-3).
 
   ENTFALLENE CODES:
-  DISABLE_ROLE_CHANGE entfaellt — Rollenwechsel ist in-place
-  Mutation (D002), kein DISABLE-Event.
+  DISABLE_ROLE_CHANGE entfaellt - der Rollenwechsel aendert die
+  Connection an Ort und Stelle (D002), er sperrt nicht.
 
 ================================================================================
-4) MULTI-REASON PRECEDENCE (MUST)
+4) MEHRERE GRUENDE: RANG UND FRISTEN (MUST)
 ================================================================================
 
-  Wenn mehrere RESTRICT-Gruende gleichzeitig gelten, wird der Grund
-  mit dem NIEDRIGSTEN precedence_rank als op_reason_code gespeichert
-  (1 = hoechste Prioritaet).
+  Gelten mehrere RESTRICT-Gruende zugleich, wird der Grund mit dem
+  NIEDRIGSTEN precedence_rank als op_reason_code gespeichert (INV-22,
+  mit der Ausnahme bei nicht lesbarer Auskunft: INV-22 Satz 2). Im
+  Betrieb entscheidet allein der gespeicherte Wert von
+  precedence_rank; die Tabelle in Abschnitt 2 nennt ihn.
 
-  SoT: vpn_reason_registry.precedence_rank (INT, UNIQUE ueber alle
-  RESTRICT_*-Codes). Die Textliste oben ist illustrativ — im Betrieb
-  entscheidet ausschliesslich der precedence_rank-Wert.
+  FR-1  FRIST DER FINALISIERUNG (restrict_finalize_at). Sie wird von
+        der Uebergangsroutine geschrieben (INV-94), bei Eintritt in
+        RESTRICTED, bei jedem Wechsel des gespeicherten Grundes und beim
+        Claim:
+          a) Grund OHNE Auto-Finalisierung: NULL (INV-15).
+          b) Grund MIT Auto-Finalisierung, Connection MIT Kunden:
+             jetzt + default_restrict_window_days des Grundes.
+          c) Grund MIT Auto-Finalisierung, Connection OHNE Kunden:
+             claim_deadline - gleich welcher Grund gespeichert ist
+             (INV-91).
+        Ein Wechsel des Grundes beginnt die Frist neu; sie wird nie aus
+        einem frueheren Grund fortgeschrieben.
+  FR-2  DIE HARTE FRIST OHNE CLAIM bleibt davon unberuehrt: Erreicht
+        eine Connection ohne Kunden claim_deadline, sperrt der Bewerter
+        sie mit DISABLE_UNCLAIMED_TIMEOUT (BASE-080_020 Schritt E3),
+        auch wenn ein Grund ohne Auto-Finalisierung gespeichert ist.
+  FR-3  WAS FUER DIE FINALISIERUNG FOLGT: Es laeuft immer nur die Frist
+        des gespeicherten Grundes. Ein hoeherrangiger Grund ohne
+        Fenster (RESTRICT_ADMIN_MANUAL) haelt die Finalisierung an,
+        solange er gespeichert ist; der niedrigste Rang
+        (RESTRICT_CUSTOMER_PAUSED) haelt nie eine andere Frist an.
+
+  BEGRUENDUNG DER RANGFOLGE (BF-0087; Abweichung von XPN B342
+  Abschnitt 3, ausgewiesen):
+  B342 ordnet die Gruende der Selbstbedienung fuer die Antwort des
+  AAA-Dienstes: Verwaltung > Ablauf > Kontingent > ueberfaelliger
+  Claim. Die Wirkung ist in beiden Ordnungen dieselbe (RESTRICTED:
+  verbunden, interne Dienste ja, Internet nein). Der Rang bestimmt hier
+  aber zusaetzlich, welcher Grund angezeigt wird und welche Frist zur
+  endgueltigen Sperrung laeuft. Darum:
+    a) RESTRICT_UNCLAIMED_OVERDUE vor Ablauf und Kontingent: Eine
+       Connection ohne Kunden kann niemand ausser durch den Claim
+       wieder nutzbar machen; "bitte uebernehmen" ist der Hinweis, der
+       weiterhilft. Ihre Frist ist die zugesagte Claim-Frist (FR-1 c);
+       nach B342 liefe das Fenster des Ablaufs oder des Kontingents und
+       koennte die Connection vor claim_deadline endgueltig sperren.
+       Nach dem Claim gilt der Grund nicht mehr; die Frage nach seinem
+       Rang stellt sich dann nicht.
+    b) Die Plan-Gruende vor Plan-Limit, Ablauf und Kontingent: Ohne
+       gueltigen Plan erreicht der Kunde das Internet nicht, gleich was
+       sonst gilt (BASE-100 DEC-PO-18); eine Buchung ist der Schritt,
+       der weiterhilft, und mit ihr aendern sich Limit und Kontingent.
+       Ohne laufenden Plan gibt es kein Plan-Limit (BASE-100_050 LM-1);
+       die Gruende 3/4 und 5 treffen nie zugleich.
+    c) Ablauf vor Kontingent wie in B342.
+    d) Die Pause des Kunden zuletzt: Sie ist freiwillig, jederzeit
+       aufhebbar und soll keine andere Frist anhalten.
+  RESTRICT_ADMIN_MANUAL bleibt der hoechste Rang wie in B342.
 
 ================================================================================
-5) INVARIANTEN
+5) WERTE, GRENZEN UND AENDERUNGSWEG DER FENSTER (BASE-090 ANF-ST-09)
 ================================================================================
 
-  RR-01  allowed_op_status=RESTRICTED → Restricted ist per se
-         reversibel (unabhaengig von is_restoreable)
-  RR-02  auto_finalize_to_reason_code → Zielcode muss
-         allowed_op_status=DISABLED haben
-  RR-03  auto_finalize_to_reason_code gesetzt →
-         default_restrict_window_days MUSS gesetzt sein
-  RR-04  revocation_mode=AFTER_RESTORE_WINDOW →
-         default_restore_window_days MUSS gesetzt sein
-  RR-05  precedence_rank ist UNIQUE innerhalb aller RESTRICT_*-Codes
+  WAS DIE FENSTER SIND: default_restrict_window_days und
+  default_restore_window_days sind Spalten dieser Tabelle - ein Wert je
+  Grund, Teil des Fachobjekts. Sie sind KEINE Settings-Keys (BASE-090
+  DEC-ST-01); das Wort "Settings" der Fassung v1.0 meinte: vom
+  Betreiber festzulegen.
+
+  GRENZEN: je 1 bis 3650 Tage (CHECK C2, C3). Die Fenster eines Grundes
+  ohne Auto-Finalisierung bzw. ohne AFTER_RESTORE_WINDOW sind NULL
+  (RR-03, RR-04). RESTRICT_UNCLAIMED_OVERDUE hat kein Fenster: Seine
+  Frist ist claim_deadline (FR-1 c; RR-03 Ausnahme).
+
+  AENDERUNGSWEG: Zeilen und Fenster schreibt allein eine Migration im
+  Einspielablauf von BASE-000 (Konto system_schema, BASE-000_010
+  Abschnitt 2.4). Zur Laufzeit aendert niemand die Tabelle - auch nicht
+  die Verwaltung (anders als v1.0: description war dort durch ADMIN
+  aenderbar; das entfaellt, weil webpanel keine Tabelle schreibt,
+  BASE-000_010 Abschnitt 2.3). Die Migration prueft vor dem Schreiben
+  RR-02 bis RR-04 und RR-06 und bricht sonst ab.
+
+  WIRKUNG EINER AENDERUNG: nur auf kuenftige Eintritte und
+  Grundwechsel. Bereits geschriebene Fristen (restrict_finalize_at,
+  restore_until) bleiben, wie sie sind: Sie sind beim Eintritt
+  festgeschrieben und werden nie rueckwirkend neu gerechnet.
+
+  VERHAELTNIS ZU vpn_claim_deadline_days (ANF-ST-09): Der Key bestimmt
+  bei der Anlage claim_deadline (BASE-010_070 Abschnitt 4); Eigentuemer
+  des Keys ist MOD-001. Der Grund RESTRICT_UNCLAIMED_OVERDUE fuehrt
+  kein eigenes Fenster, er nimmt claim_deadline (FR-1 c). Damit gibt es
+  fuer eine Connection ohne Kunden genau EINE Frist.
 
 ================================================================================
-6) PANEL-CONSUMABILITY
+6) INVARIANTEN DER REGISTRY
 ================================================================================
 
-  Panel zeigt: op_reason_code als Badge mit Farbe/Icon.
-  Mouseover: description aus vpn_reason_registry.
-  Admin sieht zusaetzlich: is_restoreable, revocation_mode,
-  restrict_finalize_at (materialisiert aus restrict_window_days).
-  SOLL/IST: Projection zeigt ob Kernel-Enforcement mit
-  op_reason_code uebereinstimmt (DP-07c).
+  RR-01  allowed_op_status=RESTRICTED: Einschraenkung ist an sich
+         umkehrbar (unabhaengig von is_restoreable). -> INV-57 Satz 2
+  RR-02  auto_finalize_to_reason_code gesetzt: Der Zielcode hat
+         allowed_op_status=DISABLED und is_restoreable=0. -> INV-57
+  RR-03  auto_finalize_to_reason_code gesetzt: default_restrict_window_
+         days gesetzt - ausser bei RESTRICT_UNCLAIMED_OVERDUE (FR-1 c).
+         Ohne Auto-Finalisierung: NULL. -> INV-58
+  RR-04  revocation_mode=AFTER_RESTORE_WINDOW genau dann, wenn
+         default_restore_window_days gesetzt ist. -> INV-59
+  RR-05  precedence_rank eindeutig und genau bei den RESTRICT_*-Codes
+         gesetzt (C1 und UNIQUE). -> INV-60
+  RR-06  is_restoreable=1 nur bei revocation_mode AFTER_RESTORE_WINDOW
+         oder MANUAL_ONLY: Ein sofort widerrufener Grund ist nie
+         wiederherstellbar. -> INV-59 Satz 2
+  RR-07  Die kanonischen Codes der Abschnitte 2 und 3 sind nach dem
+         Einspielen vollstaendig vorhanden, und es gibt keine anderen.
+         -> INV-60 Satz 2
+
+================================================================================
+7) PANEL-CONSUMABILITY
+================================================================================
+
+  Das Panel zeigt op_reason_code als Kennzeichen mit Farbe und Symbol;
+  beim Darueberfahren die description. Die Verwaltung sieht zusaetzlich
+  is_restoreable, revocation_mode, restrict_finalize_at und
+  restore_until der Connection (die Fristen sind beim Eintritt
+  festgeschrieben, FR-1).
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
 ================================================================================

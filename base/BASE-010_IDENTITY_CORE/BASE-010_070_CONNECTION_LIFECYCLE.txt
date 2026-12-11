@@ -1,219 +1,486 @@
 ================================================================================
-BASE-010 — CONNECTION LIFECYCLE (Zwei-Ebenen-Modell)
+BASE-010 - CONNECTION LIFECYCLE (Zwei-Ebenen-Modell)
 ================================================================================
 DATEI: BASE-010_070_CONNECTION_LIFECYCLE.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Definiert das Lifecycle-Modell fuer VPN-Connections. Loest
-  SM_CONNECTION.txt (deprecated model/) vollstaendig auf.
+  Lebenszyklus der VPN-Connections: Zustaende, Uebergaenge, Anlage,
+  Tombstone, Widerruf und die Routinen, die das alles schreiben. Loest
+  SM_CONNECTION (deprecated model/) auf.
 
   Zwei Ebenen:
-  1. OWNERSHIP — abgeleitet aus customer_id (PREPROVISIONED|CLAIMED)
-  2. OP_STATUS — persistiert (ACTIVE|RESTRICTED|DISABLED)
+  1. OWNERSHIP - abgeleitet aus customer_id (PREPROVISIONED | CLAIMED)
+  2. OP_STATUS - gespeichert (ACTIVE | RESTRICTED | DISABLED)
 
-VORGAENGER: SM_CONNECTION.txt (deprecated model/)
+VORGAENGER: SM_CONNECTION (deprecated model/); Changelog v2.0
+  (Abschnitte 4 und 5)
+
+ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
+  welche Vorbedingung gilt. WANN ein berechneter Uebergang faellig ist,
+  entscheidet der Bewerter (BASE-080_020); wie der Zustand im Kernel
+  hergestellt wird, die Herstellung (BASE-080_030); Budget und Rate
+  BASE-100_040; Adressen und Quarantaene BASE-070_060.
+
+================================================================================
+0) FORM DER ROUTINEN UND AUFRUFMUSTER
+================================================================================
+
+  ZWEI SCHICHTEN:
+  SP  SCHREIBPROZEDUREN: gespeicherte Routinen dieses Moduls (SQL
+      SECURITY DEFINER, Definierer system_ident; BASE-000_010 ZG-3).
+      Allein sie schreiben op_status, op_reason_code, die Gruppen A
+      bis C, customer_id, claimed_at, claim_token_hash, access_role,
+      die Auth-Zeilen und die Kundenfelder (INV-94). Jede prueft die
+      Feldbedingungen ihres Vorgangs (INV-05 bis INV-21, INV-56,
+      INV-81 d) und schreibt ihr Ereignis (BASE-010_060 LL-2). Keine
+      Schreibprozedur schliesst die Transaktion ab.
+  AB  ABLAEUFE: Funktionen der Bibliothek dieses Moduls. Ein Ablauf
+      beginnt die Transaktion, nimmt die Sperren, ruft die fremden
+      Bausteine (Budget BA, Buchungskern, Bewertungskern, Allokator,
+      Auftrag) und die Schreibprozeduren, und schliesst ab.
+  Aufrufer: die Werkzeuge dieses Moduls (vpn-connection, vpn-customer;
+  BASE-010_INDEX Abschnitt 5), der Bewerter und vpn-role-change
+  (BASE-080), die Laeufe von BASE-070 (Loeschung nach Quarantaene).
+  Das Panel ruft nie selbst: Eine Handlung einer Person kommt ueber den
+  privilegierten Auftragsweg mit --actor (BASE-080 ANF-PA-03 a).
+
+  REGELN JEDES ABLAUFS:
+    AM-1  Isolation READ COMMITTED, Sitzungszeitzone '+00:00'
+          (BASE-000_010 VR-1, VR-2; BASE-100_040 BP-0; BASE-070_070
+          U-6). "jetzt" ist die Zeit der Datenbank in der Transaktion.
+    AM-2  SPERREN IN FESTER REIHENFOLGE: Pools (in der Reihenfolge
+          BASE-070_060 V-2), dann die Zeile des Kunden, dann
+          Connection-Zeilen aufsteigend nach id (BASE-100_040 BZ-3;
+          BASE-080_060 RC3 a). Die Pool-Sperre ist die ERSTE Anweisung
+          der Transaktion (BASE-070_060 V-2; ANF-SC-01 b). Ein Ablauf,
+          der eine Connection einem Kunden zuordnet oder fuer ihn
+          anlegt, sperrt die Kundenzeile, bevor er eine Connection-Zeile
+          sperrt (BASE-080 ANF-PA-01 q). INV-93
+    AM-3  ZULASSUNG: Anlage mit Kunden, Claim, Wiederherstellung einer
+          Connection mit Kunden und Rollenwechsel rufen BA als PRUEFUNG
+          in IHRER Transaktion und schreiben nur bei ALLOWED (BASE-100
+          ANF-PO-02 a; BASE-100_040 BP-0 bis BP-5). Die Wiederherstellung
+          einer Connection OHNE Kunden ruft BA nicht (ZL-5). INV-93
+    AM-4  AUFTRAG: Jeder Ablauf, der den herzustellenden Zustand
+          aendert, traegt in DERSELBEN Transaktion den Auftrag ein
+          (BASE-080_050 Abschnitt 3): bei Anlage, jedem Statuswechsel,
+          Widerruf, Tombstone, T-10, Rolle/Slot/Adressen und
+          Kennwortwechsel - nicht beim reinen Grundwechsel, nicht beim
+          Claim ohne Statuswechsel, nicht bei Hinweisfeldern und nicht
+          bei der Loeschung nach Quarantaene (BASE-080 ANF-PA-01 a).
+    AM-5  WIEDERHOLEN: Bricht die Datenbank die Transaktion wegen
+          Verklemmung oder Wartezeit ab, wird der Ablauf als Ganzes
+          begrenzt wiederholt (BASE-000_010 VR-2); jeder Ablauf ist
+          dafuer wiederholbar gebaut (ist der Zielzustand erreicht,
+          endet er ohne Aenderung und ohne Fehler).
+    AM-6  NACH DEM COMMIT: Herstellung ueber den Auftrag (BASE-080),
+          Zustellung von Zugangsdaten und Profilen (BASE-110), Anstoss
+          des Bewerters nach einer Handlung (BASE-080 ANF-PA-01 f). Nie
+          vor dem Commit.
 
 ================================================================================
 1) OWNERSHIP (abgeleitet, KEIN eigenes Feld)
 ================================================================================
 
-  PREPROVISIONED: customer_id IS NULL
-    Connection existiert, ist aber keinem Customer zugeordnet.
-    Wartet auf Claim.
-
-  CLAIMED: customer_id IS NOT NULL
-    Connection ist einem Customer zugeordnet.
-    Einmal CLAIMED = immer CLAIMED (monotonic).
-    "Unclaim" existiert nicht — stattdessen: neue Connection.
+  PREPROVISIONED: customer_id IS NULL - die Connection ist keinem Kunden
+    zugeordnet und wartet auf den Claim.
+  CLAIMED: customer_id IS NOT NULL - gehoert einem Kunden. Einmal
+    CLAIMED = immer CLAIMED. Ein "Unclaim" gibt es nicht; stattdessen
+    eine neue Connection.
 
 ================================================================================
 2) OPERATIVE ZUSTAENDE (op_status)
 ================================================================================
 
   ACTIVE:
-    VPN-Auth akzeptiert. Full Tunnel (Internet). Panel-Zugriff moeglich.
-    op_reason_code = NULL. restricted_at = NULL, disabled_at = NULL.
+    Anmeldung angenommen, voller Tunnel (Internet), Panel erreichbar.
+    op_reason_code, restricted_at, disabled_at sind NULL.
 
   RESTRICTED:
-    VPN-Auth akzeptiert (Tunnel kommt hoch).
-    NUR Walled Garden (SERVICE_NET: Panel, DNS, NTP).
-    Kein Internet, kein WAN-Forward. Hard-Cut bei Eintritt.
-    op_reason_code = RESTRICT_* (NOT NULL, aus vpn_reason_registry).
+    Anmeldung angenommen (der Tunnel kommt hoch). NUR interne Dienste
+    (SERVICE_NET: Panel, DNS, NTP; der Weg zu einem Plan gehoert dazu,
+    BASE-100 ANF-PO-07). Kein Internet. Beim Eintritt aus ACTIVE wird
+    der Fluss geschnitten (BASE-080_050, Merkmal flow_cut).
+    op_reason_code = RESTRICT_* (NOT NULL).
 
   DISABLED:
-    VPN-Auth abgelehnt (RADIUS reject / WG-Auth reject).
-    Kein Tunnel. Operativer Hard-Stop. Hard-Cut bei Eintritt.
-    op_reason_code = DISABLE_* (NOT NULL, aus vpn_reason_registry).
-    Ggf. Restore-Fenster (reason-abhaengig).
-    Danach: Revocation → Quarantaene → Pool-Rueckfuehrung.
+    Anmeldung abgelehnt. Kein Tunnel. Beim Eintritt wird die Sitzung
+    geschnitten. op_reason_code = DISABLE_* (NOT NULL). Je nach Grund
+    ein Restore-Fenster; danach Widerruf, Quarantaene, Loeschung
+    (Abschnitt 6).
 
 ================================================================================
-3) TRANSITIONEN
+3) UEBERGAENGE
 ================================================================================
 
-  ID    Von         Nach         Trigger                    Akteur
-  ───── ─────────── ──────────── ────────────────────────── ──────────
-  T-01  ACTIVE      ACTIVE       Claim (Ownership-Wechsel)  USER(REQ)
-        RESTRICTED  ACTIVE       Claim + Unrestrict
-  T-02  ACTIVE      RESTRICTED   Grace abgelaufen           JOB
-  T-03  ACTIVE      RESTRICTED   Quota/Expiry/Plan/Pause    SYSTEM/ADMIN
-  T-04  ACTIVE      DISABLED     Disable (reason-param.)    ADMIN
-  T-05  RESTRICTED  ACTIVE|RESTR Re-Evaluation (policy)     ADMIN/SYSTEM
-  T-06  RESTRICTED  DISABLED     Restrict-Timeout (Auto)    JOB
-  T-07  RESTRICTED  DISABLED     Disable (reason-param.)    ADMIN
-  T-08  DISABLED    ACTIVE|RESTR Admin Restore (policy-eval) ADMIN
-  T-09  *           *            Rollenwechsel (in-place)   ADMIN
-                                 access_role + ip_slot Mutation (D002)
+  ID    Von              Nach               Ausloeser            Akteur
+  ----- ---------------- ------------------ -------------------- ---------
+  T-01  ACTIVE|RESTR.    ACTIVE|RESTR.      Claim (Kunde wird    USER
+        (ohne Kunden)    (Kern)             zugeordnet)
+  T-02  ACTIVE           RESTRICTED         Ende der Grace ohne  SYSTEM
+                                            Claim
+  T-03  ACTIVE           RESTRICTED         ein anderer Grund    SYSTEM,
+                                            tritt ein            USER,
+                                                                 ADMIN
+  T-04  ACTIVE           DISABLED           Sperrung (Grund als  ADMIN,
+                                            Parameter)           SYSTEM
+  T-05  RESTRICTED       ACTIVE oder        Bewertung: Grund     SYSTEM,
+                         anderer Grund      entfaellt/wechselt   USER,
+                                                                 ADMIN
+  T-06  RESTRICTED       DISABLED           Finalisierung        SYSTEM
+  T-07  RESTRICTED       DISABLED           Sperrung (Grund als  ADMIN,
+                                            Parameter)           SYSTEM
+  T-08  DISABLED         ACTIVE|RESTR.      Wiederherstellung    ADMIN
+        (nicht                              (Kern)
+        widerrufen)
+  T-09  ACTIVE|RESTR.|   gleicher Status,   Rollenwechsel des    ADMIN
+        DISABLED (nicht  neue Rolle und     Kunden (Kaskade)
+        widerrufen)      Adressen (Kern)
+  T-10  ACTIVE|RESTR.|   DISABLED +         Entzug einer         USER,
+        DISABLED (nicht  Widerruf           Connection           ADMIN
+        widerrufen)      (DISABLE_CONNEC-
+                         TION_DELETED)
 
-  WICHTIG: T-04/T-07 sind REASON-PARAMETRISIERT. Der op_reason_code
-  bestimmt Effekte (Restore-Fenster, Revocation-Timing).
+  "Akteur" nennt, wer den Uebergang ausloesen darf; im Protokoll steht,
+  wer ihn ausgeloest hat (BASE-010_060 Abschnitt 3). SYSTEM ist der
+  Bewerter (vpn-policy-eval; ersetzt "JOB" und "Reconcile" der v1.0,
+  BASE-080 ANF-PA-01 d). Bei T-03 und T-05 sind USER und ADMIN Akteur,
+  wenn ihre Handlung (Pause, Verwaltungs-Einschraenkung, Laufzeit) den
+  Bewertungskern in ihrer Transaktion den Uebergang ausloesen laesst.
+  T-04 und T-07 durch SYSTEM: Kaskade aus der Sperrung oder Loeschung
+  des Kunden (BASE-080_020 E2) und die harte Frist ohne Claim (E3).
 
-  T-01 (CLAIM):
-    PREPROVISIONED Connection wird CLAIMED. customer_id wird gesetzt.
-    Wenn Connection RESTRICTED war (z.B. UNCLAIMED_OVERDUE) und
-    der Restrict-Grund durch Claim wegfaellt → op_status=ACTIVE.
+  T-04 und T-07 sind GRUND-PARAMETRISIERT: Der Grund bestimmt Restore-
+  Fenster und Art des Widerrufs (vpn_reason_registry).
 
-  T-02/T-03 (RESTRICT):
-    op_status = RESTRICTED, op_reason_code = hoechstpriorer Grund.
-    restricted_at = NOW(). restrict_finalize_at materialisiert
-    aus vpn_reason_registry.default_restrict_window_days.
-    Hard-Cut: Conntrack-Flush + nftables Set-Update.
+  T-01 CLAIM (Ablauf; Werkzeug: vpn-connection claim, ausgefuehrt fuer
+  MOD-001):
+    Vorbedingungen (sonst Ablehnung ohne Aenderung):
+      a) Token passt: SHA-256 der Eingabe = claim_token_hash (CT-4).
+      b) Die Connection ist ohne Kunden, nicht DISABLED, nicht
+         widerrufen, und jetzt < claim_deadline.
+      c) Der Kunde ist ACTIVE und traegt DIESELBE Rolle wie die
+         Connection (sonst CLAIM_ROLE_MISMATCH; INV-101). Begruendung:
+         Der Claim bekommt keinen neuen Slot (keine Pool-Sperre,
+         BASE-080_060); eine fremde Rolle verletzte INV-40.
+    Ablauf in EINER Transaktion: Kundenzeile sperren (AM-2) -
+    Connection-Zeile sperren - Vorbedingungen pruefen - Gutschrift
+    einloesen, falls die Connection eine offene traegt: Buchungskern von
+    MOD-010 (MOD-010_030 GU-2; ANF-PL-02 c), lehnt er ab, scheitert der
+    Claim als Ganzes - BA mit Vorhaben CLAIM (AM-3) - Schreibprozedur:
+    customer_id, claimed_at := jetzt, claim_token_hash := NULL
+    (INV-72); Ereignis CLAIM - Bewertungskern (BASE-080_020 Abschnitt
+    5): Fuer den Kunden koennen jetzt andere Gruende gelten (etwa
+    RESTRICT_PLAN_MISSING); der Kern fuehrt T-05 bzw. T-03 aus; FR-1
+    rechnet die Frist ab jetzt neu - Auftrag nur bei Statuswechsel -
+    Commit.
+    Wiederholt derselbe Kunde den Claim, endet er ohne Aenderung und
+    ohne Fehler (INV-52); ein anderer Kunde findet das Token nicht mehr.
+    unclaimed_grace_until und claim_deadline bleiben als Geschichte
+    stehen; sie wirken ohne Kunden nicht mehr.
 
-  T-04/T-07 (DISABLE):
-    op_status = DISABLED, op_reason_code = DISABLE_*.
-    disabled_at = NOW(). Hard-Cut: Session-Kill.
-    Ggf. restore_until = NOW() + restore_window_days.
+  T-02 / T-03 (EINSCHRAENKEN):
+    op_status = RESTRICTED, op_reason_code = der hoechstrangige
+    geltende Grund (INV-22), restricted_at = jetzt,
+    restrict_finalize_at nach BASE-010_050 FR-1. T-02 gilt, wenn
+    customer_id IS NULL und jetzt >= unclaimed_grace_until (Grenze
+    ">=", BASE-080 ANF-PA-15); Grund RESTRICT_UNCLAIMED_OVERDUE.
+    Lehnt fuer Connections der Rolle ADMIN ab (INV-56).
 
-  T-05 (RE-EVALUATION):
-    Reconcile re-evaluiert ALLE aktiven Restrict-Bedingungen.
-    Wenn kein Grund mehr aktiv → op_status=ACTIVE.
-    Wenn anderer Grund noch aktiv → op_reason_code wechselt
-    zum naechsthoeher prioren Grund.
+  T-04 / T-07 (SPERREN):
+    op_status = DISABLED, op_reason_code = DISABLE_* (Parameter),
+    disabled_at = jetzt; restricted_at und restrict_finalize_at
+    werden NULL. Je nach Art des Widerrufs: IMMEDIATE -> Widerruf in
+    derselben Transaktion (Abschnitt 6, LR-01); AFTER_RESTORE_WINDOW ->
+    restore_until = jetzt + default_restore_window_days. Die Tatsachen
+    (Pause, Verwaltungs-Einschraenkung) werden geloescht; das Ereignis
+    nennt, welche (INV-28; ANF-PA-01 p). ZURUECKGESTELLTER TOMBSTONE:
+    T-04/T-07 mit DISABLE_CUSTOMER_SUSPENDED sind auch fuer die
+    Connection eines Kunden im Status DELETED zulaessig; der Tombstone
+    ueberschreibt den Grund spaeter (ANF-PA-01 o; Abschnitt 5).
 
-  T-06 (RESTRICT-TIMEOUT → DISABLE):
-    JOB prueft: NOW() > restrict_finalize_at.
-    → op_status = DISABLED, op_reason_code = auto_finalize_to_reason_code.
-    → Hard-Cut.
+  T-05 (BEWERTUNG):
+    Kein Grund mehr: op_status = ACTIVE, Grund und Fristen NULL (nur
+    wenn KEIN RESTRICT-Grund bekannt aktiv ist und keiner unbekannt,
+    INV-23). Anderer hoechstrangiger Grund: op_reason_code wechselt,
+    restrict_finalize_at nach FR-1 neu. Ist eine Auskunft nicht lesbar,
+    bleibt der gespeicherte Grund stehen (INV-22 Satz 2).
 
-  T-08 (ADMIN RESTORE):
-    Vorbedingung: is_restoreable=1 UND NOW() < restore_until.
-    op_status → ACTIVE oder RESTRICTED (Policy-Re-Eval entscheidet).
-    disabled_at = NULL, restore_until = NULL.
+  T-06 (FINALISIERUNG):
+    Trigger A: RESTRICTED und restrict_finalize_at IS NOT NULL und
+    jetzt >= restrict_finalize_at (Grenze ">=", BASE-080 ANF-PA-01 h)
+    -> DISABLED mit auto_finalize_to_reason_code des gespeicherten
+    Grundes. Trigger B: ohne Kunden und jetzt >= claim_deadline ->
+    DISABLED mit DISABLE_UNCLAIMED_TIMEOUT (BASE-010_050 FR-2). Alle
+    Ziele sind IMMEDIATE: Widerruf in derselben Transaktion.
 
-  T-09 (ROLLENWECHSEL):
-    In-place Mutation: access_role + ip_slot werden atomar geaendert.
-    Alter IP-Slot → Quarantaene. Neuer Slot aus neuem Pool.
-    ALLE Connections des Customers durchlaufen T-09 (Kaskade, D003-E02).
-    Hard-Cut auf alle aktiven Sessions des Customers.
+  T-08 (WIEDERHERSTELLUNG):
+    Vorbedingungen: nicht widerrufen, is_restoreable = 1 und jetzt <
+    restore_until (BASE-080_060 WH1); hat die Connection einen Kunden,
+    ist er ACTIVE (eine Connection eines gesperrten oder geloeschten
+    Kunden kehrt nicht zurueck). Ablauf: Kundenzeile (falls vorhanden)
+    und Connection sperren - BA mit Vorhaben RESTORE, nur mit Kunden
+    (AM-3) - Bewertungskern: Ergebnis ACTIVE oder RESTRICTED mit einem
+    BEKANNT aktiven Grund; kann der Kern wegen einer nicht lesbaren
+    Auskunft nicht feststellen, dass keiner aktiv ist, und ist keiner
+    bekannt aktiv, wird T-08 ABGELEHNT (ANF-PA-01 i) - Schreibprozedur:
+    disabled_at und restore_until NULL, Status und Grund aus dem Kern;
+    Ereignis RESTORE - Auftrag - Commit. Die bei der Sperrung
+    geloeschten Tatsachen kehren NICHT zurueck (INV-28); das Ereignis
+    der Sperrung nennt sie, die Verwaltung setzt sie bei Bedarf neu
+    (Antwort auf ANF-PA-01 p). WireGuard: Vermerk "Profil faellig"
+    (BASE-080_060 WH3).
+
+  T-09 (ROLLENWECHSEL; Ablauf in vpn-role-change, BASE-080_060 RC1 bis
+  RC7; dieses Modul liefert Routinen und Regeln):
+    - EINE Transaktion fuer den Kunden und ALLE seine NICHT widerrufenen
+      Connections (D002 7.4). Widerrufene behalten Rolle und Adresse bis
+      zur Loeschung - ihre Quarantaene laeuft im alten Pool (INV-102).
+    - Sperren: Quell- und Zielpool, dann Kundenzeile, dann Connections
+      (AM-2; BASE-070_060 RW0).
+    - Pruefungen VOR jeder Aenderung: Freimenge des Zielpools (RW1),
+      BA mit Vorhaben ROLE_CHANGE und Zielrolle (D002 7.6; ANF-PA-01 m).
+    - Weg von USER: Buchungskern (MOD-010_030 RW-1; ANF-PO-02 d,
+      ANF-PL-02 d).
+    - Kunde: C-5 (access_role, role_changed_at; Ereignis ROLE_CHANGE in
+      log_customer_lifecycle).
+    - Je Connection: alte Adresse in Quarantaene, neuer Slot aus dem
+      Zielpool (Allokator, RW2/RW3), access_role; Ereignisse ROLE_CHANGE
+      und SLOT_CHANGE; WireGuard: profile_due_since (AS-10).
+    - Je nicht gesperrter Connection: Bewertungskern (ANF-PA-01 b).
+      AUSGEWIESENE ABWEICHUNG von D002 7.3 und SM_CONNECTION 4.10: Der
+      Grund bleibt NICHT einfach stehen; Status, Grund und Frist folgen
+      dem Kern (etwa entfallen die Plan-Gruende beim Wechsel nach VIP).
+    - Wechsel NACH ADMIN: Die Tatsachen (Pause, Verwaltungs-
+      Einschraenkung) werden mit Ereignis FACTS_CHANGE geloescht
+      (ANF-PA-01 l); danach gibt es keine Einschraenkung (INV-56).
+    - Gesperrte Connections: neue Rolle und Adressen, kein Schnitt, kein
+      Versand (D002 7.3).
+    - Auftraege mit runtime_cut CONNECTION_ROLE_CHANGE und den alten
+      Adressen (BASE-080_050). Verbrauch und Periode bleiben.
+
+  T-10 (ENTZUG EINER CONNECTION; neu in v1.1, BASE-100 ANF-PO-02 e):
+    Ausloeser: Der Kunde loescht seine Connection im Panel, die
+    Verwaltung loescht eine Connection, oder ein Wechsel des
+    Tunneltyps ersetzt sie (BASE-010_080 R3b).
+    Vorbedingungen: nicht widerrufen (sonst Ende ohne Aenderung). Durch
+    den Kunden: nur eigene Connections, und nicht seine letzte
+    Connection in ACTIVE oder RESTRICTED (INV-64). Hat die Connection
+    einen Kunden, wird zuerst seine Zeile gesperrt (AM-2): Zwei
+    gleichzeitige Entzuege desselben Kunden laufen nacheinander und
+    pruefen INV-64 je am festgeschriebenen Stand.
+    Wirkung in EINER Transaktion wie ein Tombstone fuer diese eine
+    Connection: DISABLED, DISABLE_CONNECTION_DELETED, Widerruf mit
+    Quarantaene (Abschnitt 6), Auth-Zeile geloescht, Tatsachen
+    geloescht; Ereignisse STATUS_CHANGE und REVOCATION; Auftrag. Nach
+    dem Commit: Profil-Dateien loeschen (BASE-040_040 Abschnitt 5.3).
+    Nicht wiederherstellbar. Eine offene Gutschrift verfaellt (MOD-010
+    GU-4). Budget: zaehlt nicht mehr (BASE-100_040 ZR-4); Verbrauch der
+    Periode zaehlt weiter (BASE-100_050 KQ-3). INV-106
 
 ================================================================================
-4) PROVISIONING-FLOW (atomar, Marco-Entscheidung 2026-04-17)
+3b) HANDLUNGEN OHNE EIGENEN STATUSWECHSEL
 ================================================================================
 
-  ZWEI PROVISIONING-WEGE (aus SM_CONNECTION §2):
+  Jede Handlung ist ein Ablauf mit Schreibprozedur und Ereignis; wo
+  eine Bedingung des Bewerters betroffen ist, ruft sie den
+  Bewertungskern in ihrer Transaktion (PFLICHT) oder unmittelbar danach
+  (BASE-080_020 Abschnitt 5) - dann kann daraus T-03 oder T-05 folgen.
 
-  WEG A — Admin-Provisioning (Laptop/Geraet, aktuelles Modell):
-    Admin erstellt Connection → PREPROVISIONED + ACTIVE.
-    customer_id = NULL. Wartet auf Claim.
-    Deadlines werden gesetzt (unclaimed_grace_until, claim_deadline).
-    Credentials werden per Email an den Kunden gesendet.
-    → Dies ist das aktuelle Betriebsmodell (manueller Bestellprozess,
-      Marco-Entscheidung 2026-04-17). Nicht-normative Vorstudie:
-      entwuerfe/panel-zentrale/ in BASE-110_WEBSTACK_CORE (KR-01).
-
-  WEG B — Self-Service (zukuenftige Erweiterung):
-    User erstellt Connection selbst → direkt CLAIMED + ACTIVE.
-    customer_id sofort gesetzt. Keine Grace/Deadline noetig.
-    Aktuell NICHT implementiert, aber im Schema vorgesehen
-    (unclaimed_grace_until/claim_deadline sind NULL bei Weg B).
-
-  ATOMARER INSERT (gilt fuer beide Wege):
-  Bei CREATE einer vpn_connection wird in EINER Transaktion:
-  1. vpn_connections Row erstellt (id, connection_ref, tunnel_type,
-     access_role, op_status=ACTIVE, ip_slot, fixed_ip/v6, Deadlines)
-  2. Auth-Kindtabelle Row erstellt:
-     - L2TP_IPSEC: vpn_connection_l2tp_ipsec_auth (login + hash)
-     - WIREGUARD: wg_connection_auth (pubkey + psk + name)
-  3. Kein Halbzustand moeglich. Bei Fehler: kompletter Rollback.
-  4. Schreiber: SYSTEM (Provisioning-Job). ADMIN triggert, SYSTEM fuehrt aus.
-  5. Bei Pool-Full: INSERT scheitert fail-closed.
-
-================================================================================
-5) TOMBSTONE-FLOW (Customer DELETED, OPEN-010-01 [REVISED] 2026-05-11)
-================================================================================
-
-  AUSLOESER:
-  Customer wechselt nach web_customers.status=DELETED. Reconcile-Job
-  identifiziert alle CLAIMED Connections dieses Customers und
-  kaskadiert pro Connection den Tombstone-Trigger (INV-66 + INV-81).
-
-  ATOMARER TOMBSTONE-WRITE (pro Connection, EINE Transaktion):
-  1. UPDATE vpn_connections SET
-       op_status         = 'DISABLED',
-       op_reason_code    = 'DISABLE_CUSTOMER_DELETED',
-       disabled_at       = NOW(),
-       revoked_at        = NOW(),
-       quarantine_until  = NOW() + vpn_quarantine_days
-     WHERE id = :connection_id;
-  2. DELETE FROM vpn_connection_l2tp_ipsec_auth
-       WHERE vpn_connection_id = :connection_id;   -- L2TP_IPSEC
-     -- ODER --
-     DELETE FROM wg_connection_auth
-       WHERE vpn_connection_id = :connection_id;   -- WIREGUARD
-  3. INSERT INTO log_connection_lifecycle (event_type='STATUS_CHANGE',
-       old_op_status='ACTIVE'|'RESTRICTED', new_op_status='DISABLED',
-       new_reason_code='DISABLE_CUSTOMER_DELETED', actor='SYSTEM',
-       actor_detail='customer_deleted_cascade', connection_ref=...,
-       customer_id=...);
-  4. Bei Fehler: kompletter Rollback. Kein Halbzustand (INV-50).
-  5. Hard-Cut: aktive VPN-Sessions dieser Connection werden beendet
-     (Conntrack-Flush, Session-Kill — analog zu T-04).
-
-  WIRKUNG:
-  - Connection-Row bleibt als Tombstone. customer_id bleibt fuer
-    Forensik-Zuordbarkeit (INV-66, INV-81b).
-  - Auth-Kindtabelle ist physisch weg → RADIUS-/WG-Auth fail-closed,
-    keine Login-Moeglichkeit mehr.
-  - IP-Slot ist via fixed_ip UNIQUE (INV-79) weiterhin belegt.
-    Allokator sieht IP zusaetzlich via INV-82 als nicht-vergebbar
-    (Quarantaene-Gate: revoked_at IS NOT NULL AND now < quarantine_until).
-  - Quarantaene-Wartezeit laeuft computed via revoked_at + quarantine_until
-    (B064 §5.2).
-
-  JANITOR-PHASE (Detail-Verortung BASE-070 oder MOD-001):
-  Nach Ablauf von quarantine_until (NOW() >= quarantine_until):
-  1. INSERT INTO log_connection_lifecycle (event_type='CONNECTION_DELETED',
-       actor='SYSTEM', actor_detail='quarantine_janitor',
-       connection_ref=..., customer_id=...);
-     // INV-78: Event MUSS vor physischer Loeschung geschrieben werden.
-  2. DELETE FROM vpn_connections WHERE id = :connection_id;
-     // log_connection_lifecycle.vpn_connection_id wird via
-     // ON DELETE SET NULL automatisch entkoppelt (INV-77).
-     // Snapshot-Felder (connection_ref, customer_id) tragen Identitaet weiter.
-  3. ip_slot wird durch Allokator wieder vergebbar (B064 §5.4, INV-82).
-
-  ABGRENZUNG ZU T-04 (ADMIN-DISABLE):
-  T-04 setzt eine Connection wegen Admin-Aktion auf DISABLED — der
-  Customer existiert weiter, Connection ist je nach Reason potenziell
-  restorebar (is_restoreable). Im TOMBSTONE-FLOW ist der Customer
-  geloescht — Connection ist nicht restorebar (INV-81d, INV-69
-  terminal). Beide Pfade nutzen LR-01/02 fuer revocation_mode, aber
-  TOMBSTONE ist immer IMMEDIATE (LR-01).
-
-  DSGVO-SONDERPFAD (NICHT in M-02 implementiert, dokumentiert):
-  ADMIN kann auf expliziten Loeschungsanspruch die Tombstone-Row
-  manuell vor Ablauf von quarantine_until physisch entfernen — der
-  Janitor-Pfad (Schritte 1+2 oben) wird manuell getriggert.
-  Quarantaene-Schutz entfaellt dann bewusst (Compliance > IP-Reuse-
-  Confusion). Detail: spaetere Erweiterung.
+  H-1  PAUSE setzen/aufheben (USER fuer eigene Connections): Tatsache
+       customer_paused_at; Kern in der Transaktion. Nicht fuer
+       Connections der Rolle ADMIN. Ereignis FACTS_CHANGE.
+  H-2  VERWALTUNGS-EINSCHRAENKUNG setzen/aufheben (ADMIN): Tatsache
+       admin_manual_restricted_at; Kern in der Transaktion. Lehnt fuer
+       Connections der Rolle ADMIN ab (INV-56; ANF-PA-01 c). Ereignis
+       FACTS_CHANGE.
+  H-3  LAUFZEIT expiry_date setzen, aendern, loeschen (ADMIN, SYSTEM;
+       nie MOD-010): Kern in der Transaktion oder unmittelbar danach.
+       Ereignis ATTRIBUTE_CHANGE. (INV-109)
+  H-4  CLAIM-TOKEN ERSETZEN (ADMIN): nur ohne Kunden, nicht DISABLED,
+       nicht widerrufen; neues Token (CT-1), neuer Hash; das alte gilt
+       nicht mehr. Ereignis ATTRIBUTE_CHANGE ohne Wert.
+  H-5  GRACE-RESET (ADMIN; MOD-001 ueber den privilegierten Weg):
+       unclaimed_grace_until verlaengern, nie ueber claim_deadline
+       hinaus (INV-74). Kern unmittelbar danach. Ereignis
+       ATTRIBUTE_CHANGE.
+  H-6  ANZEIGENAME (USER fuer eigene, ADMIN): display_name; kein Kern.
+       Ereignis ATTRIBUTE_CHANGE.
+  H-7  ZUGANGSDATEN WECHSELN: L2TP BASE-010_030 Abschnitt 6, WireGuard
+       BASE-040_040 Abschnitt 5.2. Ereignis KEY_ROTATED.
+  H-8  RESTORE-FENSTER NEU BEGINNEN (SYSTEM; nur der Bewerter, BASE-080
+       ANF-PA-01 r): fuer eine gesperrte, nicht widerrufene Connection
+       mit einem Grund AFTER_RESTORE_WINDOW. Anlass "Auskunft nicht
+       lesbar": restore_until = jetzt + Fenster des Grundes; Anlass "in
+       der Nachfrist ungeprueft": restore_until = jetzt + die vom
+       Bewerter genannte Nachfrist (hoechstens das halbe Fenster). Nie
+       frueher als der bisherige Wert. Ereignis RESTORE_WINDOW_
+       RESTARTED; kein Auftrag.
+  H-9  WIDERRUF VON HAND (ADMIN, Klasse C): fuer eine gesperrte, nicht
+       widerrufene Connection mit MANUAL_ONLY (LR-03) oder
+       AFTER_RESTORE_WINDOW (ANF-PA-01 s). Abschnitt 6; Ereignis
+       REVOCATION; Auftrag.
+  H-10 ADRESS-REPARATUR (SYSTEM oder ADMIN; Ablauf BASE-070_060 AR1
+       bis AR3): Die Schreibprozedur setzt Slot und Adressen, die der
+       Allokator in derselben Transaktion vergeben hat (die alten gehen
+       in Quarantaene, W4), schreibt SLOT_CHANGE, bei WireGuard
+       profile_due_since (AS-10), und den Auftrag mit dem Ende-Grund
+       CONNECTION_ADDRESS_REPAIR.
 
 ================================================================================
-6) PANEL-CONSUMABILITY
+4) ANLAGE (atomar; Marco-Entscheidung 2026-04-17)
 ================================================================================
 
-  Panel zeigt: op_status Badge, op_reason_code Beschreibung,
-  Deadlines (claim_deadline, restrict_finalize_at, restore_until).
-  Admin: Transitionen T-04..T-09 als Panel-Aktionen verfuegbar.
-  Re-Auth fuer destruktive Aktionen (Klasse C, Bf-06).
+  DREI WEGE:
+  WEG A - ohne Kunden (ADMIN; das heutige Betriebsmodell: manueller
+    Bestellprozess, Marco-Entscheidung 2026-04-17): Die Connection
+    entsteht PREPROVISIONED und ACTIVE, mit Claim-Token und Fristen;
+    Zugangsdaten und Token gehen an den Besteller (BASE-110).
+  WEG U - fuer einen bestehenden Kunden (ADMIN; neu in v1.1; BASE-100
+    ANF-PO-02 h, DOMAIN_MODEL 6.4 "Fuer User", T-D003-06b): Die
+    Connection entsteht CLAIMED, ohne Token und ohne Fristen ohne Claim.
+    Zulassung mit BA, Vorhaben CREATE, Ausloeser OPERATOR (BASE-100_040
+    ZL-1).
+  WEG B - Selbstbedienung (USER; vorgesehen, NICHT ausgearbeitet): wie
+    Weg U, Ausloeser CUSTOMER, zusaetzlich die Rate (BASE-100_040
+    Abschnitt 5). Bis zur Ausarbeitung lehnt das Werkzeug Weg B ab.
+
+  ABLAUF (EINE Transaktion; Werkzeug vpn-connection create):
+    A1  Transaktion beginnen (AM-1). ERSTE Anweisung: Pool der Rolle
+        sperren (BASE-070_060 V-2; ANF-SC-01 b).
+    A2  Weg U/B: Kundenzeile sperren; der Kunde ist ACTIVE; die Rolle
+        der Connection ist die Rolle des Kunden (INV-40). BA mit
+        Vorhaben CREATE (AM-3); bei DENIED endet alles ohne Spur - kein
+        Anmeldename, kein Schluessel, kein Slot (ZL-1).
+    A3  Werte lesen: Weg A - vpn_unclaimed_grace_days und
+        vpn_claim_deadline_days (Eigentuemer MOD-001; ANF-ID-04);
+        unclaimed_grace_until = jetzt + Grace, claim_deadline = jetzt +
+        Frist, Grace <= Frist (INV-73). Alle Wege - die Quota-Periode
+        aus der gemeinsamen Routine (BASE-070_050 Abschnitt 5). Fehlt
+        ein Wert oder ist er ungueltig, wird NICHT angelegt
+        (FAIL_CLOSED; BASE-090 *15; T-WP-02). INV-51
+    A4  Slot und Adressen vom Allokator (BASE-070_060 AL1 bis AL7):
+        CSPRNG-Zufall im freien Bereich des Pools, keine monotone
+        Vergabe (INV-83); Quarantaene wird beachtet (INV-82); Pool voll
+        -> POOL_EXHAUSTED_OR_QUARANTINED, nichts angelegt.
+    A5  Kennungen und Zugangsdaten im Speicher des Werkzeugs:
+        connection_ref (IK-1, IK-2); L2TP - Anmeldename, Kennwort
+        (AS-08), NT-Hash, Chiffrat unter der CEK; WireGuard -
+        Schluesselpaar, PresharedKey, Chiffrat; Weg A - Claim-Token
+        (CT-1) und sein Hash. WireGuard: Das verschluesselte Profil
+        wird jetzt abgelegt (vpn-wg-profile; BASE-040_040 Abschnitt 2).
+    A6  Schreibprozedur: Zeile in vpn_connections (op_status ACTIVE,
+        Gruppe D initialisiert, VC-17), Auth-Zeile, Ereignis
+        CONNECTION_CREATED mit customer_id bei Weg U/B (INV-104);
+        Auftrag "Provisionierung" (AM-4).
+    A7  Weg U/B: Bewertungskern - der Kunde kann einen Grund mitbringen
+        (etwa RESTRICT_PLAN_MISSING); dann T-03 in derselben
+        Transaktion.
+    A8  Commit. Danach (AM-6): Herstellung ueber den Auftrag; Zustellung
+        der Zugangsdaten (Weg A: an den Besteller mit Token; Weg U: an
+        den Kunden).
+  Scheitert ein Schritt, wird alles zurueckgerollt: kein Halbzustand
+  (INV-44, INV-50). Eine in A5 abgelegte Profildatei ist dann veraltet
+  und faellt unter die Aufraeumregel von BASE-040_040 Abschnitt 4.
+  Faellt die Datenbank aus, entsteht nichts (INV-54).
+
+================================================================================
+5) TOMBSTONE (Kunde DELETED; OPEN-010-01 [REVISED] 2026-05-11)
+================================================================================
+
+  AUSLOESER: Der Kunde wechselt nach DELETED (C-4, BASE-010_010). Der
+  Bewerter fuehrt die Kaskade je Connection aus (BASE-080_020 E2; KA1
+  bis KA3) und ruft dafuer die Tombstone-Routine dieses Moduls.
+
+  BETROFFEN: JEDE Connection mit customer_id dieses Kunden -
+  UNTERSCHIEDSLOS, gleich in welchem Zustand (INV-84):
+    a) Der Grund wird mit DISABLE_CUSTOMER_DELETED UEBERSCHRIEBEN, auch
+       wenn die Connection schon DISABLED war.
+    b) Widerruf und Quarantaene beginnen NEU - auch bei einer aus
+       anderem Grund schon widerrufenen Connection.
+    c) Das Loeschen der Auth-Zeile ist wiederholbar (kein Fehler, wenn
+       sie fehlt).
+    d) Das Ereignis nennt den alten Grund (old_reason_code) - die
+       Forensik behaelt ihn.
+  WIEDERHOLBAR, solange der gespeicherte Grund nicht schon
+  DISABLE_CUSTOMER_DELETED ist; dann endet die Routine ohne Aenderung.
+  ABGRENZUNG PREPROVISIONED (INV-66): Connections ohne Kunden gehoeren
+  keinem Kunden und sind nie betroffen; sie enden ueber claim_deadline
+  (T-06 Trigger B) oder durch die Verwaltung.
+
+  TOMBSTONE-SCHREIBEN (je Connection EINE Transaktion):
+    TS-1  Connection-Zeile sperren.
+    TS-2  op_status = DISABLED, op_reason_code = DISABLE_CUSTOMER_
+          DELETED, disabled_at = jetzt, restricted_at,
+          restrict_finalize_at und restore_until = NULL, Tatsachen NULL.
+    TS-3  Widerruf IMMEDIATE (Abschnitt 6): revoked_at = jetzt,
+          quarantine_until = jetzt + vpn_quarantine_days oder NULL
+          (offene Frist, INV-97).
+    TS-4  Auth-Zeile loeschen (Zugangsdaten sofort weg).
+    TS-5  Ereignisse STATUS_CHANGE (alter und neuer Grund) und
+          REVOCATION; Auftrag (AM-4).
+    TS-6  Commit. Danach: Schnitt der Sitzung ueber den Auftrag;
+          Profil-Dateien loeschen (BASE-040_040 Abschnitt 5.3).
+  Bei Fehler: alles zurueck (INV-50).
+
+  ZURUECKGESTELLTER TOMBSTONE: Haelt der Bewerter den Tombstone zurueck
+  (Schutz vor Massenfolgen, BASE-080_020 Abschnitt 7), sperrt er
+  ersatzweise mit DISABLE_CUSTOMER_SUSPENDED (T-04/T-07); der
+  Tombstone folgt spaeter und ueberschreibt diesen Grund (ANF-PA-01 o).
+
+  WIRKUNG: Die Zeile bleibt als Tombstone; customer_id bleibt fuer die
+  Forensik (INV-81 b). Ohne Auth-Zeile scheitert jede Anmeldung. Die
+  Adresse bleibt an der Zeile belegt (UNIQUE, INV-79) und fuer den
+  Allokator gesperrt (INV-82). Nicht wiederherstellbar (INV-81 d).
+
+  LOESCHUNG: Nach Ablauf der Quarantaene loescht vpn-session-janitor
+  die Zeile (BASE-070_060 R2) ueber die Routine LO dieses Moduls:
+  CONNECTION_DELETED schreiben (INV-78), dann DELETE; das gilt fuer
+  JEDE widerrufene Connection (ANF-SC-01 d). VORZEITIG auf einen
+  Loeschanspruch (frueher "DSGVO-Sonderpfad"): dieselbe Routine, durch
+  die Verwaltung, mit einem Quarantaene-Eintrag ohne Herkunft in
+  DERSELBEN Transaktion unter der Pool-Sperre (BASE-070_060 W3) - die
+  Adresse bleibt gesperrt, ohne dass ein Personenbezug bleibt.
+
+================================================================================
+6) WIDERRUF UND QUARANTAENE
+================================================================================
+
+  WR-1  WIDERRUF = revoked_at := jetzt, quarantine_until := jetzt +
+        vpn_quarantine_days, restore_until := NULL, Auth-Zeile
+        loeschen - in EINER Transaktion. Wege: IMMEDIATE beim Eintritt
+        in DISABLED (LR-01), nach dem Restore-Fenster durch den
+        Bewerter (LR-02), von Hand (LR-03, H-9), Tombstone, T-10.
+  WR-2  KEIN ENTZUG SCHEITERT AN FRIST ODER UHR (BASE-070 ANF-SC-01 h):
+        Ist vpn_quarantine_days nicht lesbar oder ungueltig, oder meldet
+        die Zeitbasis die Systemzeit nicht als synchronisiert (Signal
+        von BASE-060; wie BASE-070_070 U-5 a), wird trotzdem gesperrt
+        und widerrufen; quarantine_until bleibt NULL (OFFENE FRIST). Der
+        Bereinigungslauf traegt die Frist nach (BASE-070_060 R0). Eine
+        offene Frist sperrt die Adresse ohne Ende. INV-97
+  WR-3  Der Widerruf ist ENDGUELTIG: kein Restore-Fenster mehr (INV-19),
+        keine Wiederherstellung, keine Auth-Zeile (AS-01). Die Zeile
+        haelt nur noch die Adresse.
+  WR-4  [Neu in v1.1: Auch LR-01 bis LR-03 loeschen die Auth-Zeile -
+        bisher nur der Tombstone. Eine widerrufene Connection kommt nie
+        zurueck; ihre Zugangsdaten haben keinen Zweck mehr.]
+
+================================================================================
+7) PANEL-CONSUMABILITY
+================================================================================
+
+  Das Panel zeigt den Zustand als Kennzeichen, die Beschreibung des
+  Grundes und die Fristen (claim_deadline, restrict_finalize_at,
+  restore_until, quarantine_until oder "offen"). Die Verwaltung hat
+  T-04, T-07, T-08, T-10, H-2 bis H-5 und H-9 als Aktionen; der Kunde
+  H-1, H-6, H-7 und T-10 fuer eigene Connections. Destruktive Aktionen
+  sind Klasse C mit erneuter Anmeldung (Bf-06; BASE-080 ANF-PA-09 c).
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
 ================================================================================

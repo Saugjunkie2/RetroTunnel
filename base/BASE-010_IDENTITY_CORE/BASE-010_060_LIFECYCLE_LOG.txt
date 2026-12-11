@@ -1,115 +1,196 @@
 ================================================================================
-BASE-010 — LIFECYCLE LOG (log_connection_lifecycle)
+BASE-010 - LIFECYCLE LOG (log_connection_lifecycle)
 ================================================================================
 DATEI: BASE-010_060_LIFECYCLE_LOG.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Vollstaendiges Audit-Log aller Lifecycle-Events einer Connection.
-  Scope: Gesamter Lifecycle, nicht nur op_status-Wechsel.
-  Ersetzt disabled_by auf der Haupttabelle.
+  Langlebiges Protokoll der Zustandswechsel und Verwaltungshandlungen
+  einer Connection. Ersetzt disabled_by auf der Haupttabelle.
+  Episoden (Beginn, Ende, Endpunktwechsel) stehen NICHT hier, sondern in
+  log_runtime_activity (BASE-070 DEC-SC-03). Kundenereignisse stehen in
+  log_customer_lifecycle (BASE-010_010 Abschnitt 6).
 
-VORGAENGER: DOMAIN_MODEL §7B
+VORGAENGER: DOMAIN_MODEL 7B
   Tabellenname: log_connection_lifecycle (BASE-000 K-04)
 
 ================================================================================
 1) SCHEMA: log_connection_lifecycle
 ================================================================================
 
-  Feld                  Typ              Constraint     Beschreibung
-  ───────────────────── ──────────────── ────────────── ──────────────────
-  id                    BIGINT UNSIGNED  PK AUTO_INCR   Primaerschluessel
-  vpn_connection_id     BIGINT UNSIGNED  FK, INDEX      Referenz (SET NULL
-                                                        bei physischer
-                                                        Loeschung der
-                                                        Connection)
-  connection_ref        VARCHAR(20)      NOT NULL       Snapshot: connection_ref
-                                                        zum Zeitpunkt des Events.
-                                                        Bleibt nach Loeschung
-                                                        als forensische Referenz.
-  customer_id           BIGINT UNSIGNED  NULL           Snapshot: customer_id
-                                                        zum Zeitpunkt des Events.
-                                                        NULL bei PREPROVISIONED
-                                                        oder nach Loeschung des
-                                                        Customers.
-  event_type            ENUM             NOT NULL       Siehe §2
-  old_op_status         ENUM             NULL           Vorheriger Zustand
-  new_op_status         ENUM             NULL           Neuer Zustand
-  old_reason_code       VARCHAR(64)      NULL           Vorheriger Reason
-  new_reason_code       VARCHAR(64)      NULL           Neuer Reason
-  actor                 ENUM             NOT NULL       SYSTEM|ADMIN|USER|JOB
-  actor_detail          VARCHAR(255)     NULL           z.B. admin_customer_id,
-                                                        job_name, system_component
-  source_ip             VARCHAR(45)      NULL           VPN-IP des Akteurs
-  metadata              JSON             NULL           Zusaetzliche Details
-                                                        (z.B. alter/neuer ip_slot)
-  created_at            TIMESTAMP        NOT NULL       Event-Zeitpunkt
+  Feld               Typ              Constraint         Beschreibung
+  ------------------ ---------------- ------------------ --------------------
+  id                 BIGINT UNSIGNED  PK AUTO_INCREMENT
+  vpn_connection_id  BIGINT UNSIGNED  NULL, FK ON DELETE Bezug; NULL nach der
+                                      SET NULL           physischen Loeschung
+  connection_ref     VARCHAR(20)      NOT NULL,          Snapshot zum
+                                      ascii_bin          Zeitpunkt des
+                                                         Ereignisses (INV-77)
+  customer_id        BIGINT UNSIGNED  NULL               Snapshot; NULL ohne
+                                                         Kunden
+  event_type         ENUM             NOT NULL           Abschnitt 2
+  old_op_status      ENUM             NULL               vorher
+  new_op_status      ENUM             NULL               nachher
+  old_reason_code    VARCHAR(64)      NULL, ascii_bin    vorher
+  new_reason_code    VARCHAR(64)      NULL, ascii_bin    nachher
+  actor              ENUM('SYSTEM',   NOT NULL           wer gehandelt hat
+                     'USER','MODERA-                     (Abschnitt 3)
+                     TOR','ADMIN')
+  actor_customer_id  BIGINT UNSIGNED  NULL               handelnde Person
+  actor_detail       VARCHAR(255)     NULL, KO-1         Komponente, Werkzeug
+                                                         oder Lauf
+  source_ip          VARCHAR(45)      NULL               VPN-Adresse der
+                                                         handelnden Person
+  event_key          VARBINARY(32)    NULL, UNIQUE       Kennung fuer das
+                                                         wiederholungsfeste
+                                                         Nachtragen (LL-4)
+  metadata           JSON             NULL               Einzelheiten (z.B.
+                                                         alter/neuer Slot,
+                                                         geloeschte
+                                                         Tatsachen)
+  created_at         TIMESTAMP        NOT NULL           Zeitpunkt (Weltzeit)
 
   Indices:
     INDEX(vpn_connection_id, created_at)
-    INDEX(event_type)
+    INDEX(customer_id, created_at)       Verlauf je Kunde (Panel)
+    INDEX(connection_ref)                Forensik nach der Loeschung
+    INDEX(event_type, created_at)        Rate der Anlagen (BASE-100_040
+                                         RT-4)
     INDEX(created_at)
+    UNIQUE(event_key)
+
+  ENUM-Typen von old/new_op_status wie vpn_connections.op_status.
 
 ================================================================================
-2) EVENT-TYPEN
+2) EREIGNISTYPEN
 ================================================================================
 
-  STATUS_CHANGE          op_status Wechsel (T-01..T-09)
-  CLAIM                  Connection einem Customer zugeordnet
-  RESTORE                Admin-Restore aus DISABLED
-  REVOCATION             Revocation gestartet
-  QUARANTINE_END         Quarantaene abgelaufen
-  POOL_RETURN            IP-Slot zurueck in Pool
-  SLOT_CHANGE            IP-Slot geaendert (Rollenwechsel)
-  ROLE_CHANGE            access_role geaendert (T-09)
-  SESSION_START          VPN-Session gestartet
-  SESSION_END            VPN-Session normal beendet
-  SESSION_HARDCUT        VPN-Session per Hard-Cut beendet
-  SESSION_JANITOR_CLOSE  Stale Session durch Janitor geschlossen
-  SESSION_SIMUSE_REJECT  SimUse-Guard hat Login abgelehnt
-  CONNECTION_DELETED     Connection physisch geloescht durch Janitor
-                         nach Ablauf der Tombstone-Quarantaene
-                         (INV-81e). MUSS vor dem physischen DELETE
-                         geschrieben werden (INV-78).
-                         Snapshot-Felder tragen Identitaet weiter.
-  CUSTOMER_DELETED       Customer-Account physisch geloescht
-                         (web_customers.status=DELETED Trigger).
-                         Loest pro CLAIMED Connection ein
-                         STATUS_CHANGE-Event aus (→DISABLED mit
-                         Reason DISABLE_CUSTOMER_DELETED, INV-66).
-                         CONNECTION_DELETED-Events folgen erst
-                         nach Ablauf von quarantine_until durch
-                         Janitor (INV-81e).
+  CONNECTION_CREATED   Anlage (Weg A ohne Kunden, Weg U fuer einen
+                       Kunden, Weg B Selbstbedienung). customer_id ist
+                       gesetzt, wenn die Connection fuer einen Kunden
+                       entsteht; Quelle der Rate (BASE-100_040 RT-4,
+                       ANF-PO-02 c). metadata: Weg, Tunneltyp, Rolle.
+  CLAIM                Uebernahme durch einen Kunden (T-01).
+  STATUS_CHANGE        Wechsel von op_status ODER des gespeicherten
+                       Grundes (T-02 bis T-08, T-10, Tombstone). Ein
+                       reiner Grundwechsel hat old_op_status =
+                       new_op_status. Beim Eintritt in DISABLED nennt
+                       metadata die dabei geloeschten Tatsachen
+                       (BASE-080 ANF-PA-01 p).
+  RESTORE              Wiederherstellung aus DISABLED (T-08).
+  REVOCATION           Widerruf (LR-01 bis LR-03, Tombstone, T-10);
+                       metadata: quarantine_until oder "offen".
+  RESTORE_WINDOW_      Neubeginn des Restore-Fensters durch den Bewerter
+  RESTARTED            (BASE-080 ANF-PA-01 r); metadata: Anlass, alter
+                       und neuer Wert von restore_until.
+  FACTS_CHANGE         Setzen oder Loeschen einer Tatsache (Pause,
+                       Verwaltungs-Einschraenkung) - auch das Loeschen
+                       beim Rollenwechsel nach ADMIN (ANF-PA-01 l).
+  ATTRIBUTE_CHANGE     Handlung an einem Feld ohne Statuswechsel:
+                       expiry_date, unclaimed_grace_until, display_name,
+                       neues Claim-Token (BASE-010_070 Abschnitt 3b);
+                       metadata: Feld, alter und neuer Wert - beim Token
+                       nur "ersetzt", nie ein Wert.
+  ROLE_CHANGE          access_role geaendert (T-09).
+  SLOT_CHANGE          Slot und Adressen geaendert (T-09, Adress-
+                       Reparatur BASE-070_060 AR2).
+  KEY_ROTATED          Zugangsdaten gewechselt: WireGuard-Rotation
+                       (BASE-040_040 K4) oder L2TP-Kennwortwechsel
+                       (BASE-010_030 KW-3); metadata: credential_version
+                       bzw. Fingerabdruck des neuen PublicKey - nie ein
+                       Geheimnis.
+  QUOTA_PERIOD_        Berichtigung einer Periode (BASE-070_050 SV-6b;
+  CORRECTED            ANF-SC-01 j); metadata: alte und neue Periode,
+                       Stand.
+  SESSION_HARDCUT      Schnitt einer Sitzung durch die Verwaltung
+                       (BASE-070_040 K7, J8).
+  POOL_RETURN          Rueckgabe eines Quarantaene-Eintrags mit Herkunft
+                       (BASE-070_060 R1).
+  CONNECTION_DELETED   Physische Loeschung nach Ablauf der Quarantaene
+                       (BASE-070_060 R2) oder auf einen Loeschanspruch
+                       (W3). MUSS vor dem DELETE geschrieben werden
+                       (INV-78); metadata: Slot und Adressen.
+
+  ENTFALLEN (BF-0001, D004; BASE-070 ANF-SC-01 e; BF-0124 Fund 13):
+    SESSION_START, SESSION_END, SESSION_JANITOR_CLOSE   -> log_runtime_
+                                                         activity
+    SESSION_SIMUSE_REJECT                               -> Ablehnungs-
+                                                         grund im AAA-
+                                                         Protokoll
+    QUARANTINE_END                                      -> POOL_RETURN,
+                                                         CONNECTION_
+                                                         DELETED
+    CUSTOMER_DELETED                                    -> log_customer_
+                                                         lifecycle; je
+                                                         Connection das
+                                                         STATUS_CHANGE
+                                                         des Tombstones
 
 ================================================================================
-3) WRITE-PATH
+3) AKTEUR
 ================================================================================
 
-  Nur SYSTEM schreibt in diese Tabelle. Kein ADMIN/USER Direct-Write.
-  Events werden automatisch bei Lifecycle-Transitionen erzeugt.
-  INSERT-only: Keine UPDATEs, keine DELETEs (Audit-Trail).
-
-  FK-STRATEGIE BEI PHYSISCHER LOESCHUNG (OPEN-010-01 [REVISED] 2026-05-11):
-    vpn_connection_id FK: ON DELETE SET NULL.
-    Physische Loeschung erfolgt jetzt verzoegert: erst nach Tombstone-
-    Phase durch Janitor (Ablauf von quarantine_until, INV-81e). Vor
-    der physischen Loeschung wird CONNECTION_DELETED-Event geschrieben
-    (INV-78). Beim DELETE der Connection-Row wird vpn_connection_id
-    in allen vorhandenen Log-Rows auf NULL gesetzt, die Log-Rows
-    bleiben erhalten.
-    connection_ref (Snapshot) traegt die forensische Identitaet.
-    customer_id (Snapshot) traegt die Customer-Zuordnung.
-    → Tombstone-Phase: Connection-Row + Log-Rows existieren beide.
-      Direkte Abfrage via JOIN auf vpn_connection_id moeglich.
-    → Nach Janitor-DELETE: Log ist weiterhin auswertbar ueber
-      connection_ref + customer_id Snapshots.
+  actor nennt, WER gehandelt hat:
+    SYSTEM     ein Dienst oder Lauf ohne handelnde Person (Bewerter,
+               Bereinigung, Herstellung, Anlage-Lauf); actor_detail
+               nennt die Komponente (z.B. vpn-policy-eval,
+               vpn-session-janitor). Fruehere Werte "JOB" und "Reconcile"
+               gehen hierin auf (BASE-080 ANF-PA-01 d).
+    USER       der Kunde selbst; actor_customer_id = er.
+    MODERATOR  eine Person der Rolle MODERATOR; actor_customer_id.
+    ADMIN      eine Person der Rolle ADMIN; actor_customer_id.
+  Eine Handlung einer Person erreicht die Datenbank ueber den
+  privilegierten Auftragsweg (BASE-080 ANF-PA-03 a) mit --actor; das
+  Werkzeug traegt actor und actor_customer_id ein. Ohne Person handelt
+  SYSTEM - auch wenn eine Person den Lauf gestartet hat, der dann
+  selbsttaetig entscheidet (dann steht sie in metadata).
 
 ================================================================================
-4) PANEL-CONSUMABILITY
+4) REGELN DES SCHREIBENS
 ================================================================================
 
-  Panel-Log-Viewer (DP-07a) liest diese Tabelle.
-  Filter: Zeitraum, Customer/Connection, event_type.
-  Alle Eintraege escaped gerendert (XSS-Schutz, Bf-04).
-  Retention: Definiert in MOD-007_LOGGING_MONITORING.
+  LL-1  INSERT-only. Kein UPDATE, kein DELETE durch Rollen oder Dienste.
+        Ausnahme allein das SET NULL von vpn_connection_id bei der
+        physischen Loeschung der Connection (Fremdschluessel).
+  LL-2  DIE URSACHE SCHREIBT IHR EREIGNIS IN IHRER TRANSAKTION: Jede
+        Routine von BASE-010_070 schreibt ihr Ereignis in derselben
+        Transaktion wie ihre Aenderung (INV-94). BASE-070 schreibt
+        SESSION_HARDCUT, POOL_RETURN, CONNECTION_DELETED und
+        QUOTA_PERIOD_CORRECTED in der Transaktion seines Vorgangs;
+        BASE-040 KEY_ROTATED in Schritt K4.
+  LL-3  KEIN GEHEIMNIS IM PROTOKOLL: kein Kennwort, kein Schluessel,
+        kein Token, kein Hash davon; metadata ist geprueftes JSON ohne
+        Zugangsdaten. (INV-98)
+  LL-4  WIEDERHOLUNGSFEST: Ein Ereignis, das aus einem Spool nachgetragen
+        wird (BASE-070_040 J8: Hard-Cut-Eintraege), traegt dessen
+        Kennung als event_key (SHA-256 der Spool-Kennung). Steht der
+        Schluessel schon, wird nicht erneut geschrieben (UNIQUE). Direkt
+        geschriebene Ereignisse haben event_key NULL. (INV-105)
+  LL-5  connection_ref und customer_id sind Snapshots: Sie werden beim
+        Schreiben aus der Connection kopiert und spaeter nie
+        nachgefuehrt.
+
+  FREMDSCHLUESSEL BEI PHYSISCHER LOESCHUNG (OPEN-010-01 [REVISED]):
+    vpn_connection_id: ON DELETE SET NULL. Vor dem DELETE steht
+    CONNECTION_DELETED (INV-78). Danach ist der Verlauf ueber die
+    Snapshots connection_ref und customer_id auswertbar (INV-77).
+
+================================================================================
+5) RECHTE UND PANEL
+================================================================================
+
+  Rechte der Konten: BASE-010_080 Abschnitt 9 (das Panel liest; der
+  AAA-Dienst hat kein Recht; Schreiber allein system).
+  Panel-Log-Viewer (DP-07a): Filter nach Zeitraum, Kunde, Connection,
+  Ereignistyp. Der Kunde sieht nur die Ereignisse seiner Connections
+  (Filter ueber customer_id; durchgesetzt im Panel, BASE-110); die
+  Verwaltung sieht alle. Alle Eintraege werden escaped angezeigt.
+  Aufbewahrung: MOD-007.
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
 ================================================================================

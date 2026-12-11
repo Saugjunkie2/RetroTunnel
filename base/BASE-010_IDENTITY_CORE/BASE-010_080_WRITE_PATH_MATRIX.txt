@@ -1,154 +1,264 @@
 ================================================================================
-BASE-010 — WRITE PATH MATRIX
+BASE-010 - WRITE PATH MATRIX UND RECHTE
 ================================================================================
 DATEI: BASE-010_080_WRITE_PATH_MATRIX.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Kanonischer Write-Contract: Wer DARF welche Felder/Tabellen schreiben.
-  Aktualisiert B345 fuer Auth-Split und neue Tabellennamen.
+  Kanonischer Vertrag der Schreibwege: Wer DARF welche Felder schreiben
+  (Abschnitte 1 bis 8), und welche Rechte die Konten der Datenbank an
+  den Tabellen dieses Moduls haben (Abschnitt 9; BASE-000 ANF-SQL-01 a,
+  ANF-SQL-08). Aktualisiert B345 fuer Auth-Split und neue Tabellennamen.
 
 VORGAENGER: B345_WRITE_PATH_MATRIX_CONTRACT.txt
 
 AKTEURE:
-  SYSTEM: Server-Komponenten (Provisioner, Reconcile, Janitor, AAA)
-  ADMIN:  Panel-Admin (privilegiert, auditpflichtig)
-  USER:   Endnutzer im Panel (kein Direct-Write, nur Trigger → SYSTEM)
+  SYSTEM     Dienste und Laeufe (Anlage-Werkzeug, Bewerter, Bereinigung,
+             Controller, AAA-Dienst als Runner)
+  ADMIN      Person der Rolle ADMIN (Klasse C mit erneuter Anmeldung fuer
+             destruktive Handlungen)
+  MODERATOR  Person der Rolle MODERATOR (Support: Status, Neu-Zustellen,
+             Rotation anstossen; keine Felder dieses Moduls direkt)
+  USER       der Kunde (nur eigene Daten)
 
 GRUNDSAETZE (MUST):
-  G1) Kein Direct-Write durch USER auf Core-Tabellen.
-  G2) Atomare Writes bei Provisioning (eine Transaktion).
-  G3) Policy-Zeiten aus Settings-Keys (keine Magic Numbers).
+  G1) Keine Rolle schreibt direkt in eine Tabelle dieses Moduls. Jede
+      Handlung einer Person kommt ueber den privilegierten Auftragsweg
+      (BASE-080 ANF-PA-03 a) als Ablauf mit Schreibprozedur
+      (BASE-010_070 Abschnitt 0). "W" in den Tabellen heisst: ueber die
+      genannte Routine. INV-49
+  G2) Anlage, Claim, Tombstone, Rollenwechsel und T-10 sind atomar (eine
+      Transaktion). INV-50
+  G3) Fristen kommen aus Settings-Keys bzw. aus vpn_reason_registry
+      (keine Zahl im Code). INV-51
+
+  ZEICHEN: W = schreibt ueber die Routine; W! = schreibt ueber die
+  Routine, protokolliert (Ereignis mit Akteur); (REQ) = loest aus, der
+  Ablauf schreibt; R = liest; - = kein Zugang.
 
 ================================================================================
 1) web_customers
 ================================================================================
 
-  Feld                  SYSTEM  ADMIN   USER     Bedingungen
-  ───────────────────── ─────── ─────── ──────── ──────────────────────
-  email                 W       W!      (REQ)    Create-only, immutable
-  password_hash         W       W!      (REQ)    Create + Reset-Flow
-  display_name          W       W!      (REQ)    Sanitized, escaped
-  access_role           W       W!      R        Nur Promotion/Demotion
-  plan_id               W       W!      R        Plan-Zuweisung
-  status                W       W!      R        SYSTEM: Verify-Transition
-  email_verified_at     W       R       (REQ)    SYSTEM setzt bei Verify
-  suspended_at          W       W!      R        ADMIN setzt bei Suspend
-  deleted_at            W       W!      R        ADMIN setzt bei Delete
-  created_at            W       R       R        Insert-only
+  Feld               SYSTEM ADMIN USER  Routine / Bedingung
+  ------------------ ------ ----- ----- ----------------------------------
+  email              W      R     (REQ) C-0 Anlage; danach unveraenderlich
+  password_hash      W      W!    (REQ) C-6 (eigenes Kennwort; Zuruecksetzen
+                                        durch ADMIN)
+  display_name       W      W!    (REQ) bereinigt, escaped
+  access_role        W      W!    R     C-5 nur im Rollenwechsel (T-09)
+  role_changed_at    W      R     R     C-5
+  status             W      W!    R     C-1 (SYSTEM), C-2 bis C-4 (ADMIN)
+  email_verified_at  W      R     (REQ) C-1
+  suspended_at       W      W!    R     C-2, C-3
+  deleted_at         W      W!    R     C-4
+  created_at         W      R     R     C-0
 
-  ! = auditpflichtig. (REQ) = USER triggert, SYSTEM fuehrt aus.
+  ENTFALLEN: plan_id (MOD-010 DEC-PL-04).
 
 ================================================================================
 2) vpn_connections
 ================================================================================
 
-  Feld                          SYSTEM  ADMIN   USER  Bedingungen
-  ───────────────────────────── ─────── ─────── ───── ─────────────────────
-  connection_ref                W       R       R     Generiert, immutable
-  display_name                  W       W!      (REQ) Sanitized
-  tunnel_type                   W       R       R     Insert-only, immutable
-  access_role                   W       W!      R     Rollenwechsel (T-09)
-  v6_addr_policy                W       R       R     Determiniert aus tunnel_type
-  ip_slot                       W       R       R     Allocator, nur SYSTEM
-  fixed_ip / fixed_ipv6         W       R       R     Materialisiert, immutable
-  op_status                     W       R       R     Nur SYSTEM (Apply/Reconcile)
-  op_reason_code                W       R       R     Nur SYSTEM
-  customer_id                   W       R       (REQ) Claim (einmalig, monotonic)
-  claim_token_hash              W       W!      R     Provisioning/Rotate
-  claimed_at                    W       R       (REQ) Claim-Zeitpunkt
-  unclaimed_grace_until         W       W!      R     Grace-Reset (ADMIN)
-  claim_deadline                W       R       R     Immutable (Hard-Stop)
-  expiry_date                   W       W!      R     Policy/Plan-Engine
-  restricted_at                 W       R       R     Nur SYSTEM
-  restrict_finalize_at          W       R       R     Nur SYSTEM (materialisiert)
-  disabled_at                   W       (REQ)   R     ADMIN triggert Disable → SYSTEM setzt
-  restore_until                 W       R       R     Nur SYSTEM (materialisiert)
-  revoked_at                    W       (REQ)   R     ADMIN triggert Revoke → SYSTEM setzt
-  quarantine_until              W       R       R     Nur SYSTEM (eingefroren)
-  customer_paused_at            W       R       (REQ) USER triggert, SYSTEM setzt
-  admin_manual_restricted_at    W       W!      R     ADMIN setzt, auditpflichtig
+  Feld                       SYSTEM ADMIN USER  Routine / Bedingung
+  -------------------------- ------ ----- ----- ----------------------------
+  connection_ref             W      R     R     Anlage; unveraenderlich
+  display_name               W      W!    (REQ) H-6
+  tunnel_type                W      R     R     Anlage; unveraenderlich
+  access_role                W      W!    R     Anlage; T-09
+  v6_addr_policy             W      R     R     Anlage, aus tunnel_type
+  ip_slot, fixed_ip,         W      R     R     Allokator (BASE-070) in
+  fixed_ipv6                                    Anlage, T-09, H-10
+                                                (Adress-Reparatur)
+  op_status, op_reason_code  W      (REQ) (REQ) Uebergaenge T-01 bis T-10,
+                                                Tombstone (INV-55)
+  customer_id, claimed_at    W      R     (REQ) T-01 bzw. Weg U/B; monoton
+  claim_token_hash           W      W!    R     Anlage Weg A; H-4; T-01
+                                                setzt NULL
+  unclaimed_grace_until      W      W!    R     Anlage; H-5 (Grace-Reset)
+  claim_deadline             W      R     R     Anlage; unveraenderlich
+  expiry_date                W      W!    R     H-3 (SYSTEM und ADMIN; nie
+                                                MOD-010, ANF-PL-02 e)
+  restricted_at,             W      R     R     Uebergaenge (FR-1)
+  restrict_finalize_at
+  disabled_at                W      (REQ) R     T-04, T-06, T-07, T-10
+  restore_until              W      R     R     T-04/T-07, H-8
+  revoked_at,                W      (REQ) (REQ) Widerruf (070 Abschnitt 6)
+  quarantine_until
+  customer_paused_at         W      R     (REQ) H-1
+  admin_manual_restricted_at W      W!    R     H-2
+  Gruppe D                   W      R     R     allein die Schreiber aus
+                                                BASE-070_050 Abschnitt 1
+                                                (INV-90)
 
 ================================================================================
 3) vpn_connection_l2tp_ipsec_auth
 ================================================================================
 
-  Feld                  SYSTEM  ADMIN   USER     Bedingungen
-  ───────────────────── ─────── ─────── ──────── ──────────────────────
-  subaccount_login      W       R       R        Generiert, immutable
-  subaccount_nt_hash    W       W!      (REQ)    Provisioning/Rotate (User triggert)
-  rotated_at            W       R       R        SYSTEM setzt bei Rotation
-
-  Erstellt ATOMAR mit vpn_connections (eine Transaktion).
-  RADIUS-User (radius_user) hat SELECT-Recht auf diese Tabelle.
+  Feld                    SYSTEM ADMIN USER  Routine / Bedingung
+  ----------------------- ------ ----- ----- --------------------------------
+  subaccount_login        W      R     R     Anlage; unveraenderlich
+  subaccount_nt_hash      W      (REQ) (REQ) Anlage; Kennwortwechsel
+                                             (030 Abschnitt 6)
+  subaccount_password_enc W      (REQ) (REQ) wie oben; geschrieben ohne
+                                             Lesen (AS-11)
+  credential_version      W      R     R     +1 je Kennwortwechsel (AS-09)
+  rotated_at              W      R     R     Kennwortwechsel
+  Die Zeile entsteht mit der Connection (AS-02) und endet mit dem
+  Widerruf (070 WR-1).
 
 ================================================================================
 4) wg_connection_auth
 ================================================================================
 
-  Feld                  SYSTEM  ADMIN   USER     Bedingungen
-  ───────────────────── ─────── ─────── ──────── ──────────────────────
-  wg_public_key         W       R       (REQ)    Generiert, User triggert Rotation
-  wg_preshared_key      W       W!      (REQ)    Provisioning/Rotate (User triggert)
-  wg_connection_name    W       R       R        Deterministisch, immutable
-  rotated_at            W       R       R        SYSTEM setzt bei Rotation
-
-  Erstellt ATOMAR mit vpn_connections (eine Transaktion).
-  RADIUS-User hat KEINEN Zugriff auf diese Tabelle.
+  Feld                  SYSTEM ADMIN USER  Routine / Bedingung
+  --------------------- ------ ----- ----- --------------------------------
+  wg_public_key         W      (REQ) (REQ) Anlage; Rotation (BASE-040_040
+                                           5.2)
+  wg_preshared_key_enc  W      (REQ) (REQ) wie oben; ohne Lesen (AS-11)
+  wg_connection_name    W      R     R     Anlage; deterministisch
+  profile_due_since     W      R     R     Rotation, T-09, Adress-
+                                           Reparatur setzen; Zustellweg
+                                           (BASE-110) loescht
+  rotated_at            W      R     R     Rotation
+  Die Zeile entsteht mit der Connection (AS-02) und endet mit dem
+  Widerruf (070 WR-1).
 
 ================================================================================
-5) vpn_session_locks (Mutex / Guard)
+5) vpn_session_locks (Mutex)
 ================================================================================
 
-  Alle Felder: nur SYSTEM. Kein ADMIN/USER Write.
-  Debugging/Diag ist read-only.
-  HINWEIS: "SYSTEM" umfasst hier system-nahe Prozesse. Der RADIUS-
-  Prozess (radius DB-User) fuehrt Guard-Acquire (INSERT) als Runner
-  fuer BASE-070 aus — das ist eine SYSTEM-Aktion, keine ADMIN/USER-
-  Aktion. Fachlicher Owner bleibt BASE-070_SESSION_CORE.
+  Owner BASE-070 (BASE-070_030). Alle Felder nur SYSTEM; keine Rolle
+  schreibt. Der AAA-Dienst (Konto radius) erreicht die Tabelle allein
+  ueber zwei gespeicherte Routinen (BASE-070 DEC-SC-07; BASE-000_010
+  Abschnitt 2.2).
 
 ================================================================================
 6) vpn_reason_registry
 ================================================================================
 
-  Alle Felder: nur SYSTEM (DB-Seed). ADMIN darf description aendern.
-  Reason-Codes sind statisch (Code-Deploy), nicht Runtime-editierbar.
+  Zeilen und alle Felder schreibt allein eine Migration (BASE-010_050
+  Abschnitt 5). Zur Laufzeit schreibt niemand, auch ADMIN nicht (die
+  v1.0 erlaubte ADMIN, description zu aendern; das entfaellt).
 
 ================================================================================
-7) log_connection_lifecycle
+7) log_connection_lifecycle und log_customer_lifecycle
 ================================================================================
 
-  INSERT-only durch SYSTEM. Kein UPDATE, kein DELETE.
-  Panel/Admin liest read-only.
+  INSERT-only durch SYSTEM (ueber die Routinen; BASE-070 und BASE-040
+  fuer ihre Ereignisse, BASE-010_060 LL-2). Kein UPDATE, kein DELETE.
+  Das Panel liest (Abschnitt 9).
 
 ================================================================================
-8) RANDFAELLE UND ATOMIZITAET (MUST)
+8) RANDFAELLE UND ATOMARITAET (MUST)
 ================================================================================
 
-  R1) Doppel-Claim: Idempotent. SYSTEM prueft atomar
-      (Transaction + SELECT ... FOR UPDATE).
-  R2) Verify-Idempotenz: Mehrfaches Verify = kein Schaden.
-  R3) Rollenwechsel (T-09): In-place Mutation (access_role + ip_slot
-      auf derselben Connection). Aktive Sessions beenden (Hard-Cut).
-      Alte Connection wird NICHT geloescht — sie bekommt neuen Slot.
-  R3b) Tunnel-Typ-Wechsel: tunnel_type ist immutable (VC-08).
-      "Wechsel" = alte Connection wird via Tombstone-Pfad entzogen
-      (Auth-Row weg, Connection-Row als Tombstone bis quarantine_until),
-      neue Connection wird erstellt. Detail: R5.
-  R4) DB_DOWN: Fail-closed. Kein "halbes" Provisioning.
-      Keine "best effort" Writes in Core.
-  R5) Tombstone-Flow bei Customer-DELETED (OPEN-010-01 [REVISED],
-      Marco 2026-05-11): Atomar pro Connection (EINE Transaktion):
-      (a) UPDATE vpn_connections: op_status=DISABLED,
-          op_reason_code=DISABLE_CUSTOMER_DELETED,
-          disabled_at + revoked_at + quarantine_until atomar
-          (LR-01 IMMEDIATE).
-      (b) DELETE der Auth-Kindtabellen-Row (Credentials physisch weg).
-      (c) INSERT log_connection_lifecycle STATUS_CHANGE-Event mit
-          actor_detail='customer_deleted_cascade'.
-      Bei Fehler in (a/b/c): kompletter Rollback. Kein Halbzustand
-      (INV-50). Detail: BASE-010_070 §5 TOMBSTONE-FLOW.
-      Janitor-Phase (nach Ablauf quarantine_until): INSERT
-      CONNECTION_DELETED-Event (INV-78), dann DELETE der Tombstone-
-      Connection-Row. Detail-Verortung: BASE-070 oder MOD-001.
+  R1)  Doppel-Claim: wiederholbar ohne Fehler; der Ablauf prueft unter
+       den Sperren (070 T-01). INV-52
+  R2)  Doppelte Bestaetigung der E-Mail: ohne Wirkung (C-1). INV-53
+  R3)  Rollenwechsel (T-09): an Ort und Stelle (Rolle und Slot der
+       vorhandenen Zeilen); Sitzungen werden geschnitten; keine
+       Connection wird geloescht; widerrufene bleiben unberuehrt.
+  R3b) Wechsel des Tunneltyps: tunnel_type ist unveraenderlich (VC-08).
+       "Wechsel" = die alte Connection wird mit T-10 entzogen, eine neue
+       wird angelegt (Weg U).
+  R4)  Datenbank nicht erreichbar: nichts wird geschrieben (fail-closed),
+       kein halber Zustand, kein "best effort". INV-54
+  R5)  Kunde geloescht: Tombstone je Connection in EINER Transaktion
+       (070 Abschnitt 5); die Loeschung der Zeile nach der Quarantaene
+       fuehrt BASE-070 ueber die Routine LO aus.
+
+================================================================================
+9) RECHTE DER KONTEN (BASE-000_010 Abschnitt 2; ANF-SQL-01 a, ANF-SQL-08)
+================================================================================
+
+  Dieser Abschnitt ist der Rechte-Abschnitt des Owners (BASE-000_010
+  ZG-2); die Registry fuehrt ihn (ANF-ID-01). Engeres gilt.
+  GEHEIMNISSPALTEN dieses Moduls (BASE-000_010 Abschnitt 2.6):
+  subaccount_nt_hash, subaccount_password_enc, wg_preshared_key_enc.
+  NICHT geheim: password_hash (Argon2id), wg_public_key,
+  claim_token_hash (130 Bit Zufall, CT-2; damit entfaellt der Vorbehalt
+  BEDINGT und das eigene Konto der Claim-Pruefung).
+
+  Tabelle / Spalten        radius   webpanel  system      system_ident
+  ------------------------ -------- --------- ----------- ---------------
+  web_customers            -        SELECT    SELECT      SELECT, INSERT,
+                                                          UPDATE
+  log_customer_lifecycle   -        SELECT    SELECT      INSERT
+  vpn_connections          SELECT   SELECT    SELECT      SELECT, INSERT,
+                           ohne     ohne      ohne        UPDATE (alle
+                           claim_   claim_    claim_      Spalten ausser
+                           token_   token_    token_      Gruppe D);
+                           hash     hash      hash;       DELETE (nur in
+                                              UPDATE nur  Routine LO)
+                                              Gruppe D
+  vpn_connection_l2tp_     SELECT   SELECT    SELECT ohne SELECT ohne die
+  ipsec_auth               ohne     ohne die  die zwei    zwei Geheimnis-
+                           subac-   zwei      Geheimnis-  spalten; INSERT,
+                           count_   Geheim-   spalten     UPDATE, DELETE
+                           pass-    nis-
+                           word_    spalten
+                           enc
+  wg_connection_auth       -        SELECT    SELECT ohne SELECT ohne
+                                    ohne      wg_pre-     wg_preshared_
+                                    wg_pre-   shared_     key_enc; INSERT,
+                                    shared_   key_enc     UPDATE, DELETE
+                                    key_enc
+  vpn_reason_registry      -        SELECT    SELECT      SELECT
+  log_connection_lifecycle -        SELECT    SELECT,     INSERT
+                                              INSERT
+
+  WEITERE ZUGAENGE (Konten system_<komp>, BASE-000_010 Abschnitt 2.4):
+    system_ident    Definierer der Schreibprozeduren dieses Moduls; ohne
+                    Anmeldung nutzbar nur als Definierer (gesperrtes
+                    Konto). Dazu EXECUTE an den Routinen, die die
+                    Schreibprozeduren rufen: Allokator und Periode
+                    (BASE-070), Auftrag eintragen (BASE-080_050).
+    Reveal-Helfer   (BASE-110; Name dort) SELECT an subaccount_password_
+                    enc und wg_preshared_key_enc mit vpn_connection_id;
+                    nichts sonst an den Geheimnisspalten, kein
+                    subaccount_nt_hash.
+    Kernel-Setzer   (BASE-040/BASE-080; Name dort) SELECT an wg_public_
+                    key, wg_preshared_key_enc, vpn_connection_id.
+    system_cek      (BASE-005 ANF-PF-08) SELECT und UPDATE an den zwei
+                    verschluesselten Spalten, SELECT an vpn_connection_
+                    id - fuer die Rotation der CEK.
+    system_backup   SELECT an allen Tabellen fuer den Dump (BASE-000_010
+                    Abschnitt 2.6); die Geheimnisspalten nur
+                    verschluesselt bzw. als NT-Hash.
+  EXECUTE an den Ablaeufen bzw. Schreibprozeduren dieses Moduls: system
+  (Werkzeuge dieses Moduls, BASE-080, BASE-070). radius und webpanel:
+  keines.
+
+  BEGRUENDUNGEN:
+  - radius liest die Auth-Zeile ohne das Chiffrat (MSCHAPv2 braucht
+    nur den NT-Hash) und vpn_connections fuer Zustand, Rolle, Adressen;
+    wg_* sieht er physisch nicht (INV-48). Kein Recht an Protokollen
+    und Kunden.
+  - webpanel liest alles zur Anzeige ausser den Geheimnisspalten und
+    dem Token-Hash; es schreibt nirgends (BASE-000_010 Abschnitt 2.3).
+    Das Lesen von log_connection_lifecycle ist begruendet: Der Panel-
+    Log-Viewer zeigt den Verlauf (DP-07a); das Protokoll enthaelt kein
+    Geheimnis (LL-3). Anzeige von Zugangsdaten nur ueber den Reveal-
+    Helfer (BASE-110; ZG-4) - statt des direkten SELECT der v1.0
+    (INV-80 neu gefasst; ANF-SQL-01 b).
+  - system liest keine Geheimnisspalte (ANF-SQL-08 a); geschrieben
+    werden sie von system_ident in den Schreibprozeduren, OHNE Lesen
+    (AS-11). Gruppe D schreibt system direkt (Schreiber von BASE-070);
+    alles andere nur ueber die Routinen (INV-94).
+  - SELECT ... FOR UPDATE an web_customers und vpn_connections nimmt
+    der Ablauf mit dem Konto system (AM-2). Annahme E-ID-01: In MariaDB
+    genuegt dafuer SELECT. Haelt sie nicht: system erhaelt UPDATE an
+    der Spalte updated_at beider Tabellen, sonst nichts.
+  SCHEMA-STAND (BASE-000 ANF-SQL-09; SS-5): Die Werkzeuge dieses
+  Moduls fuehren das Soll des Schema-Stands und arbeiten nur, wenn der
+  Stand gleich ist; sonst schreiben sie nichts und melden
+  SCHEMA_MISMATCH.
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
 ================================================================================

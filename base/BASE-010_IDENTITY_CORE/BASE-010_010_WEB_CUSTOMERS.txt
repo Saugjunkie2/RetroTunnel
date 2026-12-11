@@ -1,54 +1,63 @@
 ================================================================================
-BASE-010 — WEB_CUSTOMERS (Panel-Account Schema)
+BASE-010 - WEB_CUSTOMERS (Panel-Account Schema)
 ================================================================================
 DATEI: BASE-010_010_WEB_CUSTOMERS.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Kanonisches Schema fuer die Tabelle web_customers. Repraesentiert
+  Kanonisches Schema fuer die Tabelle web_customers. Sie repraesentiert
   einen menschlichen Benutzer im Webpanel. Ein Customer kann mehrere
-  VPN-Connections besitzen.
+  VPN-Connections besitzen. Dazu das Protokoll der Kundenereignisse
+  log_customer_lifecycle (Abschnitt 6).
 
 VORGAENGER:
-  B055 §2.1 (customers), DOMAIN_MODEL §2
-  Tabellen-Rename: customers → web_customers (BASE-000 K-01)
+  B055 2.1 (customers), DOMAIN_MODEL 2
+  Tabellen-Rename: customers -> web_customers (BASE-000 K-01)
 
 ================================================================================
 1) SCHEMA: web_customers
 ================================================================================
 
-  Feld                 Typ               Constraint          Beschreibung
-  ──────────────────── ───────────────── ─────────────────── ────────────────────
-  id                   BIGINT UNSIGNED   PK AUTO_INCREMENT   Primaerschluessel
-  email                VARCHAR(255)      UNIQUE, NOT NULL    Login-Identitaet
-  password_hash        VARCHAR(255)      NOT NULL            Argon2id Hash
-  display_name         VARCHAR(40)       NULL                UI-only (Panel-Anrede)
-                                                             Fallback = email
-                                                             Output escaped (XSS)
-  access_role          ENUM              NOT NULL            USER|VIP|MODERATOR|ADMIN
-                                         DEFAULT 'USER'                      SoT fuer Rolle des Kunden.
-                                                             Alle Connections erben
-                                                             diesen Wert (D003-E02).
-                                                             Nur ADMIN darf aendern.
-  plan_id              INT UNSIGNED      NULL                Aktiver Plan. NULL = kein
-                                                             Plan (nur Rollen-Defaults).
-                                                             Nur USER hat Plans.
-                                                             VIP/MOD/ADMIN: immer NULL.
-                                                             FK→plans ERST AB MOD-010 (M3).
-                                                             Bis dahin: logischer Verweis,
-                                                             kein DB-Level FK-Constraint.
-                                                             Tabelle plans wird in MOD-010
-                                                             definiert und registriert.
-  status               ENUM              NOT NULL            PENDING|ACTIVE|SUSPENDED|
-                                                             DELETED
-  email_verified_at    TIMESTAMP         NULL                NULL = PENDING (unverified)
-                                                             Monotonic: nie zurueck auf NULL
-  suspended_at         TIMESTAMP         NULL                Zeitpunkt der Sperrung
-                                                             NULL wenn nicht SUSPENDED
-  deleted_at           TIMESTAMP         NULL                Zeitpunkt der Loeschung
-                                                             NULL wenn nicht DELETED
-  created_at           TIMESTAMP         NOT NULL            Erstellungszeitpunkt
-  updated_at           TIMESTAMP         NOT NULL            Letzte Aenderung
+  Feld               Typ              Constraint         Beschreibung
+  ------------------ ---------------- ------------------ --------------------
+  id                 BIGINT UNSIGNED  PK AUTO_INCREMENT  Primaerschluessel
+  email              VARCHAR(255)     NOT NULL, UNIQUE,  Login-Identitaet in
+                                      utf8mb4_nopad_bin  Normalform (CI-01a)
+  password_hash      VARCHAR(255)     NOT NULL           Argon2id (nicht
+                                                         geheim, BASE-000_010
+                                                         ZG-4)
+  display_name       VARCHAR(40)      NULL, KO-1         Anrede im Panel;
+                                                         Fallback email;
+                                                         escaped (CI-05)
+  access_role        ENUM('USER',     NOT NULL           Rolle des Kunden;
+                     'VIP','MODERA-   DEFAULT 'USER'     Quelle der Rolle
+                     TOR','ADMIN')                       aller Connections
+                                                         (D003-E02, CI-07)
+  role_changed_at    TIMESTAMP        NULL               letzter Rollen-
+                                                         wechsel; NULL = nie
+  status             ENUM('PENDING',  NOT NULL           Abschnitt 4
+                     'ACTIVE','SUS-   DEFAULT 'PENDING'
+                     PENDED',
+                     'DELETED')
+  email_verified_at  TIMESTAMP        NULL               NULL = unbestaetigt;
+                                                         monoton (CI-02)
+  suspended_at       TIMESTAMP        NULL               gesetzt genau bei
+                                                         SUSPENDED (CI-09)
+  deleted_at         TIMESTAMP        NULL               gesetzt genau bei
+                                                         DELETED (CI-10)
+  created_at         TIMESTAMP        NOT NULL           Erstellung
+  updated_at         TIMESTAMP        NOT NULL           letzte Aenderung
+
+  Alle Zeitpunkte sind Weltzeit; jede schreibende Verbindung laeuft mit
+  der Sitzungszeitzone '+00:00' (BASE-000_010 VR-1; BASE-070_070 U-6).
+
+  ENTFALLEN: plan_id. Die Buchung ist die einzige Tatsache des Plans
+  (MOD-010 DEC-PL-04; BASE-100 ANF-PO-02 g; MOD-010 ANF-PL-02 a). Den
+  Plan-Stand eines Kunden liefert die Plan-Auskunft von MOD-010
+  (MOD-010_060). CI-08 und INV-41 gelten kuenftig fuer Buchungen.
 
 ================================================================================
 2) INDICES
@@ -57,7 +66,6 @@ VORGAENGER:
   UNIQUE(email)
   INDEX(access_role)
   INDEX(status)
-  INDEX(plan_id)
   INDEX(suspended_at)
   INDEX(deleted_at)
 
@@ -65,85 +73,178 @@ VORGAENGER:
 3) INVARIANTEN
 ================================================================================
 
-  CI-01  email ist UNIQUE (DB-Constraint).
-  CI-01a EMAIL-NORMALISIERUNG: email wird VOR dem Speichern auf
-         Lowercase normalisiert (case-insensitive Vergleich).
-         Fuehrende/nachfolgende Whitespaces werden getrimmt.
-         Plus-Aliase (user+tag@example.com) werden NICHT
-         normalisiert — sie gelten als eigene Adresse.
-         Unicode/IDN-Domains: Punycode-gespeichert.
-         Detail-Implementierung → BASE-110_WEBSTACK_CORE.
-  CI-02  email_verified_at ist monotonic: einmal gesetzt, nie zurueck
-         auf NULL. "Unverify" existiert nicht. Reset = neuer Customer.
+  Kanonische Quelle: BASE-010_090. Die CI verweisen dorthin.
+
+  CI-01  email ist eindeutig - in byteweisem Vergleich der Normalform
+         (BASE-000_010 KO-2). -> INV-33
+  CI-01a EMAIL-NORMALFORM: Die Anwendung bringt die Eingabe VOR dem
+         Speichern und vor jeder Suche in die Normalform:
+         Kleinbuchstaben, ohne fuehrenden und nachfolgenden Leerraum,
+         Domain in Punycode. Plus-Aliase (user+tag@example.com) bleiben
+         eigene Adressen. Keine Abfrage wandelt beim Vergleich um (kein
+         LOWER, kein COLLATE; BASE-000_010 KO-3). Einzelheiten der
+         Eingabe: BASE-110. -> INV-96
+  CI-02  email_verified_at ist monoton: einmal gesetzt, nie zurueck auf
+         NULL. "Unverify" gibt es nicht. -> INV-34
   CI-03  status=ACTIVE setzt email_verified_at IS NOT NULL voraus.
-         email_verified_at IS NULL → status kann NICHT ACTIVE sein.
-  CI-04  Verify-Transition: SYSTEM setzt email_verified_at UND
-         status=ACTIVE in derselben Transaktion.
-  CI-05  display_name wird escaped gerendert (XSS-Safety). Max 40 Zeichen.
-  CI-06  USER kann status NIE direkt aendern.
-  CI-07  access_role Aenderung (Promotion/Demotion) nur durch ADMIN,
-         auditpflichtig. Kaskadiert auf alle Connections (D003-E02).
-  CI-08  plan_id darf nur bei access_role=USER gesetzt sein.
-         VIP/MOD/ADMIN: plan_id MUSS NULL sein.
-  CI-09  suspended_at IS NOT NULL ↔ status=SUSPENDED.
-  CI-10  deleted_at IS NOT NULL ↔ status=DELETED.
-  CI-11  deleted_at ist monotonic (DELETED ist terminal).
+         -> INV-35
+  CI-04  Die Bestaetigung (Routine C-1) setzt email_verified_at UND
+         status=ACTIVE in derselben Transaktion; sie ist wiederholbar
+         ohne Wirkung (INV-53).
+  CI-05  display_name wird escaped angezeigt (XSS); hoechstens 40
+         Zeichen.
+  CI-06  Ein USER aendert seinen Status nie selbst; den Wunsch nach
+         Loeschung fuehrt die Verwaltung aus (C-4).
+  CI-07  access_role aendert nur ADMIN ueber den Rollenwechsel (T-09;
+         Werkzeug vpn-role-change, BASE-080_060). Die Rolle gilt fuer
+         alle nicht widerrufenen Connections des Kunden (D003-E02).
+         -> INV-36, INV-40
+  CI-08  Buchungen gibt es nur fuer Kunden der Rolle USER (MOD-010
+         DEC-PL-12). -> INV-41
+  CI-09  suspended_at IS NOT NULL genau dann, wenn status=SUSPENDED.
+         -> INV-67
+  CI-10  deleted_at IS NOT NULL genau dann, wenn status=DELETED.
+         -> INV-68
+  CI-11  deleted_at ist monoton; DELETED ist terminal. -> INV-69
+  CI-12  Jede Aenderung von Status, Rolle oder Kennwort schreibt in
+         DERSELBEN Transaktion ein Ereignis in log_customer_lifecycle
+         (Abschnitt 6). -> INV-103
 
 ================================================================================
-4) STATUS-LIFECYCLE
+4) STATUS-LIFECYCLE UND ROUTINEN
 ================================================================================
 
-  PENDING → ACTIVE        (bei erfolgreicher E-Mail-Verifikation)
-  ACTIVE → SUSPENDED      (Admin-Aktion, z.B. Abuse)
-  ACTIVE → DELETED        (Admin-Aktion)
-  SUSPENDED → ACTIVE      (Admin-Aktion, nur wenn email_verified_at gesetzt)
-  Kein Rueckweg von DELETED.
+  Uebergang                Routine Akteur      Bedingung
+  ------------------------ ------- ----------- ---------------------------
+  (Anlage) -> PENDING      C-0     SYSTEM      Registrierung (MOD-001,
+                                               BASE-110)
+  PENDING -> ACTIVE        C-1     SYSTEM      E-Mail bestaetigt (MOD-001)
+  ACTIVE -> SUSPENDED      C-2     ADMIN       Grund als Freitext
+  SUSPENDED -> ACTIVE      C-3     ADMIN       email_verified_at gesetzt
+  PENDING|ACTIVE|          C-4     ADMIN       auf Wunsch des Kunden oder
+  SUSPENDED -> DELETED                         nach Entscheidung der
+                                               Verwaltung
+  Rolle aendern            C-5     ADMIN       nur ueber T-09 (BASE-080_060
+                                               RC3 d)
+  Kennwort aendern         C-6     USER|ADMIN  Ablauf im Panel (BASE-110)
+
+  Kein Rueckweg aus DELETED. Kundenzeilen werden nicht physisch
+  geloescht (OFFEN-ID-04: Verringerung personenbezogener Daten eines
+  geloeschten Kunden).
+
+  JEDE ROUTINE (C-0 bis C-6) ist eine Routine dieses Moduls
+  (Definierer system_ident; BASE-010_080 Abschnitt 9):
+    K1  Isolation READ COMMITTED (BASE-000_010 VR-2); Sitzungszeitzone
+        Weltzeit.
+    K2  Die Zeile des Kunden wird zuerst gesperrt (SELECT ... FOR
+        UPDATE) - dieselbe Sperre wie Budget, Rollenwechsel und
+        Buchungskern (BASE-100_040 BP-1; MOD-010 ANF-PL-02 f).
+    K3  Die Vorbedingung wird unter der Sperre geprueft; ist sie nicht
+        erfuellt, endet die Routine ohne Aenderung mit einem Grund.
+        Ist der Zielzustand schon erreicht, endet sie ohne Aenderung
+        und ohne Fehler (wiederholbar, INV-53).
+    K4  Felder setzen, Ereignis in log_customer_lifecycle, Commit.
+  FOLGEN NACH DEM COMMIT (C-2, C-3, C-4): Der Aufrufer stoesst die
+  Kaskade des Bewerters an (vpn-policy-eval --customer-id --cascade
+  ueber den privilegierten Auftragsweg mit --actor; BASE-080_060 KA1
+  bis KA3). Bleibt der Anstoss aus, holt der naechste Lauf des
+  Bewerters die Kaskade nach (BASE-080_020 Schritt E2).
+  C-4 ruft in SEINER Transaktion den Buchungskern von MOD-010: Die
+  Buchungen enden, offene Bestellungen werden geschlossen (MOD-010_030
+  RW-3; ANF-PL-02 d).
+  C-5 laeuft nur innerhalb des Rollenwechsels (BASE-010_070 T-09).
+
+  AUFHEBEN DER SPERRUNG (C-3; BASE-080 ANF-PA-01 e): KEINE
+  selbsttaetige Wiederherstellung. Die Connections bleiben gesperrt
+  (DISABLE_CUSTOMER_SUSPENDED), bis die Verwaltung sie einzeln oder
+  mit "alle wiederherstellen" ueber T-08 zurueckholt; T-08 prueft je
+  Connection Frist und Wiederherstellbarkeit. Eine in der Zwischenzeit
+  widerrufene Connection (Restore-Fenster abgelaufen, LR-02) kommt nicht
+  zurueck. Begruendung: Die Sperrung kann Connections betroffen haben,
+  die vorher aus anderem Grund gesperrt waren; ein pauschales Oeffnen
+  gaebe sie mit frei.
 
 ================================================================================
 5) STATUS-VERHALTEN (Panel / Auth / VPN)
 ================================================================================
 
-  Status      Login   Panel-Inhalt       Claim   VPN-Connections
-  ─────────── ─────── ────────────────── ─────── ─────────────────────
-  PENDING     Ja      Verify-Wall        Nein    Nicht betroffen
-                      (nur Code/Resend)           (noch kein Claim)
-  ACTIVE      Ja      Volles Panel       Ja      Normal (Full/Restricted)
-  SUSPENDED   Nein    "Account gesperrt" Nein    Alle Connections werden
-                      + Support-Kontakt           DISABLED (Kaskade,
-                                                  DISABLE_CUSTOMER_SUSPENDED)
-  DELETED     Nein    Keine Antwort      Nein    Connections werden Tombstones:
-                                                  op_status=DISABLED,
-                                                  op_reason_code=
-                                                  DISABLE_CUSTOMER_DELETED,
-                                                  revoked_at + quarantine_until
-                                                  atomar gesetzt (LR-01
-                                                  IMMEDIATE). customer_id
-                                                  bleibt fuer Forensik
-                                                  (Anti-Reuse-Confusion,
-                                                  B064 §5.4). Auth-Kindtabellen-
-                                                  Rows physisch geloescht
-                                                  (Credentials sofort weg).
-                                                  Tombstone-Row wird nach
-                                                  Ablauf von quarantine_until
-                                                  durch Janitor physisch
-                                                  entfernt (CONNECTION_DELETED-
-                                                  Event vorher, INV-78).
-                                                  Kein Restore moeglich
-                                                  (DELETED terminal, INV-69).
-                                                  Forensik: connection_ref +
-                                                  customer_id bleiben in
-                                                  log_connection_lifecycle
-                                                  (INV-77/78).
-                                                  OPEN-010-01: [REVISED]
-                                                  Tombstone-Vertrag (INV-81),
-                                                  Marco 2026-05-11.
+  Status     Anmeldung Panel-Inhalt       Claim Connections
+  ---------- --------- ------------------ ----- ---------------------------
+  PENDING    Ja        Bestaetigungsseite Nein  keine (noch kein Claim)
+  ACTIVE     Ja        volles Panel       Ja    normal (ACTIVE/RESTRICTED)
+  SUSPENDED  Nein      "Konto gesperrt"   Nein  jede nicht widerrufene wird
+                       + Support-Kontakt        gesperrt: DISABLE_CUSTOMER_
+                                                SUSPENDED (INV-65; Kaskade
+                                                BASE-080_020 E2)
+  DELETED    Nein      keine Antwort      Nein  jede wird Tombstone:
+                                                DISABLE_CUSTOMER_DELETED,
+                                                Widerruf, Auth-Zeile
+                                                geloescht (INV-66, INV-81,
+                                                INV-84; BASE-010_070
+                                                Abschnitt 5)
+
+  Die Kaskaden fuehrt der Bewerter je Connection ueber die Routinen von
+  BASE-010_070 aus; dieses Modul schreibt beim Statuswechsel des Kunden
+  keine Connection selbst.
 
 ================================================================================
-6) PANEL-CONSUMABILITY
+6) KUNDENPROTOKOLL: log_customer_lifecycle (neu in v1.1)
 ================================================================================
 
-  Panel zeigt: display_name (Fallback email), access_role Badge,
-  status Badge, Plan-Name (wenn vorhanden), Verify-Status.
-  Admin-Panel: Alle Felder sichtbar + Status-Aenderung + Rollenwechsel.
-  Mouseover auf access_role: Beschreibung der Rolle und Rechte.
+  Verlauf der Kundenereignisse (BASE-000_010 KV-2: Die Kerntabelle
+  fuehrt den Zustand, das Protokoll den Verlauf). Ersetzt das Ereignis
+  CUSTOMER_DELETED, das in v1.0 im Connection-Protokoll stand und dort
+  nicht passte (BF-0124 Fund 13).
+
+  Feld               Typ              Constraint         Beschreibung
+  ------------------ ---------------- ------------------ --------------------
+  id                 BIGINT UNSIGNED  PK AUTO_INCREMENT
+  customer_id        BIGINT UNSIGNED  NOT NULL, FK ->    betroffener Kunde
+                                      web_customers.id
+                                      ON DELETE RESTRICT
+  event_type         ENUM             NOT NULL           CUSTOMER_CREATED |
+                                                         EMAIL_VERIFIED |
+                                                         STATUS_CHANGE |
+                                                         ROLE_CHANGE |
+                                                         PASSWORD_CHANGED
+  old_status         ENUM             NULL               wie web_customers
+  new_status         ENUM             NULL
+  old_role           ENUM             NULL               wie access_role
+  new_role           ENUM             NULL
+  actor              ENUM('SYSTEM',   NOT NULL           wer gehandelt hat
+                     'USER','MODERA-
+                     TOR','ADMIN')
+  actor_customer_id  BIGINT UNSIGNED  NULL               handelnde Person
+                                                         (NULL bei SYSTEM)
+  actor_detail       VARCHAR(255)     NULL, KO-1         Komponente oder
+                                                         Werkzeug
+  reason_text        VARCHAR(255)     NULL, KO-1         Grund der Verwaltung
+                                                         (C-2, C-4)
+  created_at         TIMESTAMP        NOT NULL           Zeitpunkt (Weltzeit)
+
+  Indices: INDEX(customer_id, created_at), INDEX(created_at)
+
+  REGELN:
+    KP-1  INSERT-only: kein UPDATE, kein DELETE durch Rollen oder
+          Dienste; die Aufbewahrung legt MOD-007 fest.
+    KP-2  Kein Geheimnis und kein Kennwort-Hash im Protokoll; reason_text
+          und actor_detail sind Freitext ohne Zugangsdaten.
+    KP-3  Jede Routine C-0 bis C-6 schreibt genau ein Ereignis in ihrer
+          Transaktion (CI-12).
+  Rechte: BASE-010_080 Abschnitt 9. Aufnahme in die Registry: ANF-ID-01.
+
+================================================================================
+7) PANEL-CONSUMABILITY
+================================================================================
+
+  Das Panel zeigt display_name (Fallback email), die Rolle als
+  Kennzeichen, den Status als Kennzeichen, den Plan-Stand (Auskunft
+  von MOD-010) und den Stand der Bestaetigung. Die Verwaltung sieht
+  alle Felder, die Statuswechsel C-2 bis C-4, den Rollenwechsel und den
+  Verlauf aus log_customer_lifecycle. Beim Darueberfahren der Rolle:
+  ihre Beschreibung und Rechte.
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
 ================================================================================

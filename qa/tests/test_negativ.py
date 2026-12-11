@@ -1244,10 +1244,10 @@ class Haertung(DateiHelfer):
         self.assertEqual(rc, 0, out)
 
     def test_beschriebener_stand_ohne_vermerk(self):
-        # Seit 2026-12-11 ist BASE-005 nachgezogen; der beschriebene Stand gilt noch fuer BASE-010 (INV).
-        self.datei("REVIEW_TRACKER.txt",
-                   lambda t: t.replace("3 LR und 97 Tests, BF-0010]", "3 LR und 97 Tests]", 1))
-        self.erwarte_fehler("Zaehlbereich INV-01..84 stimmt nicht mit den Moduldateien ueberein")
+        # Seit 2026-12-11 sind BASE-005 und BASE-010 nachgezogen; der beschriebene Stand gilt noch fuer BASE-030 (LT).
+        self.datei("04_PHASE_PLAN.txt",
+                   lambda t: t.replace("T-LT-01..T-LT-45, Befund BF-0010]", "T-LT-01..T-LT-45]", 1))
+        self.erwarte_fehler("Zaehlbereich LT-01..41 stimmt nicht mit den Moduldateien ueberein")
 
     # --- STATUS.yaml --------------------------------------------------------------------------------------
 
@@ -1347,6 +1347,18 @@ class Haertung(DateiHelfer):
         self.schreibe("governance/register/MODULPRUEFUNG.yaml", cfg)
         self.erwarte_fehler("MODUL BASE-005: base/BASE-005_PLATFORM_CORE hat Moduldateien, steht aber nicht in")
 
+    def test_mehrere_testpraefixe_je_praefix_lueckenlos(self):
+        # BASE-010 fuehrt seine Tests in Kategorien mit eigenem Praefix (test_praefix als Liste, seit 2026-12-11):
+        # Die Nummerierung gilt je Praefix.
+        self.datei("base/BASE-010_IDENTITY_CORE/BASE-010_095_TESTS.txt",
+                   lambda t: t.replace("  T-DP-02  ", "  T-DP-03  ", 1))
+        self.erwarte_fehler("MODUL BASE-010: Testn nicht lueckenlos nummeriert (1..2)")
+
+    def test_mehrere_testpraefixe_zaehlbereich_je_praefix(self):
+        self.datei("base/BASE-010_IDENTITY_CORE/BASE-010_INDEX.txt",
+                   lambda t: t.replace("T-DP-01..T-DP-02", "T-DP-01..T-DP-03", 1))
+        self.erwarte_fehler("MODUL BASE-010: Index-Zaehlbereich fuer T-DP passt nicht zu 2 Definitionen")
+
     def test_register_mit_neuem_feld_auf_oberster_ebene(self):
         bf = self.lade(BEFUNDE)
         bf["stand_je_paket"] = {"M2-040": "fertig"}
@@ -1357,21 +1369,21 @@ class Haertung(DateiHelfer):
     # --- Nachpruefung vom 2026-11-15: E8, V1 bis V3 (F-NKO-001), F-NKO-018 und vier Meldungen ohne Test -----
 
     def test_zaehlangabe_altmodul_neben_vermerk_erfunden(self):          # E8
-        self.datei("REVIEW_TRACKER.txt", lambda t: t.replace("(INV-01..84, fortlaufend)", "(INV-01..90, fortlaufend)", 1))
-        self.erwarte_fehler("Zaehlbereich INV-01..90 stimmt nicht")
+        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("Invarianten LT-01..LT-41,", "Invarianten LT-01..LT-50,", 1))
+        self.erwarte_fehler("Zaehlbereich LT-01..50 stimmt nicht")
 
     def test_zaehlangabe_altmodul_bestand_falsch(self):                  # V1
         self.datei("REVIEW_TRACKER.txt",
-                   lambda t: t.replace("im Repository INV-01..INV-82,", "im Repository INV-01..INV-81,", 1))
-        self.erwarte_fehler("Zaehlbereich INV-01..81 stimmt nicht")
+                   lambda t: t.replace("im Repository LT-01..LT-40 und T-LT", "im Repository LT-01..LT-39 und T-LT", 1))
+        self.erwarte_fehler("Zaehlbereich LT-01..39 stimmt nicht")
 
     def test_zaehlangabe_fremdes_modul_neben_vermerk(self):              # V2
         self.datei("01_GLOSSARY.txt", lambda t: t.replace("SQL-01..SQL-18", "SQL-01..SQL-12"))
         self.erwarte_fehler("Zaehlbereich SQL-01..12 stimmt nicht")
 
     def test_zaehlangabe_bestand_im_phasenplan_erfunden(self):           # V3
-        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("INV-01..INV-82", "INV-01..INV-90", 1))
-        self.erwarte_fehler("Zaehlbereich INV-01..90 stimmt nicht")
+        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("LT-01..LT-40", "LT-01..LT-50", 1))
+        self.erwarte_fehler("Zaehlbereich LT-01..50 stimmt nicht")
 
     def test_beschriebener_stand_mit_vermerk_besteht(self):
         # Ein NEUER Satz mit dem beschriebenen (nicht vorhandenen) Stand und dem Vermerk daneben ist zulaessig.
@@ -2082,8 +2094,8 @@ class Grundregeln(DateiHelfer):
 
     def test_zaehlangabe_im_repository_mit_beschriebenem_wert(self):
         # Fall V3b: Wer "im Repository" schreibt, wird am Bestand gemessen - auch neben dem Vermerk BF-0010.
-        self.datei("04_PHASE_PLAN.txt", lambda t: re.sub(r"(im Repository\s+INV-01\.\.INV-)\d+", r"\g<1>84", t, count=1))
-        self.erwarte_fehler("Zaehlbereich INV-01..84 stimmt nicht mit den Moduldateien ueberein")
+        self.datei("04_PHASE_PLAN.txt", lambda t: re.sub(r"(im Repository\s+LT-01\.\.LT-)\d+", r"\g<1>41", t, count=1))
+        self.erwarte_fehler("Zaehlbereich LT-01..41 stimmt nicht mit den Moduldateien ueberein")
 
     def test_readme_version_ohne_v(self):
         # Fall R2: die Meldung nennt den wirklichen Mangel
