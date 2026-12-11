@@ -2,7 +2,8 @@
 BASE-005 — TESTS UND VALIDIERUNG (DoD)
 ================================================================================
 DATEI: BASE-005_095_TESTS_UND_VALIDIERUNG.txt
-STATUS: ACTIVE (T-PF-01..T-PF-19 definiert)
+STATUS: IN ARBEIT (T-PF-01..T-PF-25; Herkunft unvollstaendig, Entwurf
+        in der Modulpruefung)
 
 ZWECK:
   Prueffaelle zu den Invarianten aus BASE-005_090. Nummeriert
@@ -12,96 +13,111 @@ ZWECK:
 1) SERVICE-/BIND-TESTS
 ================================================================================
 
-T-PF-01: Port-Kollisions-Check (PF-01)
+  T-PF-01  Port-Kollisions-Check. [PF-01, PF-03]
   ss -tulnp auflisten, gegen BASE-005_030 Port-Registry vergleichen.
   Jeder offene Port muss registriert sein und dem erwarteten
-  Dienst gehoeren.
+  Dienst gehoeren. An der WAN-Adresse und an allen Adressen lauschen
+  nur die Ports der Klasse WAN. registry.json gleicht dem Text der
+  Registry (Gegenprobe: eine geaenderte Datei wird erkannt).
 
-T-PF-02: Service-IP Bind-Check (PF-02)
-  Jede Service-IP aus BASE-005_030 existiert auf lo (ip addr show lo).
-  Jeder BIND-ANCHOR-Dienst bindet auf seiner Service-IP (ss -tulnp).
+  T-PF-02  Service-IP Bind-Check. [PF-02]
+  Jede Service-IP aus BASE-005_030 existiert auf lo (ip addr show lo),
+  auch die Anchors .10 und .11. Jeder BIND-ANCHOR-Dienst bindet auf
+  seiner Service-IP (ss -tulnp). Die Rueckfallrouten fuer
+  10.77.0.0/16 und fd77:0:0::/48 sind gesetzt (ip route, ip -6 route).
 
-T-PF-03: lo-service-ips beim Boot zuerst (PF-02)
-  systemd-analyze critical-chain fuer MariaDB.service zeigt
-  lo-service-ips.service als Vorbedingung.
+  T-PF-03  lo-service-ips beim Boot zuerst. [PF-02]
+  systemd-analyze critical-chain zeigt lo-service-ips.service vor
+  nftables.service, vor den Tunnel-Units und vor mariadb.service.
 
 ================================================================================
 2) USER-/PERMISSION-TESTS
 ================================================================================
 
-T-PF-04: Dienst-User-Check (PF-04)
+  T-PF-04  Dienst-User-Check. [PF-04]
   Fuer jede Unit in BASE-005_070: ps auxf zeigt den User-Namen aus
-  BASE-005_050.
+  BASE-005_050 (auch rt-policy-eval und rt-plan-run).
 
-T-PF-05: Secret-File-Permissions (PF-05)
-  Alle Files in BASE-005_060 §1: stat zeigt 0600 + korrekter Owner.
+  T-PF-05  Secret-File-Permissions. [PF-05]
+  Alle Dateien aus BASE-005_050 Abschnitt 3: stat zeigt die dort
+  genannten Rechte und den Owner.
 
-T-PF-06: Least-Privilege Zonen-Trennung (PF-06)
+  T-PF-06  Least-Privilege Zonen-Trennung. [PF-06]
   Pro Dienst-User pruefen dass er KEINEN Zugriff auf fremde
-  Config-Verzeichnisse hat:
-    sudo -u freerad cat /etc/wireguard/awg0.conf → Permission denied
+  Bereiche hat:
+    sudo -u freerad cat /etc/amnezia/amneziawg/awg0.key → Permission denied
     sudo -u www-data cat /etc/freeradius/clients.conf → Permission denied
+    sudo -u www-data ls /etc/retrotunnel/cek/ → Permission denied
     sudo -u unbound cat /etc/mysql/debian.cnf → Permission denied
+    sudo -u rt-policy-eval cat /etc/retrotunnel/db/system_backup.cnf
+      → Permission denied
   Erwartung: Jeder Zugriff scheitert.
 
 ================================================================================
 3) PFAD-TESTS
 ================================================================================
 
-T-PF-07: Pfad-Registry-Compliance (PF-07)
-  Grep ueber alle Dienst-Configs und Tooling-Scripts nach
+  T-PF-07  Pfad-Registry-Compliance. [PF-07]
+  Grep ueber alle Dienst-Configs, Units und Tooling-Scripts nach
   hardcodierten Pfaden. Abgleich gegen BASE-005_040 Registry.
   Jeder Pfad der nicht in der Registry steht ist Drift.
 
-T-PF-16: Runtime-Volatilitaet (PF-08)
-  Nach Reboot: /run/vpn-sessions/ ist leer, /run/*.lock existiert
-  nicht. Kein persistenter State in /run/.
+  T-PF-16  Runtime-Volatilitaet. [PF-08]
+  Nach Reboot: Unter /run/retrotunnel/ stehen nur die von tmpfiles
+  angelegten Ordner und Lock-Dateien und die seit dem Start
+  geschriebenen Dateien; /run/vpn-sessions/ ist leer. Kein
+  persistenter State in /run/.
 
-T-PF-17: Persistenter State im Backup-Scope (PF-09)
-  Alle Pfade unter /var/lib/ die in BASE-005_040 §4 stehen
-  sind im Backup-Script/Config enthalten.
+  T-PF-17  Persistenter State im Backup-Scope. [PF-09]
+  Alle Pfade unter /var/lib/ die in BASE-005_040 Abschnitt 5 stehen
+  sind im Datei-Archiv der Sicherung enthalten (ausser backup/); die
+  CEK fehlt darin (PF-23).
 
 ================================================================================
 4) LIFECYCLE-TESTS
 ================================================================================
 
-T-PF-08: Kaltstart-Sequenz (PF-10, PF-11)
+  T-PF-08  Kaltstart-Sequenz. [PF-10, PF-11]
   Reboot-Test. Nach Boot: alle kritischen Dienste laufen und sind
-  bereit (Readiness-Kriterien aus BASE-005_080 §2 erfuellt).
+  bereit (Readiness-Kriterien aus BASE-005_080 §2 erfuellt), in der
+  Reihenfolge der Phasen 0 bis 6 (BASE-005_080 Abschnitt 3).
 
-T-PF-09: Readiness-Kriterium pro Dienst (PF-10)
+  T-PF-09  Readiness-Kriterium pro Dienst. [PF-10]
   Fuer jeden Kern-Dienst: Readiness-Check aus BASE-005_080 §2
   ausfuehren, muss TRUE liefern.
 
-T-PF-10: Crash-Recovery (PF-12)
-  Simuliere Crash eines kritischen Dienstes (kill -9).
+  T-PF-10  Ausfall-Recovery. [PF-12]
+  Simuliere den Ausfall eines kritischen Dienstes (kill -9).
   Erwartung: Alert wird ausgeloest UND Reconcile-Versuch startet.
   Beide Bedingungen muessen erfuellt sein (nicht "oder").
   Pruefung: journalctl zeigt Alert-Eintrag + Reconcile-Lauf.
 
-T-PF-11: Shutdown-Reihenfolge
-  systemctl poweroff: Dienste stoppen in umgekehrter Boot-Reihenfolge.
+  T-PF-11  Shutdown-Reihenfolge. [PF-10, PF-11]
+  systemctl poweroff: Dienste stoppen in umgekehrter Boot-Reihenfolge;
+  der WG-Controller vor awg0 (letzte Buchung, BASE-040_020).
 
 ================================================================================
 5) SECRET-TESTS
 ================================================================================
 
-T-PF-12: Secrets nicht in Logs (PF-13)
+  T-PF-12  Secrets nicht in Logs. [PF-13]
   grep nach bekannten Secret-Mustern in /var/log/ und journal.
   Erwartung: Keine Treffer.
 
-T-PF-13: Admin-UI Secret-Differenzierung (PF-13)
-  Infrastruktur-Secrets (DB-Passwoerter, SSH-Keys, RADIUS Shared
-  Secret, WG Server PrivateKey): Admin-UI zeigt "********".
-  Connection-Credentials (Login, Passwort, PSK, WG-Config/Keys,
-  QR-Code): Admin-UI und User-UI zeigen Klartext.
+  T-PF-13  Admin-UI Secret-Differenzierung. [PF-13]
+  Infrastruktur-Secrets (Klasse A): Admin-UI zeigt "********".
+  Connection-Credentials (Klasse B): der Eigentuemer sieht Klartext;
+  die Verwaltung sieht fremde nur nach ausdruecklichem Abruf, und
+  jeder Abruf steht im Protokoll; MOD sieht keine fremden.
   Einzige Ausnahme: subaccount_nt_hash nicht angezeigt (INV-75).
 
-T-PF-18: Backup-Verschluesselung (PF-14)
-  DB-Dump und /etc/-Archiv werden GPG-verschluesselt abgelegt.
-  Restore-Test: Entschluesselung + Import funktioniert.
+  T-PF-18  Backup-Verschluesselung. [PF-14]
+  DB-Dump und Datei-Archiv werden GPG-verschluesselt abgelegt.
+  Restore-Test (Restore-Drill) auf einem neuen Server mit der
+  Offline-Kopie des Schluessels: Entschluesselung + Import
+  funktionieren; die CEK kommt aus ihrer getrennten Sicherung.
 
-T-PF-19: Rotation invalidiert Altes (PF-15)
+  T-PF-19  Rotation invalidiert Altes. [PF-15]
   Nach Secret-Rotation (z.B. DB-User-Passwort): altes Passwort
   wird abgewiesen, neues akzeptiert. Kein paralleler Betrieb.
 
@@ -109,49 +125,94 @@ T-PF-19: Rotation invalidiert Altes (PF-15)
 6) INVENTAR-TESTS
 ================================================================================
 
-T-PF-14: Inventar-Drift-Check (PF-16)
+  T-PF-14  Inventar-Drift-Check. [PF-16]
   systemctl list-units --type=service --type=timer vs BASE-005_070.
   WICHTIG: Prueft Services UND Timer (nicht nur Services).
   Keine unregistrierte Unit laeuft. Keine registrierte Unit
-  fehlt unerwartet.
+  fehlt unerwartet. Jeder Zeitgeber hat AccuracySec=1s.
 
-T-PF-15: Owner-Base Eindeutigkeit (PF-17)
+  T-PF-15  Owner-Base Eindeutigkeit. [PF-17]
   Parse BASE-005_070: Jede Unit hat genau EINE Owner-Base.
 
 ================================================================================
-7) CRASH-RECOVERY-TESTS
+7) VERLUST-/DRIFT-TESTS
 ================================================================================
 
-T-PF-20: nftables-Drift Recovery (PF-18)
+  T-PF-20  Verlust des Regelwerks. [PF-18]
   Drei Teiltests, alle MUST:
 
-  (a) Drift-Detection und Rebuild:
+  (a) Erkennung und Wiederherstellung:
       Setup: aktive WAN-Session mit Dauer-Traffic (z.B. iperf3)
-      ueber pppX oder wg0. Aktive vpn_sessions Row vorhanden.
-      Trigger: `nft flush ruleset` als root (simuliert
-      Komplettverlust der Ruleset). Erwartung: Innerhalb
-      vpn_reconcile_interval_seconds + 60s Wiring-Tick ist
-      `nft list ruleset` wieder im Sollzustand (Tables, Chains,
-      Sets, Default-Policy DROP). Pruefung gegen ein Snapshot-
-      Ruleset des Boot-Zustands.
+      ueber pppX oder awg0. Aktive Laufzeit der Connection vorhanden
+      (Laufzeitnachweis nach BASE-070).
+      Ausloeser, je einzeln: `nft flush ruleset` als root und
+      `systemctl restart nftables` (beides Verlust-Ausloeser).
+      Erwartung: Spaetestens nach vpn_fw_check_interval_seconds ist
+      das Regelwerk versiegelt geladen; binnen
+      vpn_reconcile_interval_seconds + 60 s ist `nft list ruleset`
+      im Sollzustand (Tabellen, Ketten, Sets). Pruefung gegen das
+      Soll-Abbild (BASE-050 expected.sha256).
 
   (b) Hard-Cut wirksam fuer restricted Sessions:
       Setup: aktive Session mit restricted_effective = true
       (z.B. RESTRICTED-Connection mit laufendem ESTABLISHED-
       Flow zu einem WAN-Ziel ausserhalb SERVICE_NET, der
       vor Drift-Fix faelschlich erlaubt war wegen
-      `ct state established`). Trigger: `nft flush ruleset`
-      und Warten auf Reconcile. Erwartung: Nach Reconcile +
+      `ct state established`). Ausloeser: `nft flush ruleset`
+      und Warten auf den Abgleich. Erwartung: Nach Abgleich +
       Conntrack-Flush ist der WAN-Flow tot. Beweis: tcpdump
       auf WAN-Interface zeigt keine weiteren Pakete dieses
       Flows; iperf3-Session bricht ab.
 
   (c) Health-Indikator aktualisiert:
-      Vor Trigger: lese aktuellen Wert von policy_reconcile_last_ok_at
-      (Speicherort gemaess BASE-080 / B166 v1.5; bis BASE-080
-      ACTIVE: dort wo der Reconcile-Job ihn schreibt). Trigger
-      wie (a). Erwartung: Nach End-to-End-Success ist
-      policy_reconcile_last_ok_at auf den Zeitpunkt des
-      erfolgreichen Reconcile-Laufs gesetzt. Bei Partial-
-      Fehlern bleibt der Wert unveraendert.
+      Vor Ausloeser: aktuellen Wert von policy_reconcile_last_ok_at
+      lesen (BASE-080). Ausloeser wie (a). Erwartung: Nach
+      End-to-End-Erfolg ist der Wert auf den Beginn des erfolgreichen
+      Laufs gesetzt. Bei Partial-Fehlern bleibt er unveraendert.
+
+================================================================================
+8) DNS-/SERVICE-TOPOLOGIE-TESTS
+================================================================================
+
+  T-PF-21  Client-DNS nur SERVICE_DNS. [PF-19]
+  (a) L2TP: genau ein DNS-Eintrag (dns1 = 10.77.0.1), kein dns2
+      [LT-41].
+  (b) WireGuard: DNS = 10.77.0.1 und fd77:0:0:0::1, beide parallel,
+      kein Primary/Secondary, kein dritter Eintrag.
+  (c) SERVICE_RESOLVER (10.77.0.2) taucht in KEINER Client-
+      Konfiguration auf.
+
+================================================================================
+9) START- UND ZUGRIFFS-TESTS
+================================================================================
+
+  T-PF-22  Kein Tunnel ohne Regelwerk. [PF-20]
+  (a) Boot mit absichtlich nicht ladbarem Regelwerk (Testsystem): Der
+      Notfall-Riegel ist geladen, strongswan, accel-ppp und awg0 starten
+      nicht, die Weiterleitung ist aus; rtmgmt0 ist erreichbar.
+  (b) `systemctl stop nftables` im Betrieb beendet die Tunnel-Units.
+  (c) Jede Tunnel-Unit traegt Requires= und After= auf
+      nftables.service (systemctl show); keine sysctl-Datei schaltet
+      ip_forward.
+
+  T-PF-23  Start der Plattform. [PF-21]
+  (a) Von Hand erteiltes Recht (Drift) vor dem Neustart: Nach dem Boot
+      laeuft keine Unit mit Start PLATTFORM, status-start.json meldet
+      SCHEMA_MISMATCH, die Firewall ist VERSIEGELT.
+  (b) Datenbank beim Boot gestoppt: Phasen 0 bis 4 laufen; der Start
+      wiederholt; nach dem Start der Datenbank und bestandenem PRUEFEN
+      starten die Units in der Reihenfolge von Phase 5.
+  (c) Keine Unit mit Start PLATTFORM hat WantedBy= (systemctl
+      is-enabled zeigt "static" oder "disabled").
+
+  T-PF-24  Kein Werkzeug aus dem Webprozess. [PF-22]
+  `sudo -l -U www-data` zeigt keinen Eintrag; ein Aufruf eines
+  Werkzeugs aus dem Kontext von www-data scheitert (Rechte bzw.
+  fehlendes sudo).
+
+  T-PF-25  CEK ausserhalb von DB und Archiv. [PF-23]
+  Der entschluesselte DB-Dump und das Datei-Archiv enthalten die CEK
+  nicht (Suche nach dem Schluesselmaterial); stat zeigt fuer
+  /etc/retrotunnel/cek/ root:root 0700 und je Datei 0600.
+
 ================================================================================

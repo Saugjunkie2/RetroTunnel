@@ -2,7 +2,8 @@
 BASE-005 — SERVICE ENDPOINTS UND PORTS
 ================================================================================
 DATEI: BASE-005_030_SERVICE_ENDPOINTS_UND_PORTS.txt
-STATUS: ACTIVE
+STATUS: IN ARBEIT (Herkunft der Invarianten unvollstaendig, Entwurf in
+        der Modulpruefung)
 
 ZWECK:
   Zentrale Registry wer woran bindet. Vermeidet Bind-Konflikte,
@@ -20,7 +21,8 @@ HINWEIS:
 ================================================================================
 
   Alle Service-IPs leben auf lo, bereitgestellt durch
-  lo-service-ips.service (WantedBy=sysinit.target, vor allen Diensten).
+  lo-service-ips.service (sysinit, vor allen Diensten; setzt auch die
+  Rueckfallrouten, Abschnitt 5).
 
   IP v4       IP v6              Label   Dienst
   ─────────── ────────────────── ─────── ────────────────────────────────
@@ -54,6 +56,10 @@ HINWEIS:
                                          FreeRADIUS laeuft auf localhost.
   10.77.0.10  fd77:0:0:0::10    lo:gw   SERVICE_GW_PPP
                                          PPP Gateway-Anchor (kein Port/Dienst)
+  10.77.0.11  fd77:0:0:0::11    lo:gwg  SERVICE_GW_WG
+                                         WireGuard-Anchor (kein Port/Dienst;
+                                         BASE-040 DEC-WT-12). Clients erhalten
+                                         ihn nicht als Gateway.
 
   ANCHOR-TYPEN (Klarstellung):
   Nicht alle Service-Anchors sind Bind-Adressen. Zwei Typen:
@@ -61,7 +67,7 @@ HINWEIS:
       .1 (AdGuardHome), .2 (Unbound), .3 (OpenResty), .4 (NTP),
       .5 (SSH), .6 (PMA)
     NON-BIND-ANCHOR: IP existiert auf lo, aber kein Dienst bindet hier.
-      .10 (PPP Gateway → kein Dienst-Port, reiner Netz-Anchor)
+      .10 (PPP Gateway), .11 (WireGuard) - reine Netz-Anchors
 
   WARTBARKEITS-PRINZIP: Jeder Dienst bindet auf seine eigene
   Service-IP (nicht auf localhost), damit Logs sofort zeigen
@@ -76,47 +82,83 @@ HINWEIS:
   - FreeRADIUS: Bind auf localhost (127.0.0.1:1812/1813).
     Kein Service-Anchor im 10.77.0.x Netz.
 
+  VERWALTUNGSNETZ DES NOTZUGANGS (kein Service-Anchor, nicht auf lo):
+    mgmt_net_v4  10.77.1.0/29 auf rtmgmt0 (BASE-050 DEC-FW-16): Server
+                 .1, Peers .2 bis .6; nur IPv4. Einzige Quelle der Werte
+                 ist die Datei des Notzugangs (BASE-005_040 Abschnitt 1).
+
 ================================================================================
 2) PORT-REGISTRY
 ================================================================================
 
-  Dienst             Port(s)     Protokoll   Bind-IP            Oeffentlich?
-  ------------------ ----------- ----------- ------------------ ------------
-  AdGuardHome DNS    53          UDP/TCP     SERVICE_DNS (.1)   Nein (VPN-only)
-  AdGuardHome UI     2000        TCP         SERVICE_DNS (.1)   Nein (ADMIN-only)
-  Unbound            5353        UDP/TCP     SERVICE_RESOLVER(.2) Nein (server-intern)
-  OpenResty          80, 443     TCP         SERVICE_WEB (.3)   Nein (VPN-only)
-  NTP                123         UDP         SERVICE_NTP (.4)   Nein (VPN-only)
-  SSH                27812       TCP         SERVICE_SSH (.5)   Nein (ADMIN-only)
-  phpMyAdmin         80          TCP         SERVICE_PMA (.6)   Nein (ADMIN-only)
-  FreeRADIUS         1812, 1813  UDP         localhost           Nein
-  MariaDB            3306        TCP         localhost/socket    Nein
-  strongSwan         500, 4500   UDP         WAN (ens18)        Ja (L2TP_IPSEC)
-  accel-ppp (L2TP)   1701        UDP         via XFRM/IPsec     Nein (nur via IPsec)
-  AmneziaWG          TODO        UDP         WAN (ens18)        Ja (WIREGUARD)
+  DIENSTKLASSEN (Spalte Klasse; Grundlage der Firewall, BASE-050):
+    ALLE              erreichbar fuer jede Connection im Tunnel
+    ADMIN_VERWALTUNG  erreichbar nur aus dem ADMIN-Pool (und, wo
+                      genannt, aus mgmt_net)
+    SERVER_INTERN     nur fuer Dienste am Server selbst
+    WAN               am WAN-Interface von aussen erreichbar
 
-  OFFEN:
-  - AmneziaWG WAN-Port: OPEN-NET-01, wird in BASE-040 entschieden
+  Dienst             Port(s)     Proto    Bind-IP            Klasse
+  ------------------ ----------- -------- ------------------ ----------------
+  AdGuardHome DNS    53          UDP/TCP  SERVICE_DNS (.1)   ALLE
+  AdGuardHome UI     2000        TCP      SERVICE_DNS (.1)   ADMIN_VERWALTUNG
+  Unbound            5353        UDP/TCP  SERVICE_RESOLVER   SERVER_INTERN
+                                          (.2)
+  OpenResty          80, 443     TCP      SERVICE_WEB (.3)   ALLE
+  NTP                123         UDP      SERVICE_NTP (.4)   ALLE
+  SSH                27812       TCP      SERVICE_SSH (.5)   ADMIN_VERWALTUNG
+                                                             (+ mgmt_net)
+  phpMyAdmin         80          TCP      SERVICE_PMA (.6)   ADMIN_VERWALTUNG
+  FreeRADIUS         1812, 1813  UDP      localhost          SERVER_INTERN
+  MariaDB            3306        TCP      localhost/socket   SERVER_INTERN
+  strongSwan         500, 4500   UDP      WAN (ens18)        WAN (L2TP_IPSEC)
+  accel-ppp (L2TP)   1701        UDP      via XFRM/IPsec     WAN, nur via
+                                                             IPsec
+  AmneziaWG          49392       UDP      WAN (ens18)        WAN (WIREGUARD)
+                     (Vorein-
+                     stellung)
+  Notzugang rtmgmt0  MGMT_PORT   UDP      WAN (ens18)        WAN (nur
+                                                             Notzugang)
+
+  AmneziaWG: Der Port ist das Setting wg_listen_port (Voreinstellung
+  49392; BASE-040 DEC-WT-02; Wertebereich und Wirkung dort). Diese
+  Registry fuehrt die Voreinstellung; massgeblich ist der Wert des
+  Settings.
+  MGMT_PORT: frei gewaehlter UDP-Port, festgelegt bei der Einrichtung
+  in der Datei des Notzugangs (ListenPort; einzige Quelle, BASE-050_040
+  Abschnitt 6.2). Er MUSS von wg_listen_port, 500, 4500 und 1701
+  verschieden sein.
 
   HINWEISE:
   - Unbound laeuft auf Port 5353 an SERVICE_RESOLVER (.2),
     NICHT auf Port 53. Port 53 gehoert AdGuardHome (.1).
     AdGuard nutzt Unbound als Upstream via .2:5353.
-  - SSH auf Custom-Port 27812 (nicht Standard-22).
+    ABWEICHUNG ALTKANON (Regel 5): Der Altkanon (00_MASTER v1.0)
+    fuehrte Unbound auf 127.0.0.1:5335. RetroTunnel weicht bewusst ab:
+    .2 statt localhost (Logs zeigen die Service-IP) und Port 5353 statt
+    5335 (erprobt). Unbound bleibt Backend (nur Upstream von AdGuardHome).
+  - SSH auf Custom-Port 27812 (nicht Standard-22). sshd bindet NUR an
+    SERVICE_SSH, erlaubt nur Schluessel (kein Kennwort) und nimmt nur
+    Quellen aus dem ADMIN-Pool und aus mgmt_net an (BASE-050 ANF-FW-01
+    e; Konfiguration BASE-005_040 Abschnitt 1).
   - phpMyAdmin laeuft ueber Port 80 (kein TLS, keine selbst-
     signierten Zertifikate). Auth: Quell-IP-Pruefung im
     Ordner-Config (IP OK → PMA, IP Fail → 403 Forbidden).
     Zusaetzlich Kernel-Level ACL: nftables erlaubt Zugriff
     auf SERVICE_PMA (.6) NUR aus ADMIN-Pool.
+  - Am WAN lauschen nur die Ports der Klasse WAN; was sonst an der
+    WAN-Adresse oder an allen Adressen lauscht, meldet vpn-fw-check
+    (BASE-050_070 Abschnitt 4, LISTENER-ABGLEICH).
 
 ================================================================================
 3) INTERFACE-REGISTRY
 ================================================================================
 
-  WAN-Interface: ens18 (02_ASSUMPTIONS_AND_RULES A-03)
-  awg0       — WireGuard Tunnel Interface (BASE-040)
-  ppp*       — L2TP_IPSEC dynamisch (BASE-030)
-  lo         — Service-IPs (siehe §1)
+  ens18      WAN (einziger Uplink; 02_ASSUMPTIONS_AND_RULES A-03)
+  lo         Service-IPs (Abschnitt 1)
+  awg0       WireGuard-Tunnel der Kunden, AmneziaWG (BASE-040)
+  ppp*       L2TP_IPSEC dynamisch (BASE-030)
+  rtmgmt0    Notzugang, WireGuard des Kernels (BASE-050 DEC-FW-16)
 
 ================================================================================
 4) BIND-KONFLIKTE VERMEIDEN
@@ -127,8 +169,34 @@ HINWEIS:
   Quelle. Jede Fach-Base referenziert hier, definiert nicht neu.
 
 ================================================================================
-OFFENE PUNKTE (bewusst deferred, kein Closure-Blocker):
-  [1] AmneziaWG WAN-Port: OPEN-NET-01, wird in BASE-040 entschieden.
-      Bis dahin steht "TODO" in der Port-Registry. Das blockiert
-      BASE-005 nicht — der Port ist ein Fach-Detail von BASE-040.
+5) RUECKFALLROUTEN
+================================================================================
+
+  Dauerhaft vorhanden, mit schlechterer Metrik als jede Tunnelroute
+  (Inhalt und Zweck: BASE-050_070 Abschnitt 5, BASE-040 WT-11):
+    unreachable 10.77.0.0/16
+    unreachable fd77:0:0::/48
+  lo-service-ips setzt sie beim Start zusammen mit den Service-IPs;
+  vpn-fw-check stellt fehlende wieder her.
+
+================================================================================
+6) MASCHINENLESBARE FORM
+================================================================================
+
+  Die Firewall und die Pruefungen lesen diese Registry nicht aus dem
+  Text, sondern aus einer Datei, die aus ihr erzeugt und mit dem
+  Konzept ausgeliefert wird (BASE-050 ANF-FW-01 a):
+    /usr/local/share/retrotunnel/platform/registry.json  (root:root 0644)
+  Inhalt: Name des WAN-Interfaces; je Dienst Name, Adresse v4 und v6,
+  Protokoll, Port und Klasse (Abschnitt 2); die Service-IPs und
+  Anchors (Abschnitt 1); die Rueckfallrouten (Abschnitt 5). Nicht
+  enthalten: wg_listen_port und MGMT_PORT - sie stammen aus ihrer
+  eigenen Quelle (Setting bzw. Datei des Notzugangs).
+  Weicht die Datei vom Text dieser Registry ab, gilt der Text; die
+  Abweichung ist ein Fehler der Auslieferung (T-PF-01).
+
+================================================================================
+OFFENE PUNKTE: keine. [Bis v1.0 stand hier der AmneziaWG-Port als
+  offen (OPEN-NET-01); entschieden in BASE-040 DEC-WT-02, nachgezogen in
+  v1.1 (BF-0059).]
 ================================================================================

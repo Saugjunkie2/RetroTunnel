@@ -2,71 +2,214 @@
 BASE-005 — FILESYSTEM UND LOG LAYOUT
 ================================================================================
 DATEI: BASE-005_040_FILESYSTEM_UND_LOG_LAYOUT.txt
-STATUS: ACTIVE
+STATUS: IN ARBEIT (Herkunft der Invarianten unvollstaendig, Entwurf in
+        der Modulpruefung)
 
 ZWECK:
   Zentrale Path-Registry. Jede Fach-Base referenziert ihre Pfade
   hier statt sie selbst zu definieren. Vermeidet Pfad-Drift zwischen
-  Bases.
+  Bases. Was ein Pfad ENTHAELT und wer ihn wann schreibt, regelt der
+  Owner; hier stehen Pfad, Eigentuemer, Rechte und Owner.
 
 ================================================================================
-1) KONFIGURATIONS-PFADE (/etc/)
+1) KONFIGURATION UND SCHLUESSEL (/etc/, /opt/)
 ================================================================================
 
-  Dienst              Config-Pfad                   Owner-Base
-  ------------------- ----------------------------- ----------
-  MariaDB             /etc/mysql/                   BASE-020
-  FreeRADIUS          /etc/freeradius/               BASE-020
-  strongSwan          /etc/swanctl/                  BASE-030
-  accel-ppp           /etc/accel-ppp/                BASE-030
-  AmneziaWG           /etc/wireguard/                BASE-040
-  nftables            /etc/nftables.conf             BASE-050
-  Unbound             /etc/unbound/                  BASE-060
-  AdGuardHome         /opt/AdGuardHome/               BASE-060
-                      (Standalone Binary, Config:
-                       AdGuardHome.yaml im Work-Dir)
-  OpenResty           /etc/openresty/                BASE-110
-  PHP-FPM             /etc/php/8.x/fpm/             BASE-110
+  Pfad                                      Rechte            Owner
+  ----------------------------------------- ----------------- ----------
+  /etc/mysql/                               Paket             BASE-005
+  /etc/mysql/mariadb.conf.d/60-retrotunnel.cnf root:root 0644 BASE-005
+      (Server-Einstellungen, BASE-005_020 Abschnitt 5)
+  /etc/retrotunnel/db/                      root:root 0711    BASE-005
+      Zugangsdaten der Datenbankkonten, je Konto eine Datei <konto>.cnf;
+      system_schema.cnf und system_backup.cnf root:root 0600 (nur root
+      liest, BASE-000_010 Abschnitt 2.4 und 2.6); system.cnf
+      root:rt-db-system 0640 (lesen: root und die Gruppe rt-db-system,
+      BASE-005_050 Abschnitt 1); radius und webpanel in der
+      Konfiguration ihres Dienstes (BASE-005_060 Abschnitt 1 D)
+  /etc/freeradius/                          Paket             BASE-020
+  /etc/swanctl/                             Paket             BASE-030
+      PSK in /etc/swanctl/swanctl.conf (root:root 0600)
+  /etc/accel-ppp.conf                       root:root 0600    BASE-030
+      (Hauptconfig ist eine DATEI; /etc/accel-ppp/ enthaelt nur die
+       Hooks, Abschnitt 3)
+  /etc/amnezia/amneziawg/                   root:root 0700    BASE-040
+      awg0.conf (gerendert, ohne Peers und ohne Secret, 0600; + .prev),
+      awg0.key (Server-PrivateKey, 0600), awg0.pub (BASE-040 DEC-WT-03)
+  /etc/wireguard/rtmgmt0.conf               root:root 0600    BASE-050
+      (Notzugang; von Hand gepflegt; einzige Quelle fuer MGMT_PORT und
+       mgmt_net; BASE-050 DEC-FW-16)
+  /etc/nftables.conf                        root:root 0644    BASE-050
+      (zeigt nur auf active.nft)
+  /etc/retrotunnel/firewall/                root:root 0700    BASE-050
+      active.nft, lkg.nft, candidate.nft, lockdown.nft
+  /etc/sysctl.d/60-retrotunnel-net.conf     root:root 0644    BASE-050
+      (gerendert; Inhalt BASE-050_070 Abschnitt 6)
+  /etc/sysctl.d/50-retrotunnel-platform.conf root:root 0644   BASE-005
+      (Annahme von Router Advertisements am WAN, BASE-005_020
+       Abschnitt 4)
+  /etc/ssh/sshd_config.d/60-retrotunnel.conf root:root 0644   BASE-005
+      (Bindung an SERVICE_SSH, nur Schluessel, zulaessige Quellen;
+       BASE-005_030 Abschnitt 2)
+  /etc/retrotunnel/cek/                     root:root 0700    BASE-005
+      <key_id>.key (je Schluessel, 0600) und active-key-id (0600);
+      BASE-005_060 Abschnitt 6
+  /etc/retrotunnel/backup/                  root:root 0700    BASE-005
+      gpg/ (Schluessel der Verschluesselung) und sign.key (Signatur,
+      0600); BASE-005_060 Abschnitt 1 G und 3
+  /etc/retrotunnel/plan/code-check.key      root:root 0600    MOD-010
+      (nur der Kern liest ihn; er laeuft als root, MOD-010_070)
+  /etc/unbound/                             Paket             BASE-060
+  /opt/AdGuardHome/                         adguardhome       BASE-060
+      (Standalone Binary; Config AdGuardHome.yaml im Arbeitsordner)
+  /etc/openresty/                           Paket             BASE-110
+  /etc/php/8.x/fpm/                         Paket             BASE-110
+  /etc/systemd/system/<unit>.d/             root:root 0644    Owner der
+      (Drop-Ins; nie Aenderungen unter /lib/, BASE-005_020)   Unit
+  /etc/tmpfiles.d/retrotunnel.conf          root:root 0644    BASE-005
+      (legt beim Systemstart die Ordner unter /run/retrotunnel/ und die
+       Lock-Dateien an, Abschnitt 4)
+
+  "Paket": Eigentuemer und Rechte wie vom Debian-Paket gesetzt; einzelne
+  Dateien mit Secrets darin nennt BASE-005_050 Abschnitt 3.
 
 ================================================================================
-2) VPN-TOOLING PFADE (kanonisch aus B167)
+2) WERKZEUGE UND AUSGELIEFERTE DATEN (/usr/local/)
 ================================================================================
 
-  TOOLS (Ausfuehrbare Dateien):
-    /usr/local/bin/vpn-policy-apply         Zentrales Policy-Tool (B166)
-    /usr/local/bin/vpn-accounting-collector  Batch Accounting (B165)
-    /usr/local/bin/vpn-session-kill          Admin Hardcut (D012)
-    /usr/local/bin/vpn-stale-session-janitor Stale-Session Cleanup (B168)
+  Alle Werkzeuge liegen unter /usr/local/bin, root:root 0755, und sind
+  fuer keinen Dienst schreibbar.
 
-  PPP HOOKS:
-    /etc/ppp/ip-up.d/99-vpn-hooks           Connect-Trigger (B167 §3)
-    /etc/ppp/ip-down.d/99-vpn-hooks         Disconnect-Trigger (B167 §4)
+  Werkzeug                    Owner     Zweck (Einzelheiten beim Owner)
+  --------------------------- --------- -----------------------------------
+  vpn-db-setup                BASE-005  Einrichtung, Angleichen der Rechte
+                                        von system_schema, Erneuern von
+                                        Zugangsdaten (Regeln BASE-000_010
+                                        Abschnitt 2.7 ROOT a, h)
+  vpn-schema-apply            BASE-005  Einspielablauf, Wiederherstellung,
+                                        Neuanlage, Ruecknahme von Hand
+                                        (Regeln BASE-000_010 SS-3, SS-4,
+                                        SS-7)
+  vpn-schema-check            BASE-005  PRUEFEN (BASE-000_010 SS-3 f)
+  vpn-db-backup               BASE-005  Sicherung bis MOD-008 (Regeln
+                                        BASE-000_010 Abschnitt 2.6)
+  vpn-platform-start          BASE-005  Start der Plattform
+                                        (BASE-005_080 Abschnitt 3)
+  vpn-wg-render, vpn-wg-snapshot,       BASE-040
+  vpn-wg-controller, vpn-wg-profile
+  vpn-fw-render, vpn-fw-load,           BASE-050
+  vpn-fw-check
+  vpn-sessiond, vpn-session-check,      BASE-070 (vpn-l2tp-sync: Runner
+  vpn-session-janitor,                  BASE-030, Vertrag BASE-070)
+  vpn-session-kill,
+  vpn-quota-period, vpn-l2tp-sync
+  vpn-policy-apply,                     BASE-080
+  vpn-policy-eval,
+  vpn-role-change
+  vpn-settings-get, -set, -seed,        BASE-090
+  -check
+  vpn-rights-get, -set, -seed,          BASE-100
+  -check
+  vpn-plan, vpn-plan-run                MOD-010
+
+  Entfallen gegenueber dem Altkanon (B165/B168): vpn-accounting-collector
+  und vpn-stale-session-janitor; ihre Aufgaben haben vpn-sessiond,
+  vpn-session-janitor und der L2TP-Abgleich uebernommen (BASE-070).
+
+  AUSGELIEFERTE DATEN (root:root 0644, Ordner nur fuer root schreibbar):
+    /usr/local/share/retrotunnel/platform/registry.json    BASE-005
+        (maschinenlesbare Registry, BASE-005_030 Abschnitt 6)
+    /usr/local/share/retrotunnel/settings/catalog.json     BASE-090
+        und catalog.sha256
+    /usr/local/share/retrotunnel/rights/versions/<V>/      BASE-100
+        catalog.json und catalog.sha256; current (Verweis auf die
+        aktive Version)
+    /usr/local/lib/retrotunnel/policy-helpers/             BASE-080
+        (Verzeichnis und Programme der Helfer)
 
 ================================================================================
-3) RUNTIME (/run/ — volatil, tmpfs)
+3) HOOKS DES L2TP-DIENSTES (accel-ppp, [pppd-compat])
 ================================================================================
 
-  /run/vpn-sessions/<ppp_if>.env      Session-Mapping L2TP_IPSEC (B165)
-                                      Inhalt: CONNECTION_ID, PPP_IF,
-                                      CLIENT_IP, START_TS, PPPD_PID
-  /run/vpn-policy-apply.lock          Single-Writer Lock (flock, B167 §8)
-  /run/vpn-accounting-collector.lock  Accounting Lock (flock)
-
-  HINWEIS: /run ist tmpfs und nach Reboot LEER. Boot-Reconcile (B167
-  §7.2) stellt den Soll-Zustand nach dem Start wieder her.
-
-================================================================================
-4) PERSISTENTER STATE (/var/lib/)
-================================================================================
-
-  /var/lib/mysql/                   MariaDB Data (BASE-020)
-  /var/lib/vpn-accounting/          Durable Accounting Spool (B165)
-                                    Haelt Deltas wenn DB down ist.
-  /var/lib/unbound/                 Unbound State/Cache
-  /var/lib/AdGuardHome/             AdGuardHome Data + Filterregeln
+  /etc/accel-ppp/ip-pre-up     Pre-Up-Guard          (BASE-030_040 §2)
+  /etc/accel-ppp/ip-up         Connect-Trigger       (BASE-030_040 §3)
+  /etc/accel-ppp/ip-down       Disconnect-Trigger    (BASE-030_040 §4)
+  root:root 0755. accel-ppp ruft je Ereignis EIN konfiguriertes
+  Einzelskript (kein run-parts).
+  ABWEICHUNG ALTKANON (Regel 5): B167 gab pppd-Run-Parts vor
+  (/etc/ppp/ip-up.d/99-vpn-hooks, /etc/ppp/ip-down.d/99-vpn-hooks).
+  RetroTunnel nutzt accel-ppp statt pppd; diese Pfade gibt es dort
+  nicht (verifiziert am Testserver .184, Changelog v2.1.6).
 
 ================================================================================
-5) LOG-LOCATIONS UND STRATEGIE
+4) RUNTIME (/run/ — volatil, tmpfs)
+================================================================================
+
+  /run/retrotunnel/            root:root 0755, je Bereich ein Ordner:
+    platform/                  BASE-005  status-start.json (Ergebnis des
+                                         letzten Starts, 0644)
+    fw/                        BASE-050  status.json, expected.sha256
+    wg/                        BASE-040  generation, status.json,
+                                         grace.state, stopped-by-grace,
+                                         awg0.conf.sha256 (0700)
+    session/                   BASE-070  check.sock (root:freerad 0660),
+                                         status-*.json, *.lock, ended/,
+                                         sync-request/, buffer-index,
+                                         observed/, kill-window
+                                         (Rechte: BASE-070_070 Abschn. 2)
+    policy/                    BASE-080  status-*.json,
+                                         reconcile.request.d/, Lauf-Locks,
+                                         l2tp-seen/, gate-seen/,
+                                         close-window (BASE-080_070
+                                         Abschnitt 2)
+    settings/                  BASE-090  status-settings-check.json
+    rights/                    BASE-100  seed.lock,
+                                         status-rights-check.json
+    plan/                      MOD-010   status-run.json, run.lock
+  /run/vpn-policy-apply.lock   BASE-080  Kernel-Lock (flock), root 0600
+  /run/vpn-sessions/<ppp_if>.env         Laufzeit-Spiegel L2TP (BASE-030)
+
+  LOCK-DATEIEN: Alle Lock-Dateien legt /etc/tmpfiles.d/retrotunnel.conf
+  beim Systemstart an (regulaere Datei, root); im Betrieb werden sie nie
+  geloescht oder ersetzt. Die Werkzeuge oeffnen sie, ohne sie anzulegen
+  (BASE-080_070 Regel UP-6).
+  HINWEIS: /run ist tmpfs und nach Reboot LEER. Wer was nach dem Start
+  wiederherstellt, regelt der Owner (Abgleich BASE-080, Bereinigung
+  BASE-070, Grace-Automat BASE-040).
+
+================================================================================
+5) PERSISTENTER STATE (/var/lib/)
+================================================================================
+
+  /var/lib/mysql/                        mysql      BASE-005 (Betrieb)
+  /var/lib/vpn-accounting/               root 0700  Spool-Bereich
+    wg-snapshot/                         BASE-040   (BASE-040_060)
+    l2tp-acct-buffer/                    BASE-020   Puffer des AAA-Dienstes
+                                                    (BASE-070 ANF-SC-04)
+    hardcut-audit/                       BASE-070   (BASE-070_040)
+  /var/lib/retrotunnel/                  root 0755
+    wg-profiles/                         BASE-040   root 0700; Dateien
+                                                    <ref>.<digest>.conf.enc
+                                                    0600 (BASE-040_040)
+    platform/root-journal                BASE-005   Aufzeichnung der
+                                                    Schritte von root an
+                                                    der Datenbank (root
+                                                    0600; BASE-000_010
+                                                    Abschn. 2.7)
+    backup/                              BASE-005   Sicherungen und ihre
+                                                    Marken bis MOD-008
+                                                    (root 0700; Dateien
+                                                    0600; BASE-000_010
+                                                    Abschnitt 2.6)
+  /var/lib/unbound/                      unbound    BASE-060
+  /var/lib/AdGuardHome/                  adguardhome BASE-060
+
+  BACKUP-SCOPE: siehe BASE-005_060 Abschnitt 3. Ausgenommen sind die
+  Sicherungen selbst (backup/) und die CEK, die getrennt gesichert wird
+  (BASE-005_060 Abschnitt 6).
+
+================================================================================
+6) LOG-LOCATIONS UND STRATEGIE
 ================================================================================
 
   STRATEGIE: HYBRID (Entscheidung Marco 2026-04-16, Claude+ChatGPT)
@@ -81,30 +224,37 @@ ZWECK:
   FILE-SPOOL (Dateien unter /var/lib/):
     High-Frequency Accounting-Deltas (/var/lib/vpn-accounting/).
     Pipeline-/Spool-Charakter, nicht klassische Service-Logs.
-    Eigene Rotation, Backpressure, Crash-Recovery-Regeln.
+    Eigene Rotation, Backpressure, Crash-Recovery-Regeln (beim Owner).
 
   DB (log_*-Tabellen in retrotunnel_main_db):
-    Audit-/fachliche Ereignisse: Policy-Apply, Restrict/Unrestrict,
-    Panel-Admin-Actions, Lifecycle-Events.
-    Filterbar per SQL, korrelierbar, kontrolliert exportierbar.
+    Audit-/fachliche Ereignisse. Welche Tabelle es gibt und wer sie
+    schreibt, fuehrt allein die Registry (BASE-000_040, Zone log_;
+    heute u. a. log_connection_lifecycle, log_policy_audit,
+    log_settings_audit, log_plan_audit, log_quota_period,
+    log_runtime_activity). Ein Ereignis ohne eigene Tabelle steht im
+    Journal und in der Statusdatei seines Owners (etwa die Laeufe von
+    vpn-policy-apply, BASE-080_070 Abschnitt 6). Fuer Handlungen der
+    Verwaltung im Panel legt BASE-110 Tabelle und Inhalt fest.
 
-  EBENEN-ZUORDNUNG (was geht wohin):
-    Journal: Service-Starts/Stops, Fehler, Boot, Crash
-    File-Spool: Accounting-Deltas, radacct-Bridging
-    DB: connection_lifecycle, Policy-Apply, Admin-Actions
+  RETENTION-SETTINGS (Owner MOD-007; im Katalog von BASE-090 als
+  anzumelden gefuehrt, BASE-090_060): log_detailed_retention_days,
+  log_detailed_max_total_bytes, log_aggregate_retention_months.
 
-  RETENTION-SETTINGS (SQL-first, aus B330):
-    log_detailed_retention_days       Ziel-Aufbewahrung Detail-Logs
-    log_detailed_max_total_bytes      Max Speicher fuer Detail-Logs
-    log_aggregate_retention_months    Monatsaggregate (Heavy-User etc.)
-
-  LOKALE SAFETY CEILINGS (Physik > Policy, IMMER aktiv):
-    LOG_HARD_MAX_BYTES               Max Gesamtspeicher Logs
-    SPOOL_HARD_MAX_BYTES             Max Gesamtspeicher Spool
-    Bei Ceiling-Hit: drop-oldest + Alert (B330 §3)
+  OBERGRENZEN DER PLATTFORM (Fakten von BASE-005, keine Settings;
+  BASE-090 DEC-ST-14: ein Katalogeintrag kann auf sie verweisen, dann
+  wirkt der kleinere Wert):
+    LOG_HARD_MAX_BYTES     4 GiB   Gesamtspeicher der Logs (Journal und
+                                   Dateien unter /var/log)
+    SPOOL_HARD_MAX_BYTES   2 GiB   Gesamtspeicher von /var/lib/vpn-
+                                   accounting/
+  Annahme: Systemplatte mindestens 40 GiB. Bei einer kleineren Platte
+  senkt die Einrichtung beide Werte (Betriebsanleitung); hoeher werden
+  sie nur mit einer neuen Fassung dieser Datei.
+  Bei Ceiling-Hit: drop-oldest + Alert (B330 §3). Die Obergrenzen
+  wirken immer, auch ohne Datenbank.
 
 ================================================================================
-6) LOG-REGELN (kanonisch aus B330)
+7) LOG-REGELN (kanonisch aus B330)
 ================================================================================
 
   VERBOTEN in Logs:
@@ -117,21 +267,21 @@ ZWECK:
     - Accounting Start/Stop (radacct)
     - Policy Apply/Reconcile Events (State-Changes, Restricted/Unrestricted)
     - Panel Admin Actions (Audit Trail: Login/Claim/Lock/Unlock)
-    - Janitor-Aktionen (Stale-Session-Cleanup)
+    - Bereinigungslaeufe (BASE-070)
 
   ZUGRIFF: Log-Views nur aus ADMIN-Pool (10.77.2.0/24, Kernel-ACL).
 
 ================================================================================
-7) GENERIERTE ARTEFAKTE
+8) GENERIERTE ARTEFAKTE
 ================================================================================
 
-  WireGuard-Configs fuer User-Download:
-    Deferred auf BASE-040_TUNNEL_WIREGUARD. Die Entscheidung ob
-    Configs persistent gespeichert oder on-the-fly generiert werden
-    ist ein Fach-Detail der Tunnel-Base, kein Plattform-Vertrag.
-    BASE-005 registriert den Pfad sobald BASE-040 ihn festlegt.
+  WireGuard-Profile fuer Kunden: verschluesselt abgelegt unter
+  /var/lib/retrotunnel/wg-profiles/ (Abschnitt 5; Format und Anzeige:
+  BASE-040_040 Abschnitt 4). [Bis v1.0 an BASE-040 zurueckgestellt; dort
+  entschieden.]
+  Firewall-Regelwerk und awg0.conf: gerendert vom Owner (BASE-050,
+  BASE-040), Pfade Abschnitt 1.
 
 ================================================================================
-OFFENE PUNKTE (bewusst deferred, kein Closure-Blocker):
-  [1] WG-Config Download Pfad → BASE-040 Scope
+OFFENE PUNKTE: keine.
 ================================================================================

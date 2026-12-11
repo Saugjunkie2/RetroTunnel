@@ -2,7 +2,8 @@
 BASE-005 — LIFECYCLE DEPENDENCIES READINESS
 ================================================================================
 DATEI: BASE-005_080_LIFECYCLE_DEPENDENCIES_READINESS.txt
-STATUS: ACTIVE
+STATUS: IN ARBEIT (Herkunft der Invarianten unvollstaendig, Entwurf in
+        der Modulpruefung)
 
 ZWECK:
   Plattform-weiter Vertrag fuer Dienst-Lifecycle. Adressiert
@@ -20,14 +21,18 @@ KERNPUNKT:
 
   HART (Requires= / Requisite=)
     Dienst A kann ohne B nicht arbeiten. B-Failure = A-Failure.
-    Beispiel: FreeRADIUS benoetigt MariaDB fuer Auth-Lookups.
+    Beispiel: Kein Tunnel-Dienst ohne geladenes Regelwerk
+    (Requires=nftables.service, Abschnitt 3a).
 
   WEICH (Wants= / After=)
     Dienst A profitiert von B, kann aber ohne funktionieren.
-    Beispiel: Panel will Monitoring, laeuft aber auch ohne.
+    Beispiel: vpn-wg-controller will awg0, laeuft aber auch weiter,
+    waehrend awg0 gestoppt ist (BASE-040_020 Abschnitt 6).
 
   ASYNC (After= ohne Requires=)
     Ordnungsbeziehung ohne zwingende Abhaengigkeit.
+    Beispiel: wg-quick@rtmgmt0 nach nftables.service, ohne Requires
+    (der Notzugang muss auch ohne volles Regelwerk starten).
 
 ================================================================================
 2) READINESS-VERTRAG (pro Dienst-Kategorie)
@@ -36,101 +41,184 @@ KERNPUNKT:
   "Ein Dienst ist BEREIT wenn er seine fachliche Rolle erfuellen kann."
 
   A) Netzwerk-Helper (lo-service-ips)
-     Bereit wenn: IPs auf lo gebunden (ip addr show lo).
+     Bereit wenn: Service-IPs auf lo gebunden (ip addr show lo) UND die
+     Rueckfallrouten gesetzt (BASE-005_030 Abschnitt 5).
 
   B) Datenbank (MariaDB)
      Bereit wenn: Socket offen UND Schema erreichbar UND
      DB-User koennen sich verbinden.
 
-  C) AAA (FreeRADIUS)
+  C) Plattform-Start (vpn-platform-start)
+     Bereit wenn: PRUEFEN bestanden, der Stand gleicht dem Soll, und
+     die Units mit Start PLATTFORM sind gestartet (status-start.json
+     meldet OK). Sonst meldet er SCHEMA_MISMATCH (Abschnitt 3).
+
+  D) AAA (FreeRADIUS)
      Bereit wenn: Prozess laeuft UND DB-Verbindung etabliert.
 
-  D) Tunnel-Dienste (strongSwan, accel-ppp, AmneziaWG)
+  E) Tunnel-Dienste (strongSwan, accel-ppp, AmneziaWG)
      Bereit wenn: Interface existiert UND Config geladen UND
-     bereit Peers/Sessions anzunehmen.
+     bereit Peers/Sessions anzunehmen. Der WG-Controller meldet
+     READY=1 nach BASE-040_INDEX 5h.
 
-  E) Firewall (nftables)
-     Bereit wenn: Ruleset geladen UND Default-Policies aktiv.
+  F) Firewall (nftables)
+     Bereit wenn: FIREWALL_RULESET_READY - Zustand VERSIEGELT oder
+     BETRIEB und Generation = active.nft (BASE-050_070 Abschnitt 8).
 
-  F) DNS (Unbound, AdGuardHome)
+  G) DNS (Unbound, AdGuardHome)
      Bereit wenn: Port offen UND Test-Query erfolgreich.
 
-  G) Panel (OpenResty, PHP-FPM)
+  H) Panel (OpenResty, PHP-FPM)
      Bereit wenn: Port offen UND PHP-FPM Socket antwortet UND
      DB-Verbindung im Pool.
 
-  H) Jobs (Janitor, Reconcile, Accounting)
-     Bereit wenn: Timer aktiv.
+  I) Sitzungen und Policy
+     SESSION_CORE_READY (BASE-070_070 Abschnitt 2), POLICY_READY
+     (BASE-080_070 Abschnitt 2). Beide sind KEINE Startbedingung fuer
+     andere Dienste; ihr Ausbleiben ist ein Alarm.
+
+  J) Jobs
+     Bereit wenn: Zeitgeber aktiv.
+
+  K) Notzugang (wg-quick@rtmgmt0)
+     Bereit wenn: rtmgmt0 existiert und ein Regelwerk geladen ist
+     (BASE-050_040 Abschnitt 6.4).
 
 ================================================================================
-3) KALTSTART-SEQUENZ (Host-Reboot, kanonisch aus B167 §7.2-§7.3)
+3) KALTSTART-SEQUENZ (Host-Reboot)
 ================================================================================
 
-  Phase 1: NETZWERK-FUNDAMENT
-    - network-online.target erreicht
-    - lo-service-ips.service: Service-IPs auf lo bereitstellen
-      (WantedBy=sysinit.target, VOR allen Diensten)
+  Kanonisch aus Sicht der Firewall ist BASE-050_070 Abschnitt 8; diese
+  Sequenz stimmt damit ueberein und ergaenzt den Start der Plattform
+  (BASE-000_010 SS-3 f START DER PLATTFORM). [Bis v1.0 starteten die
+  Tunnel VOR nftables; ersetzt durch F-001, Changelog v2.1.14.]
 
-  Phase 2: DATENBASIS
-    - mariadb.service starten
-    - Warten auf Readiness (Socket + Schema erreichbar)
+  PHASE 0  FRUEH (sysinit, vor network-pre.target)
+    - Kernelparameter (/etc/sysctl.d/, BASE-005_040 Abschnitt 1)
+    - tmpfiles: Ordner unter /run/retrotunnel/ und Lock-Dateien
+    - lo-service-ips.service: Service-IPs auf lo, Rueckfallrouten
+    - nftables.service -> vpn-fw-load boot -> Zustand VERSIEGELT
+    - vpn-fw-check.timer aktiv
+  PHASE 1  NETZ
+    - network-online.target
+    - wg-quick@rtmgmt0 (Notzugang; After=nftables.service und
+      lo-service-ips.service, KEIN Requires; ExecStartPre=vpn-fw-load
+      has-ruleset)
+    - ssh.service (bindet an SERVICE_SSH)
+  PHASE 2  DATENBANK
+    - mariadb.service
+  PHASE 3  TUNNEL (alle mit Requires= und After= auf nftables.service)
+    - strongswan.service, accel-ppp.service
+    - awg-quick@awg0.service (startet ohne Peers: niemand kann sich
+      verbinden)
+  PHASE 4  DIENSTE OHNE DATENBANK
+    - unbound, AdGuardHome, Zeitdienst, openresty
+  PHASE 5  START DER PLATTFORM (vpn-platform-start.service; Requires= und
+           After= nftables.service, After= mariadb.service)
+    S-1  Sperre der Datenbank nehmen (BASE-000_010 SS-3 a; haelt sie ein
+         anderer, hoechstens eine Wartezeit, sonst Ende mit Meldung).
+    S-2  system_schema sperren, falls offen (BASE-000_010 Abschnitt 2.4).
+    S-3  PRUEFEN (vpn-schema-check; BASE-000_010 SS-3 f).
+    S-4  Besteht es bei bestimmtem Stand: in dieser Reihenfolge starten
+         freeradius, vpn-sessiond, vpn-wg-controller, php-fpm,
+         boot-reconcile (Startabgleich: vpn-policy-apply --reconcile-all;
+         danach unseal -> Zustand BETRIEB), dann die Zeitgeber (Phase 6).
+    S-5  Weicht etwas ab oder ist der Stand UNBESTIMMT: keine Unit mit
+         Start PLATTFORM; Meldung SCHEMA_MISMATCH (BASE-000 ANF-SQL-02
+         d). Die Firewall bleibt VERSIEGELT.
+    S-6  Sperre freigeben; Ergebnis nach /run/retrotunnel/platform/
+         status-start.json.
+    Ist die Datenbank nicht erreichbar, wiederholt der Start S-1 bis S-6
+    in Abstaenden (Vorschlag 30 s), bis PRUEFEN laufen kann. Bis dahin
+    laeuft keine Unit mit Datenbank. Die Phasen 0 bis 4 haengen nicht an
+    der Datenbank: kein Boot-Deadlock.
+  PHASE 6  TIMER (Start PLATTFORM, ausser vpn-fw-check.timer)
+    - alle Zeitgeber aus BASE-005_070 Abschnitt 4
 
-  Phase 3: AUTH + TUNNEL
-    - freeradius.service (After: mariadb)
-    - strongswan.service + accel-ppp.service (After: network-online)
-    - awg-quick@awg0.service (After: network-online)
+  EIGENSCHAFTEN (wie BASE-050_070 Abschnitt 8):
+    - Zu keinem Zeitpunkt existiert ein Tunnel-Interface ohne geladenes
+      Regelwerk; zu keinem Zeitpunkt ist die Weiterleitung ohne
+      Regelwerk eingeschaltet.
+    - Ist die Datenbank beim Start nicht erreichbar, bleibt der Zustand
+      VERSIEGELT: WireGuard ohne Peers, L2TP ohne Anmeldung (FreeRADIUS
+      laeuft nicht), Notzugang und Verwaltung ueber lo verfuegbar.
 
-  Phase 4: FIREWALL + NETZWERK-SERVICES
-    - nftables.service laden
-      HINWEIS BOOT-REIHENFOLGE: Tunnel-Dienste starten in Phase 3
-      VOR nftables in Phase 4. Das ist BEWUSST so weil:
-      a) Tunnel-Interfaces muessen existieren bevor nft-Regeln
-         sie referenzieren koennen (awg0, ppp*)
-      b) Fail-Closed wird durch connect_pending Sets garantiert
-         (D009, B167 §3): Jede neue Session landet SOFORT im
-         Pending-Set (DROP ALL) BEVOR Policy-Apply laeuft.
-         Es gibt kein unpoliced Window durch die Boot-Reihenfolge.
-      c) nftables Default-Policy ist DROP — also ist auch ohne
-         geladenes Ruleset kein offener Forward-Pfad vorhanden.
-    - unbound.service + AdGuardHome.service starten
+================================================================================
+3a) BOOT-FIREWALL: EARLY-LOAD UND ORDERING/GATING-VERTRAG (F-001)
+================================================================================
 
-  Phase 5: PANEL
-    - openresty.service + php-fpm.service (After: mariadb)
+  Entscheidung Marco + ChatGPT + Claude (F-001-REV2, Changelog v2.1.14);
+  die Mechanik des Ladens fuehrt BASE-050 (vpn-fw-load).
 
-  Phase 6: BOOT-RECOVERY
-    - boot-reconcile.service (oneshot):
-      After=network-online strongswan accel-ppp awg-quick@awg0 freeradius
-      ExecStart: vpn-policy-apply --reconcile-all
-      Ziel: nft/tc Soll-Zustand fuer aktive Interfaces herstellen
-    - boot-janitor.service (oneshot, verzoegert):
-      After=boot-reconcile
-      Delay: boot_janitor_delay_seconds (SQL-first, Fallback=0)
-      HINWEIS: Keyname vorlaeufig. Kanonischer Prefix (vpn_/...) und
-      Fail-Class werden in BASE-090_SETTINGS_CORE festgelegt.
-      Ziel: Stale Sessions schliessen ohne aktive zu treffen
+  PRIMAERMODELL: Das VOLLSTAENDIGE fail-closed Regelwerk wird frueh
+    geladen (nftables.service, sysinit, Before=network-pre.target), VOR
+    den Tunnel-Diensten. Keine separate Minimal-Baseline als Standard
+    (nur als Rueckfall: der Notfall-Riegel lockdown.nft, BASE-050).
+    Readiness einstufig: FIREWALL_RULESET_READY.
 
-  Phase 7: TIMER
-    - vpn-policy-reconcile.timer aktivieren
-    - vpn-accounting-collector.timer aktivieren
-    - vpn-stale-session-janitor.timer aktivieren
+  WIDERLEGTE ALT-ANNAHMEN:
+    a) "Default-Policy DROP schuetzt auch ohne geladenes Regelwerk":
+       falsch. nftables hat KEINE vordefinierten Ketten; ohne Basiskette
+       am forward-Hook wird nicht gefiltert, bei eingeschalteter
+       Weiterleitung wird weitergeleitet.
+    b) "Tunnel-Interfaces muessen vor dem Regelwerk existieren": falsch.
+       Das Regelwerk nutzt das WAN-Interface und Platzhalter wie
+       iifname "ppp*"; es ist frueh ladbar.
+    c) "connect_pending garantiert fail-closed beim Start": die Sets
+       leben IM Regelwerk und existieren ohne es nicht.
+
+  EARLY-LOAD-INVARIANTE: Kein Tunnel-Interface und keine Weiterleitung
+    ohne geladenes Regelwerk (PF-20).
+
+  ORDERING/GATING-VERTRAG: Jede Unit, die ein Tunnel-Interface oder
+    Weiterleitung aktiviert, traegt VERBINDLICH Requires=nftables.service
+    UND After=nftables.service - heute strongswan, accel-ppp,
+    awg-quick@awg0; jede kuenftige solche Unit ebenso. Wirkung: "Keine
+    Firewall => kein VPN"; schlaegt das Laden fehl, starten die Tunnel
+    nicht; ein ausdrueckliches Stoppen von nftables nimmt sie mit.
+    BindsTo= ist NICHT Standard (haertere Kopplung, Folgen beim Neustart
+    gesondert zu pruefen). Ausnahme mit Absicht: der Notzugang
+    (After= ohne Requires=, BASE-050 DEC-FW-16).
+
+  VERLUST-DISZIPLIN: Das Regelwerk aendert allein vpn-fw-load, atomar
+    (eine Transaktion). "systemctl stop/restart nftables" entfernt das
+    Regelwerk bzw. erzeugt eine echte Luecke und ist ein Verlust-
+    Ausloeser (PF-18); im Betrieb nur als angekuendigte Wartung
+    (BASE-050_070 Abschnitt 9).
+
+  WEITERLEITUNG (ip_forward): Sie schaltet ausschliesslich vpn-fw-load -
+    vor jedem Entfernen aus, erst nach erfolgreicher Pruefung ein; sie
+    steht in keiner sysctl-Datei (BASE-050 DEC-FW-06). Nach jedem
+    Umschalten stellt vpn-fw-load die Kernelparameter wieder her
+    (BASE-050_070 Regel L-2).
+
+  EVIDENZ-HINWEIS: Der Altkanon-Testserver .184 belegt nur Plattform-,
+    systemd- und Reihenfolge-Verhalten (nftables.service oneshot,
+    sysinit, Before=network-pre.target, Ordnung dort nur transitiv),
+    NICHT den Inhalt des Regelwerks. Das normative Regelwerk definiert
+    BASE-050.
 
 ================================================================================
 4) DB-DOWN VERHALTEN (kanonisch aus B167 §7.4 + B052)
 ================================================================================
 
-  Services DUERFEN starten, auch wenn DB temporaer down ist.
-  Kein Boot-Deadlock.
+  Kein Boot-Deadlock: Alles ohne Datenbank startet (Phasen 0 bis 4).
+  Units mit Datenbank startet die Plattform erst, wenn PRUEFEN laufen
+  konnte und bestand (Abschnitt 3, Phase 5).
 
+  FAELLT DIE DATENBANK IM BETRIEB AUS:
   AUTH: STRICT FAIL-CLOSED (B050)
     DB down → Login MUSS scheitern. Kein Accept ohne SQL.
 
-  COLLECTOR/JANITOR: BEST-EFFORT
-    DB down → skip/fail (kurzer Timeout), loggen, naechster Lauf
-    holt nach. Kein Loop, kein Log-Spam.
+  LAEUFE (Bereinigung, Abgleich, Bewerter, Pruefungen): BEST-EFFORT
+    DB down → enden ohne Wirkung (kurzer Timeout), melden, naechster
+    Lauf holt nach. Kein Loop, kein Log-Spam.
 
-  BOOT-RECONCILE: BEST-EFFORT
-    DB down → reconcile laeuft "no-op" oder bricht ab.
-    Keine Ratespielchen ohne SQL.
+  ABGLEICH: Ohne Datenbank bleibt das Siegel; die Anforderung bleibt
+    liegen (BASE-080_070 Regeln UP-2, UP-3). Keine Ratespielchen ohne
+    SQL.
+
+  WIREGUARD: Grace-Automat des Controllers (BASE-040_060).
 
 ================================================================================
 5) SERVICE-RESTART (einzelner Dienst, aus B180)
@@ -140,6 +228,10 @@ KERNPUNKT:
     Alle Core-Dienste: Restart=on-failure (oder Restart=always)
     mit StartLimitBurst + StartLimitIntervalSec zur
     Restart-Loop-Verhinderung.
+    Der Neustart einer laufenden Unit nach einem Fehler ist KEIN Start
+    durch die Dienstverwaltung im Sinn von BASE-000_010 SS-3 f: Die Unit
+    war von der Plattform gestartet. Hat der Einspielablauf sie
+    angehalten (dort Schritt 3), startet sie allein die Plattform.
 
   HEALTHCHECKS (B180):
     "Prozess laeuft" reicht nicht. Healthcheck muss pruefen:
@@ -173,37 +265,44 @@ KERNPUNKT:
   Relevant erst bei 3000+ Usern oder SLA-Anforderungen.
 
 ================================================================================
-7) CRASH-RECOVERY
+7) VERLUST UND AUSFALL (RECOVERY)
 ================================================================================
 
-  Was passiert wenn ein kritischer Dienst crasht:
+  Was passiert wenn ein kritischer Dienst ausfaellt oder sein Zustand
+  verloren geht:
 
   MariaDB Crash:
     → Alle Auth scheitert (Fail-Closed)
     → Bestehende Tunnel bleiben (Kernel-State intakt)
-    → Collector/Janitor → Best-Effort skip
-    → systemd Restart=on-failure startet DB neu
-    → Nach Restart: Boot-Reconcile Logik greift
+    → Laeufe → Best-Effort, enden ohne Wirkung
+    → systemd Restart=on-failure startet die DB neu
+    → Nach Restart: Laeufe holen nach; der Abgleich stellt den Soll-
+      Zustand her
 
-  nftables Crash / Regelverlust:
-    → SICHERHEITSKRITISCH: Enforcement weg
-    → Reconcile-Job erkennt nft-Drift und rebuilt
-    → Worst Case bis Reconcile: unpoliced Window fuer BESTEHENDE
-      Sessions (connect_pending/restricted Sets sind weg, aber
-      Default-DROP der Forward-Chain greift trotzdem; Tunnel-
-      Interfaces laufen weiter mit offenen Flows).
-      UNTERSCHIED ZUM BOOT (§3 Phase 4): Beim Boot sind keine
-      Clients verbunden, daher kein unpoliced Window moeglich.
-      Beim Crash sind Clients verbunden, daher ist das Window real.
-    → MUST: Verbindlicher Reconcile-Vertrag siehe PF-18
-      (BASE-005_090 §7). Max-Reaktionszeit, Hard-Cut via
-      Conntrack-Flush, Health-Indikator policy_reconcile_last_ok_at.
-      Test T-PF-20 (BASE-005_095 §7) deckt End-to-End ab.
+  Verlust des Regelwerks (Stop/Restart von nftables.service, "nft
+  flush ruleset", Aenderung an vpn-fw-load vorbei):
+    → SICHERHEITSKRITISCH: Enforcement weg. Ohne Basiskette wird nicht
+      gefiltert; es gibt keine Default-DROP-Wirkung (Abschnitt 3a a).
+    → vpn-fw-check erkennt den Verlust spaetestens nach einem
+      Pruefintervall und laedt versiegelt; gelingt das nicht sofort,
+      schaltet er die Weiterleitung aus (BASE-050_070 Abschnitt 4).
+    → Im Fenster bis zur Erkennung gibt es kein NAT: Pakete der Clients
+      verlassen das WAN mit privaten Quelladressen und erhalten keine
+      Antwort; lokale Dienste schuetzt nur ihre eigene Authentisierung.
+    → Der angestossene Abgleich stellt die Sets her und beendet per
+      Conntrack-Flush die Fluesse eingeschraenkter Adressen (PF-18).
+    UNTERSCHIED ZUM BOOT (§3): Beim Boot sind keine Clients verbunden
+    und das Regelwerk liegt vor jedem Tunnel; beim Verlust im Betrieb
+    sind Clients verbunden, daher ist das Fenster real und gemeldet.
 
   AmneziaWG/strongSwan Crash:
     → Tunnel-Interface weg → alle Sessions dieser Art down
     → Andere Tunnel-Art laeuft weiter
-    → systemd Restart + Reconcile nach Neustart
+    → systemd Restart + Abgleich nach Neustart
+
+  WG-Controller faellt dauerhaft aus:
+    → vpn-wg-failclosed.service stoppt awg0 und meldet
+      WG_CONTROLLER_FAILED (BASE-040_060 Abschnitt 6)
 
 ================================================================================
 8) DEGRADED MODE (abgeleitet aus Fail-Closed Prinzip)
@@ -217,10 +316,12 @@ KERNPUNKT:
 
   NICHT ERLAUBT (Fail-Closed, muss hart stoppen/reparieren):
     - Policy-Enforcement down waehrend User verbunden sind
-      → Reconcile muss sofort greifen, sonst unpoliced Window
+      → Abgleich muss sofort greifen, sonst unpoliced Window
     - DB down UND neue Logins werden akzeptiert
       → Verletzung von Fail-Closed (R-04)
+    - Ein Dienst mit Datenbank laeuft, obwohl PRUEFEN beim Start nicht
+      bestand (BASE-000_010 SS-5)
 
 ================================================================================
-KEINE OFFENEN INPUT-FRAGEN — alle Punkte geklaert.
+KEINE OFFENEN INPUT-FRAGEN.
 ================================================================================

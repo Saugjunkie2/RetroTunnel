@@ -94,7 +94,7 @@ ALT_PAKETE = {**{f"M0-{i:02d}": "DONE" for i in range(1, 8)}, **{f"M1-{i:02d}": 
 # Module, die vor dem Auftrag geschrieben wurden und (noch) nicht unter der maschinellen Modulpruefung stehen.
 # BASE-000 steht seit seinem Nachzug (Block M2-000, 2026-12-05) in MODULPRUEFUNG.yaml und gehoert nicht mehr dazu:
 # Faellt es dort heraus, meldet pruefe_module das.
-ALT_MODULE = {"BASE-005", "BASE-010", "BASE-020", "BASE-030"}
+ALT_MODULE = {"BASE-010", "BASE-020", "BASE-030"}  # BASE-000 seit 2026-12-05, BASE-005 seit 2026-12-11 unter der Modulpruefung
 # Welches Modul die Kennungen eines Praefix DEFINIERT (nur dort wird gezaehlt).
 EIGNER = {"SQL": "BASE-000", "T-SQL": "BASE-000", "PF": "BASE-005", "T-PF": "BASE-005", "INV": "BASE-010",
           "AAA": "BASE-020", "T-AAA": "BASE-020", "LT": "BASE-030", "T-LT": "BASE-030",
@@ -103,7 +103,7 @@ EIGNER = {"SQL": "BASE-000", "T-SQL": "BASE-000", "PF": "BASE-005", "T-PF": "BAS
 # Der im Changelog beschriebene, im Repository nicht vorhandene Stand der Altmodule (Befund BF-0010): je Praefix
 # genau EIN geduldeter Wert, und nur neben dem Vermerk "BF-0010". Jede andere Angabe muss dem Bestand im
 # Repository entsprechen - auch neben dem Vermerk (Nachpruefung vom 2026-11-15, F-NKO-001).
-BESCHRIEBEN = {"PF": 19, "T-PF": 21, "INV": 84, "LT": 41, "T-LT": 46}
+BESCHRIEBEN = {"INV": 84, "LT": 41, "T-LT": 46}  # PF/T-PF entfallen: BASE-005 seit 2026-12-11 nachgezogen
 assert all(EIGNER.get(p) in ALT_MODULE for p in BESCHRIEBEN)
 # Dokumente, die Vergangenes festhalten: dort werden Zaehlangaben nicht gegen den heutigen Bestand geprueft.
 ZEITDOKUMENTE = {"REVIEW_TRACKER_HISTORIE.txt"}

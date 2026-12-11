@@ -2,7 +2,8 @@
 BASE-005 — SERVICE INVENTAR
 ================================================================================
 DATEI: BASE-005_070_SERVICE_INVENTAR.txt
-STATUS: ACTIVE
+STATUS: IN ARBEIT (Herkunft der Invarianten unvollstaendig, Entwurf in
+        der Modulpruefung)
 
 ZWECK:
   Einzige Quelle fuer "welche systemd-Units existieren im System".
@@ -20,73 +21,160 @@ ZWECK:
     Rolle             Was der Dienst tut (1 Satz)
     Kritisch          Ja / Nein / Bedingt
     User              Linux-User (Referenz auf BASE-005_050)
+    Start             SYSTEMD (die Dienstverwaltung startet die Unit beim
+                      Boot) oder PLATTFORM (allein vpn-platform-start
+                      startet sie; BASE-005_080 Abschnitt 3)
+
+  START PLATTFORM: Jede Unit, die eine Verbindung zur Datenbank haelt,
+  und jeder Zeitgeber eines Laufs mit Datenbank startet allein die
+  Plattform - beim Start, in Schritt 8 des Einspielablaufs, nach der
+  Ruecknahme von Hand und nach dem Erneuern von Zugangsdaten - nie die
+  Dienstverwaltung von sich aus (BASE-000_010 SS-3 f START DER
+  PLATTFORM; ANF-SQL-02 b). Solche Units haben kein WantedBy=.
 
 ================================================================================
-2) KERN-DIENSTE (immer aktiv)
+2) KERN-DIENSTE (dauerhaft)
 ================================================================================
 
-  Unit                        Owner       Typ    User      Kritisch
-  --------------------------- ----------- ------ --------- -----------------
-  mariadb.service             BASE-020    core   mysql     Ja
-  freeradius.service          BASE-020    core   freerad   Ja
-  strongswan.service            BASE-030    core   root      Bedingt (L2TP_IPSEC)
-  accel-ppp.service             BASE-030    core   root      Bedingt (L2TP_IPSEC)
-  awg-quick@awg0.service          BASE-040    core   root      Bedingt (WIREGUARD)
-    (AmneziaWG-Fork: awg-quick statt wg-quick,
-     eigenes Kernel-Modul amneziawg via DKMS)
-  nftables.service              BASE-050    core   root      Ja
-  unbound.service               BASE-060    core   unbound   Ja
-  AdGuardHome.service           BASE-060    core   adguardhome Ja
+  Alle Eintraege dieses Abschnitts haben den Typ core.
+
+  Unit                        Owner     User         Kritisch  Start
+  --------------------------- --------- ------------ --------- ---------
+  mariadb.service             BASE-005  mysql        Ja        SYSTEMD
+    (Betrieb des Servers; Inhalt der Datenbank BASE-000)
+  nftables.service            BASE-050  root         Ja        SYSTEMD
+    (oneshot; Drop-In: ExecStart/Reload/Stop = vpn-fw-load boot/reload/
+     stop; BASE-050_070 Abschnitt 8)
+  wg-quick@rtmgmt0.service    BASE-050  root         Ja        SYSTEMD
+    (Notzugang; nur ordnend nach nftables.service, kein Requires)
+  ssh.service                 BASE-005  root         Ja        SYSTEMD
+  freeradius.service          BASE-020  freerad      Ja        PLATTFORM
+  strongswan.service          BASE-030  root         Bedingt   SYSTEMD
+  accel-ppp.service           BASE-030  root         Bedingt   SYSTEMD
+  awg-quick@awg0.service      BASE-040  root         Bedingt   SYSTEMD
+    (AmneziaWG-Fork: awg-quick statt wg-quick, eigenes Kernel-Modul
+     amneziawg via DKMS; startet ohne Peers)
+  vpn-wg-controller.service   BASE-040  root         Bedingt   PLATTFORM
+    (WG-Session-Controller; Type=notify, Watchdog; OnFailure=
+     vpn-wg-failclosed.service; BASE-040_020 Abschnitt 6)
+  vpn-sessiond.service        BASE-070  root         Nein      PLATTFORM
+    (Sitzungsdienst und Socket fuer den AAA-Dienst; die Tunnel haengen
+     nicht von ihm ab; sein Ausfall ist ein Alarm)
+  unbound.service             BASE-060  unbound      Ja        SYSTEMD
+  AdGuardHome.service         BASE-060  adguardhome  Ja        SYSTEMD
     (Standalone Binary, CAP_NET_BIND_SERVICE + CAP_NET_RAW)
-  openresty.service             BASE-110    core   root      Ja (Panel)
-    (Worker: www-data)
-  php-fpm.service               BASE-110    core   www-data  Ja (Panel)
+  Zeitdienst (Unit offen)     BASE-060  -            Ja        SYSTEMD
+    (bedient SERVICE_NTP und meldet "Zeit synchronisiert" an BASE-070,
+     ANF-SC-14; Software und Unit legt BASE-060 fest)
+  openresty.service           BASE-110  root         Ja        SYSTEMD
+    (Worker: www-data; Panel)
+  php-fpm.service             BASE-110  www-data     Ja        PLATTFORM
+    (Panel)
+  "Bedingt": kritisch fuer die Tunnelart in Klammern (L2TP bei
+  strongswan und accel-ppp, WIREGUARD bei awg0 und dem Controller).
 
 ================================================================================
 3) HELPER-DIENSTE (einmalig oder on-demand)
 ================================================================================
 
-  Unit                              Owner       Typ       Rolle
-  --------------------------------- ----------- --------- -----------------------
-  lo-service-ips.service            BASE-005    helper    Service-IPs auf lo
-                                                          bereitstellen (oneshot,
-                                                          vor allen Diensten)
-  boot-reconcile.service            BASE-080    helper    Einmalig nach Boot:
-                                                          vpn-policy-apply
-                                                          --reconcile-all (oneshot)
-  boot-janitor.service              BASE-070    helper    Einmalig nach Boot:
-                                                          Stale-Session Cleanup
-                                                          (oneshot, verzoegert)
+  Unit                           Owner     User  Start      Rolle
+  ------------------------------ --------- ----- ---------- --------------------
+  lo-service-ips.service         BASE-005  root  SYSTEMD    Service-IPs auf lo
+                                                 (sysinit)  und Rueckfallrouten
+                                                            (oneshot, vor allen
+                                                            Diensten)
+  vpn-platform-start.service     BASE-005  root  SYSTEMD    Start der Plattform:
+                                                            Sperre, PRUEFEN,
+                                                            Start der Units mit
+                                                            Start PLATTFORM
+                                                            (BASE-005_080
+                                                            Abschnitt 3)
+  vpn-schema-apply.service       BASE-005  root  von Hand   Einspielablauf,
+                                                            Wiederherstellung,
+                                                            Neuanlage,
+                                                            Ruecknahme
+                                                            (BASE-000_010 SS-3,
+                                                            SS-4, SS-7)
+  boot-reconcile.service         BASE-080  root  PLATTFORM  Startabgleich
+                                                            (vpn-policy-apply
+                                                            --reconcile-all)
+  vpn-wg-failclosed.service      BASE-040  root  OnFailure  stoppt awg0, meldet
+                                                 des Con-   WG_CONTROLLER_FAILED
+                                                 trollers   (oneshot)
+
+  ENTFALLEN gegenueber v1.0: boot-janitor.service - den ersten
+  Bereinigungslauf nach dem Start steuert vpn-session-janitor selbst
+  ueber vpn_boot_janitor_delay_seconds (BASE-070_040).
 
 ================================================================================
-4) JOB-DIENSTE (periodisch, alle 60s systemd-Timer-Tick)
+4) JOB-DIENSTE (Lauf + Zeitgeber)
 ================================================================================
 
-  Alle Timer verwenden OnUnitActiveSec=60s als Wiring-Tick.
-  Das effektive Intervall wird per SQL-Setting gesteuert (Gating
-  im Service: noop wenn Intervall nicht erreicht). Quelle: B167 §6.
+  RASTER: Jeder Zeitgeber feuert in einem festen Raster, das sein Owner
+  festlegt, mit einer Genauigkeit von hoechstens 1 s (AccuracySec=1s,
+  keine zufaellige Streuung). Ob ein Lauf faellig ist, entscheidet der
+  Lauf aus seinem Setting und seiner Marke (BASE-080 DEC-PA-21, BASE-070
+  Regel U-1); eine Aenderung des Takts braucht keine neue Unit. [Bis v1.0
+  stand hier ein einheitlicher Takt von 60 s; ANF-PA-13.]
 
-  Unit + Timer                        Owner       SQL-Setting
-  ----------------------------------- ----------- ---------------------------
-  vpn-policy-reconcile.service        BASE-080    vpn_reconcile_interval_seconds
-  vpn-policy-reconcile.timer                      (>= 60s, SQL-first)
+  Unit (.timer/.service)  Owner     User            Raster  Takt aus
+  ----------------------- --------- --------------- ------- --------------------
+  vpn-policy-pending      BASE-080  root            5 s     je Auftrag
+  vpn-policy-reconcile    BASE-080  root            10 s    vpn_reconcile_
+                                                            interval_seconds
+  vpn-policy-eval         BASE-080  rt-policy-eval  30 s    vpn_policy_eval_
+                                                            interval_seconds
+  vpn-session-janitor     BASE-070  root            kurz    vpn_janitor_
+                                                            interval_seconds
+  vpn-quota-period        BASE-070  root            kurz    faellige Perioden
+  vpn-l2tp-sync           BASE-030  root            kurz    BASE-070_020
+                                                            Abschnitt 7
+  vpn-fw-check            BASE-050  root            = Takt  vpn_fw_check_
+                                                            interval_seconds
+                                                            (ohne DB)
+  vpn-settings-check      BASE-090  root            60 s    settings_check_
+                                                            interval_seconds
+  vpn-rights-check        BASE-100  root            60 s    policy_check_
+                                                            interval_seconds
+  vpn-plan-run            MOD-010   rt-plan-run     5 min   Einstellung von
+                                                            MOD-010
+  vpn-schema-check        BASE-005  root            1 h     mindestens
+                                                            taeglich (BASE-
+                                                            000_010 SS-3 f)
+  vpn-db-backup           BASE-005  root            1 h     Abstand der
+                                                            Sicherung
+                                                            (K-PH6-03)
+  "kurz": festes Raster, das BASE-070 bzw. BASE-030 festlegt.
 
-  vpn-accounting-collector.service    BASE-070    radius_acct_interim_seconds
-  vpn-accounting-collector.timer                  (>= 60s, SQL-first)
-
-  vpn-stale-session-janitor.service   BASE-070    janitor_interval_seconds
-  vpn-stale-session-janitor.timer                 (>= 60s, SQL-first)
-
-  LOCKING: Jeder Job nutzt flock unter /run/ (Single-Writer).
-  Bei Lock-Kollision: sauberer Abbruch (TEMPFAIL_LOCKED).
+  START: vpn-fw-check.timer startet die Dienstverwaltung (SYSTEMD, frueh;
+  laeuft ohne Datenbank). Alle anderen Zeitgeber startet die Plattform
+  (START PLATTFORM).
+  LOCKING: Jeder Lauf haelt einen eigenen Lock (Ort: BASE-005_040
+  Abschnitt 4). Bei Lock-Kollision: sauberer Abbruch ohne Wirkung.
+  vpn-db-backup und vpn-schema-check nehmen zusaetzlich die Sperre der
+  Datenbank (BASE-000_010 SS-3 a): Haelt sie ein anderer, sichern bzw.
+  pruefen sie diesmal nicht und holen es nach.
 
 ================================================================================
 5) OPTIONALE / ZUKUENFTIGE DIENSTE
 ================================================================================
 
-  fail2ban.service                    MOD-005    core       Optional
-  vpn-backup.timer                    MOD-008    timer      Optional
-  vpn-peak-monitor.service            MOD-009    job        Optional
+  Unit                          Owner     Typ    Hinweis
+  ----------------------------- --------- ------ ---------------------------
+  fail2ban.service              MOD-005   core   Optional; NUR ohne eigene
+                                                 Firewall-Tabellen (BASE-050_070
+                                                 Abschnitt 6): Sperren setzt
+                                                 der Sperr-Helfer in
+                                                 vpn-policy-apply (BASE-080_070
+                                                 Abschnitt 1)
+  vpn-peak-monitor.service      MOD-009   job    Optional
+  Sicherung durch MOD-008       MOD-008   timer  loest vpn-db-backup ab, sobald
+                                                 es MOD-008 gibt
+
+  [Bis v1.0 stand hier vpn-backup.timer (MOD-008) als optional. Ohne
+  Sicherung gibt es keine gepruefte Quelle fuer das Zuruecksetzen; der
+  Lauf ist Pflicht (BASE-000 ANF-SQL-02 g) und liegt bis MOD-008 bei der
+  Plattform (Abschnitt 4).]
 
 ================================================================================
 6) OWNER-BASE-REGEL
@@ -94,8 +182,11 @@ ZWECK:
 
   INVARIANTE: Jede systemd-Unit hat GENAU EINE Owner-Base. Diese
   Base beschreibt die Fachlogik. Hier im Inventar stehen nur
-  Metadaten (Name, User, Typ, Referenz zu Owner-Base).
+  Metadaten (Name, User, Typ, Start, Referenz zu Owner-Base).
+  mariadb.service gehoert seit v1.1 der Plattform: Den Server-Betrieb
+  der Datenbank fuehrt BASE-005, ihren Inhalt BASE-000 (ANF-SQL-02 a;
+  bis v1.0 stand hier BASE-020).
 
 ================================================================================
-KEINE OFFENEN INPUT-FRAGEN — alle Punkte geklaert.
+KEINE OFFENEN INPUT-FRAGEN. Offen bei BASE-060: Unit des Zeitdienstes.
 ================================================================================

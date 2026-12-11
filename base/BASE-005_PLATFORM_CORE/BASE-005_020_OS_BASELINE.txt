@@ -2,7 +2,8 @@
 BASE-005 — OS BASELINE
 ================================================================================
 DATEI: BASE-005_020_OS_BASELINE.txt
-STATUS: ACTIVE (aus Altkanon + 02_ASSUMPTIONS migriert)
+STATUS: IN ARBEIT (aus Altkanon + 02_ASSUMPTIONS migriert; Herkunft der
+        Invarianten unvollstaendig, Entwurf in der Modulpruefung)
 
 ZWECK:
   Festschreiben der OS-/Kernel-/systemd-Voraussetzungen auf denen
@@ -28,16 +29,23 @@ ZWECK:
       Installiert via DKMS aus Amnezia PPA. Benoetigt
       linux-headers-$(uname -r). Pakete: amneziawg (Kernel)
       + amneziawg-tools (awg, awg-quick). Debian 13 unterstuetzt.
+    - wireguard — WireGuard des Kernels, nur fuer den Notzugang
+      rtmgmt0 (BASE-050 DEC-FW-16); Werkzeuge wg/wg-quick
     - IPv6 Support — aktiv (WIREGUARD Dualstack, SERVICE_NET)
     - tc/HTB/CAKE — Traffic Control fuer QoS (MOD-003)
 
   KERNEL-VERSION: Bestimmt durch Debian 13 (Linux 6.x).
 
-  OFFLOAD-TUNING (B190, D005):
+  OFFLOAD-TUNING (B190, D005-Alt):
     Auf dem WAN-Interface (ens18) werden TSO/GSO/GRO deaktiviert.
     Begruendung: VM-Stabilitaet (bekanntes Problem bei virtualisierten
     NICs). Konfiguration via ethtool oder systemd-networkd Drop-In.
       ethtool -K ens18 tso off gso off gro off
+
+  KERNELPARAMETER: Die Netzparameter der Firewall stehen in der
+  gerenderten Datei von BASE-050 (BASE-050_070 Abschnitt 6); die der
+  Plattform in /etc/sysctl.d/50-retrotunnel-platform.conf (Abschnitt
+  4). ip_forward steht in keiner Datei (BASE-005_080 Abschnitt 3a).
 
 ================================================================================
 3) SYSTEMD-BASELINE
@@ -47,12 +55,17 @@ ZWECK:
 
   GENUTZTE FEATURES:
     - After=, Requires=, Wants= (Dependency-Management, B167 §7.3)
-    - Type=oneshot fuer Boot-Helper (lo-service-ips, boot-reconcile)
-    - Type=simple fuer Daemons
+    - Type=oneshot fuer Boot-Helper (lo-service-ips, vpn-platform-start,
+      boot-reconcile)
+    - Type=simple bzw. Type=notify fuer Daemons
     - Restart=on-failure / Restart=always (B180)
     - StartLimitBurst + StartLimitIntervalSec (Restart-Loop-Schutz)
-    - systemd-Timer statt Cron (alle periodischen Jobs, B167 §6-§7.1)
+    - systemd-Timer statt Cron (alle periodischen Jobs, B167 §6-§7.1);
+      AccuracySec=1s (BASE-005_070 Abschnitt 4)
+    - systemd-tmpfiles fuer /run/retrotunnel/ und Lock-Dateien
+      (BASE-005_040 Abschnitt 4)
     - flock-basiertes Locking unter /run/ (Single-Writer, B167 §8)
+    - Haertung der eigenen Units (BASE-005_050 Abschnitt 5)
 
   OVERRIDE-REGEL (B180):
     Anpassungen an Unit-Files via systemctl edit (Override in
@@ -66,21 +79,68 @@ ZWECK:
   Bandbreite:    1 Gbit/s, 40 TB/Monat (A-02)
                  Danach Drosselung auf 100 Mbit/s.
 
-  INTERFACES:
-    ens18    — WAN (physisch/virtuell, einziger Uplink)
-    lo       — Service-IPs im 10.77.0.x/28 Netz (BASE-005_030)
-    awg0     — AmneziaWireGuard Tunnel-Interface (BASE-040)
-    ppp*     — L2TP_IPSEC dynamische Interfaces (BASE-030)
+  INTERFACES: siehe BASE-005_030 Abschnitt 3 (ens18, lo, awg0, ppp*,
+  rtmgmt0).
 
   IPv6-POLICY:
     - L2TP_IPSEC: kein IPv6 (02_ASSUMPTIONS NA-05)
     - WIREGUARD: IPv6 Pflicht (fixed_ipv6 per ip_slot, Dualstack)
     - SERVICE_NET: IPv6 vorhanden (fd77:0:0:0::/64)
 
+  IPv6 AM WAN (BASE-050 ANF-FW-01 f): Die Standardroute IPv6 kommt per
+    Router Advertisement des Hosters. Weil vpn-fw-load die Weiterleitung
+    einschaltet, nimmt der Kernel Router Advertisements am WAN nur mit
+    ausdruecklicher Erlaubnis an: net.ipv6.conf.ens18.accept_ra = 2 in
+    /etc/sysctl.d/50-retrotunnel-platform.conf. vpn-fw-load stellt die
+    Parameter nach jedem Umschalten der Weiterleitung wieder her
+    (BASE-050_070 Regel L-2). Gibt der Hoster eine statische Adresse
+    samt Gateway vor, wird sie statisch gesetzt und accept_ra = 0;
+    die Entscheidung trifft die Einrichtung und haelt sie in dieser
+    Datei fest. Die Firewall laesst die noetigen ICMPv6-Typen zu.
+
   BOOTSTRAP-DNS:
     /etc/resolv.conf zeigt auf einen externen Resolver als Fallback
     bis Unbound bereit ist (Debian-Standard, bestaetigt durch Marco).
     Nach Unbound-Start uebernimmt AdGuardHome via SERVICE_DNS (.1).
+
+================================================================================
+5) MARIADB-SERVER (Betrieb durch die Plattform; BASE-000 ANF-SQL-02 c, f)
+================================================================================
+
+  Datei: /etc/mysql/mariadb.conf.d/60-retrotunnel.cnf (BASE-005_040).
+  Inhalt (Gruende und Pruefungen: BASE-000_010 VR-1 bis VR-4, §2.6):
+    default_time_zone             '+00:00'
+    transaction_isolation         READ-COMMITTED
+    sql_mode                      mindestens die Werte aus BASE-000_010
+                                  VR-3, auch NO_AUTO_CREATE_USER
+    character_set_server          utf8mb4
+    collation_server              utf8mb4_unicode_ci
+    default_storage_engine        InnoDB
+    event_scheduler               OFF (Standard; BASE-000_010 SS-3,
+                                  Schritt 3, MA-22)
+    bind_address                  127.0.0.1 (dazu der Socket
+                                  /run/mysqld/mysqld.sock; BASE-005_030)
+    general_log                   OFF
+    slow_query_log                OFF
+    innodb_print_all_deadlocks    OFF
+    performance_schema            OFF (oder ohne Verlaeufe der
+                                  Anweisungen, BASE-000 MA-10)
+    log_bin                       aus; nur mit Grund, dann
+                                  binlog_format ROW und Aufbewahrung wie
+                                  eine Sicherung (BASE-000_010 §2.6)
+  root meldet sich nur ueber den Socket an (unix_socket, ohne nutzbares
+  Passwort; BASE-000 MA-11). Die Konten legt die Plattform an
+  (BASE-000_010 Abschnitt 2.7, vpn-db-setup).
+
+================================================================================
+6) PAKETBESTAND
+================================================================================
+
+  Keine weiteren Werkzeuge, die nftables- oder iptables-Regeln setzen
+  (ufw, firewalld, iptables-Dienste, Container-Laufzeiten mit eigener
+  Regelverwaltung, Fail2ban mit eigenen Tabellen); ihre Objekte waeren
+  Fremdobjekte (BASE-050_070 Abschnitt 6; ANF-FW-01 g).
+  Kein Debian-Paket ppp (accel-ppp statt pppd, BASE-005_040 Abschnitt 3).
 
 ================================================================================
 KEINE OFFENEN INPUT-FRAGEN — alle Punkte geklaert.

@@ -2,7 +2,8 @@
 BASE-005 — LINUX USERS GROUPS PERMISSIONS
 ================================================================================
 DATEI: BASE-005_050_LINUX_USERS_GROUPS_PERMISSIONS.txt
-STATUS: ACTIVE
+STATUS: IN ARBEIT (Herkunft der Invarianten unvollstaendig, Entwurf in
+        der Modulpruefung)
 
 ZWECK:
   Least-Privilege-Governance. Welcher Dienst laeuft unter welchem
@@ -21,25 +22,53 @@ ZWECK:
   accel-ppp       root            -                  -
   AmneziaWG       root            -                  -
     (WireGuard Peer-Management braucht Kernel-Zugriff)
+  Notzugang       root            -                  -
+    (wg-quick@rtmgmt0)
   nftables        root            -                  -
   Unbound         unbound         /usr/sbin/nologin  /var/lib/unbound
-  AdGuardHome     adguardhome     /usr/sbin/nologin  /var/lib/adguard
+  AdGuardHome     adguardhome     /usr/sbin/nologin  /var/lib/AdGuardHome
     (Standalone Binary mit CAP_NET_BIND_SERVICE +
      CAP_NET_RAW Capabilities statt root)
   OpenResty       root (Master)   -                  -
                   www-data (Work) /usr/sbin/nologin  -
   PHP-FPM         www-data        /usr/sbin/nologin  -
+  sshd            root            -                  -
 
   BEGRUENDUNG ROOT: Dienste die root brauchen sind solche die
   Kernel-Netzwerk-Operationen ausfuehren (nftables, WireGuard Peer-
   Management, IPsec/L2TP, PPP-Interfaces). Das ist keine Bequemlichkeit
   sondern technische Notwendigkeit.
 
-  VPN-TOOLING:
-    vpn-policy-apply            root (nft + tc + ppp-kill)
-    vpn-accounting-collector    root (Interface-Counter lesen)
-    vpn-session-kill            root (ppp-kill, nft)
-    vpn-stale-session-janitor   root (DB + ggf. ppp-kill)
+  WERKZEUGE UND LAEUFE VON RETROTUNNEL:
+    root (eingeschraenkt nach Abschnitt 5): alle Werkzeuge aus
+      BASE-005_040 Abschnitt 2, AUSSER:
+    rt-policy-eval   vpn-policy-eval (Bewerter, BASE-080 DEC-PA-01): ohne
+                     root-Rechte, ohne Zugriff auf Kernel-Schnittstellen
+    rt-plan-run      vpn-plan-run (Lauf, MOD-010_050 Regel LR-5): ohne
+                     root-Rechte
+
+  EIGENE SYSTEMBENUTZER (Namensregel): rt-<aufgabe>; angelegt als
+  Systembenutzer mit gleichnamiger Gruppe, Shell /usr/sbin/nologin, ohne
+  Kennwort, Home /nonexistent. Neue legt nur diese Datei fest; ein Modul
+  beantragt sie (wie ANF-PA-13, ANF-PL-12).
+
+  GRUPPEN:
+    rt-db-system     liest /etc/retrotunnel/db/system.cnf; Mitglieder
+                     rt-policy-eval und rt-plan-run (beide benutzen den
+                     DB-User system, BASE-080_070 Abschnitt 4,
+                     MOD-010_070 Abschnitt 5)
+    freerad          Gruppe des AAA-Dienstes; darf den Socket
+                     /run/retrotunnel/session/check.sock benutzen
+                     (BASE-070_070 Abschnitt 2, ANF-SC-15)
+
+  LOKALES KONSOLENKONTO (Ebene 4 der Wiederherstellung, BASE-050_040
+  Abschnitt 6.7; ANF-FW-01 h):
+    rt-console       Mensch, nicht Dienst. Anmeldung NUR an der Konsole
+                     des Hosters (getty), nie ueber SSH (sshd nimmt das
+                     Konto nicht an). Kennwort lang und zufaellig,
+                     getrennt verwahrt (BASE-005_060 Abschnitt 1 A);
+                     darf root werden (sudo mit Kennwort). Jede Anmeldung
+                     ist ein meldepflichtiges Ereignis (Journal; MOD-007).
 
 ================================================================================
 2) PRIVILEGE SEPARATION (aus B167 + B285)
@@ -50,27 +79,44 @@ ZWECK:
     - tc-Klassen aendern
     - PPP-Sessions killen
     - VPN-Interfaces manipulieren
+    - ein Werkzeug von RetroTunnel ausfuehren
 
-  STATTDESSEN: Panel ruft vpn-policy-apply und vpn-session-kill
-  via sudo (eingeschraenkt auf diese beiden Tools mit validierten
-  Argumenten). Quelle: B167 §5, B285.
-
-  SUDOERS-REGEL (Konzept):
-    www-data ALL=(root) NOPASSWD: /usr/local/bin/vpn-policy-apply *
-    www-data ALL=(root) NOPASSWD: /usr/local/bin/vpn-session-kill *
+  STATTDESSEN: Handlungen des Panels gehen ueber den privilegierten
+  Auftragsweg (BASE-110; BASE-080 ANF-PA-03): festes Schema, numerische
+  Kennungen, Akteur; sein Ausfuehrer laeuft als root und ruft die
+  Werkzeuge mit einer aeusseren Zeitgrenze.
+  ENTFALLEN (BASE-080 ANF-PA-03 b): die bis v1.0 hier stehende sudo-Regel
+  (www-data NOPASSWD auf vpn-policy-apply und vpn-session-kill mit
+  beliebigen Argumenten). Ein Aufruf mit frei waehlbaren Argumenten aus
+  dem Webprozess waere ein zweiter Eingang zum Kernel-Zustand. www-data
+  hat keinen Eintrag in sudoers.
 
 ================================================================================
 3) SENSITIVE DATEIEN / PERMISSIONS
 ================================================================================
 
-  Pfad                               Owner:Group      Mode
-  ---------------------------------- ---------------- ----
-  /etc/freeradius/clients.conf       freerad:freerad  0640
-  /etc/wireguard/awg0.conf           root:root        0600
-    (PrivateKey lebt direkt in der Conf-Datei, kein separater Key-File)
-  /etc/ipsec.secrets                 root:root        0600
-  /etc/mysql/debian.cnf              root:root        0600
-  SSH Host Keys (/etc/ssh/ssh_host_*_key)  root:root  0600
+  Pfad                                      Owner:Group        Mode
+  ----------------------------------------- ------------------ ----
+  /etc/freeradius/clients.conf              freerad:freerad    0640
+  /etc/amnezia/amneziawg/awg0.key           root:root          0600
+  /etc/amnezia/amneziawg/awg0.conf          root:root          0600
+    (gerendert, ohne Peers und ohne Secret; BASE-040 DEC-WT-03)
+  /etc/wireguard/rtmgmt0.conf               root:root          0600
+  /etc/swanctl/swanctl.conf                 root:root          0600
+  /etc/accel-ppp.conf                       root:root          0600
+    (enthaelt das Kennwort der Verwaltungsschnittstelle, BASE-005_060
+     Abschnitt 1 B)
+  /etc/mysql/debian.cnf                     root:root          0600
+  /etc/retrotunnel/db/system_schema.cnf     root:root          0600
+  /etc/retrotunnel/db/system_backup.cnf     root:root          0600
+  /etc/retrotunnel/db/system.cnf            root:rt-db-system  0640
+  /etc/retrotunnel/cek/ (Ordner 0700)       root:root          0600
+  /etc/retrotunnel/backup/ (Ordner 0700)    root:root          0600
+  /etc/retrotunnel/plan/code-check.key      root:root          0600
+  /var/lib/retrotunnel/platform/root-journal root:root         0600
+  /var/lib/retrotunnel/backup/ (Ordner 0700) root:root         0600
+  /var/lib/retrotunnel/wg-profiles/ (0700)  root:root          0600
+  SSH Host Keys (/etc/ssh/ssh_host_*_key)   root:root          0600
 
 ================================================================================
 4) LEAST-PRIVILEGE-REGELN (OS-Zonen, analog DB-Zonen)
@@ -80,22 +126,58 @@ ZWECK:
   sie fachlich brauchen.
 
   VERBOTEN:
-    - FreeRADIUS (freerad) hat KEINEN Zugriff auf /etc/wireguard/
-    - OpenResty (www-data) hat KEINEN Zugriff auf /etc/freeradius/
+    - FreeRADIUS (freerad) hat KEINEN Zugriff auf /etc/amnezia/amneziawg/,
+      /etc/swanctl/, /etc/retrotunnel/ (ausser seinem Socket unter /run)
+    - OpenResty/PHP-FPM (www-data) hat KEINEN Zugriff auf
+      /etc/freeradius/, /etc/amnezia/amneziawg/, /etc/swanctl/,
+      /etc/retrotunnel/db/ (ausser der Datei seines Zugangs, falls sie
+      dort liegt), /etc/retrotunnel/cek/ und /var/lib/retrotunnel/
     - Unbound (unbound) hat KEINEN Zugriff auf /etc/mysql/
-    - www-data hat KEINEN Zugriff auf /etc/wireguard/
-    - www-data hat KEINEN Zugriff auf /etc/ipsec.secrets
+    - rt-policy-eval und rt-plan-run haben KEINEN Zugriff auf
+      Kernel-Schnittstellen (keine Capabilities), auf /etc/retrotunnel/
+      cek/ und auf Zugangsdaten ausser system.cnf
 
 ================================================================================
-5) DB-USER ZUORDNUNG (Referenz auf BASE-000)
+5) HAERTUNG DER UNITS VON RETROTUNNEL
 ================================================================================
 
-  Dienst              Linux-User      DB-User
-  ------------------- --------------- -------------
-  FreeRADIUS          freerad         radius
-  OpenResty/PHP-FPM   www-data        webpanel
-  Janitor/Reconcile   root            system
+  Grundsatz fuer jede Unit, deren Owner ein Modul von RetroTunnel ist
+  (Inventar BASE-005_070): nur die Rechte, die der Owner in seinem
+  Plattform-Contract nennt. Mindestens:
+    H-1  NoNewPrivileges=yes, PrivateTmp=yes, ProtectHome=yes.
+    H-2  ProtectSystem=strict; schreibbar nur die Pfade, die BASE-005_040
+         dem Owner zuweist (ReadWritePaths).
+    H-3  CapabilityBoundingSet nur mit den Faehigkeiten, die der Owner
+         nennt (etwa CAP_NET_ADMIN fuer Sets, Peers und conntrack); leer
+         fuer rt-policy-eval und rt-plan-run.
+    H-4  Kein Netzwerk ausser lokal: RestrictAddressFamilies auf AF_UNIX
+         und, wo der Owner es nennt, AF_NETLINK; IPAddressDeny=any, wo die
+         Unit keine IP-Verbindung braucht. Eine Unit, die ins Netz muss,
+         nennt Ziel und Grund (etwa der E-Mail-Versand des Panels).
+    H-5  Ein Zeitlimit je Lauf (RuntimeMaxSec bzw. TimeoutStartSec) nach
+         den Werten des Owners (etwa BASE-080_070 Regel UP-5).
+  Abweichungen nennt der Owner mit Grund; ohne Nennung gilt H-1 bis H-5.
 
 ================================================================================
-KEINE OFFENEN INPUT-FRAGEN — alle Punkte geklaert.
+6) DB-USER ZUORDNUNG (Referenz auf BASE-000)
+================================================================================
+
+  Dienst                    Linux-User       DB-User
+  ------------------------- ---------------- --------------------------
+  FreeRADIUS                freerad          radius
+  OpenResty/PHP-FPM         www-data         webpanel
+  Werkzeuge und Laeufe      root             system (bis die Owner ihre
+                                             system_<komp> benennen,
+                                             BASE-000_010 Abschnitt 2.7)
+  vpn-policy-eval           rt-policy-eval   system (BASE-080_070
+                                             Abschnitt 4)
+  vpn-plan-run              rt-plan-run      system (MOD-010_070)
+  Sicherung                 root             system_backup
+  Einspielablauf            root             system_schema (gesperrt
+                                             ausserhalb des Ablaufs)
+  Plattform-Schritte an der root (Socket)    root (BASE-000_010
+  Datenbank                                  Abschnitt 2.7 ROOT)
+
+================================================================================
+KEINE OFFENEN INPUT-FRAGEN.
 ================================================================================

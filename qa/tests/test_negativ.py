@@ -1244,9 +1244,10 @@ class Haertung(DateiHelfer):
         self.assertEqual(rc, 0, out)
 
     def test_beschriebener_stand_ohne_vermerk(self):
-        self.datei("PRIORITAETENLISTE.txt",
-                   lambda t: t.replace("und T-PF-01..T-PF-20 (BF-0010; Nachzug QS-11).]", "und T-PF-01..T-PF-20.]", 1))
-        self.erwarte_fehler("Zaehlbereich PF-01..19 stimmt nicht mit den Moduldateien ueberein")
+        # Seit 2026-12-11 ist BASE-005 nachgezogen; der beschriebene Stand gilt noch fuer BASE-010 (INV).
+        self.datei("REVIEW_TRACKER.txt",
+                   lambda t: t.replace("3 LR und 97 Tests, BF-0010]", "3 LR und 97 Tests]", 1))
+        self.erwarte_fehler("Zaehlbereich INV-01..84 stimmt nicht mit den Moduldateien ueberein")
 
     # --- STATUS.yaml --------------------------------------------------------------------------------------
 
@@ -1339,6 +1340,13 @@ class Haertung(DateiHelfer):
         self.schreibe("governance/register/MODULPRUEFUNG.yaml", cfg)
         self.erwarte_fehler("MODUL BASE-000: base/BASE-000_SQL_FIRST hat Moduldateien, steht aber nicht in")
 
+    def test_nachgezogene_plattform_aus_der_modulpruefung_entfernt(self):
+        # BASE-005 steht seit dem Nachzug (2026-12-11) unter der Modulpruefung und nicht mehr in ALT_MODULE.
+        cfg = self.lade("governance/register/MODULPRUEFUNG.yaml")
+        cfg["module"] = [m for m in cfg["module"] if m["modul"] != "BASE-005"]
+        self.schreibe("governance/register/MODULPRUEFUNG.yaml", cfg)
+        self.erwarte_fehler("MODUL BASE-005: base/BASE-005_PLATFORM_CORE hat Moduldateien, steht aber nicht in")
+
     def test_register_mit_neuem_feld_auf_oberster_ebene(self):
         bf = self.lade(BEFUNDE)
         bf["stand_je_paket"] = {"M2-040": "fertig"}
@@ -1349,13 +1357,13 @@ class Haertung(DateiHelfer):
     # --- Nachpruefung vom 2026-11-15: E8, V1 bis V3 (F-NKO-001), F-NKO-018 und vier Meldungen ohne Test -----
 
     def test_zaehlangabe_altmodul_neben_vermerk_erfunden(self):          # E8
-        self.datei("PRIORITAETENLISTE.txt", lambda t: t.replace("PF-01..PF-19", "PF-01..PF-25"))
-        self.erwarte_fehler("Zaehlbereich PF-01..25 stimmt nicht")
+        self.datei("REVIEW_TRACKER.txt", lambda t: t.replace("(INV-01..84, fortlaufend)", "(INV-01..90, fortlaufend)", 1))
+        self.erwarte_fehler("Zaehlbereich INV-01..90 stimmt nicht")
 
     def test_zaehlangabe_altmodul_bestand_falsch(self):                  # V1
-        self.datei("PRIORITAETENLISTE.txt",
-                   lambda t: t.replace("Im Repository: PF-01..PF-18", "Im Repository: PF-01..PF-17"))
-        self.erwarte_fehler("Zaehlbereich PF-01..17 stimmt nicht")
+        self.datei("REVIEW_TRACKER.txt",
+                   lambda t: t.replace("im Repository INV-01..INV-82,", "im Repository INV-01..INV-81,", 1))
+        self.erwarte_fehler("Zaehlbereich INV-01..81 stimmt nicht")
 
     def test_zaehlangabe_fremdes_modul_neben_vermerk(self):              # V2
         self.datei("01_GLOSSARY.txt", lambda t: t.replace("SQL-01..SQL-18", "SQL-01..SQL-12"))
