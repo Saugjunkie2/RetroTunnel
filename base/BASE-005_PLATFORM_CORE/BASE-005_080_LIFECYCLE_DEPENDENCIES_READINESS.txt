@@ -34,6 +34,13 @@ KERNPUNKT:
     Beispiel: wg-quick@rtmgmt0 nach nftables.service, ohne Requires
     (der Notzugang muss auch ohne volles Regelwerk starten).
 
+  REGEL FUER UNITS MIT DATENBANK (PF-21): Sie tragen After=
+  mariadb.service (beim Herunterfahren stoppen sie vor der Datenbank),
+  aber kein Requires=, BindsTo= oder PartOf= auf mariadb.service: Ein
+  Stop oder Neustart der Datenbank darf sie nicht an der Plattform
+  vorbei starten. Faellt die Datenbank aus, gilt ihr eigenes Verhalten
+  ohne Datenbank (Abschnitt 4).
+
 ================================================================================
 2) READINESS-VERTRAG (pro Dienst-Kategorie)
 ================================================================================
@@ -49,11 +56,11 @@ KERNPUNKT:
      DB-User koennen sich verbinden.
 
   C) Plattform-Start (vpn-platform-start)
-     Bereit wenn: die Zeit ist synchronisiert oder von Hand bestaetigt,
-     PRUEFEN bestanden, der Stand gleicht dem Soll, und die Units mit
-     Start PLATTFORM sind gestartet (status-start.json meldet OK).
-     Sonst meldet er PLATFORM_TIME_UNCONFIRMED bzw. SCHEMA_MISMATCH
-     (Abschnitt 3).
+     Bereit wenn status-start.json das Ergebnis OK meldet: Die Zeit ist
+     synchronisiert oder von Hand bestaetigt, PRUEFEN bestand bei
+     bestimmtem Stand, und alle Units mit Start PLATTFORM sind
+     gestartet. Jedes andere Ergebnis (Abschnitt 3, ERGEBNISSE) ist
+     "nicht bereit". Der Zustand der Unit (active) sagt darueber nichts.
 
   D) AAA (FreeRADIUS)
      Bereit wenn: Prozess laeuft UND DB-Verbindung etabliert.
@@ -86,21 +93,32 @@ KERNPUNKT:
      Bereit wenn: rtmgmt0 existiert und ein Regelwerk geladen ist
      (BASE-050_040 Abschnitt 6.4).
 
+  L) SSH (ssh.service)
+     Bereit wenn: sshd lauscht an SERVICE_SSH (BASE-005_030) und ist
+     ueber den Notzugang erreichbar.
+
+  M) Zeitdienst (Unit legt BASE-060 fest)
+     Bereit wenn: das Signal "Zeit synchronisiert" gesetzt ist (ANF-PF-04).
+
 ================================================================================
 3) KALTSTART-SEQUENZ (Host-Reboot)
 ================================================================================
 
-  Kanonisch aus Sicht der Firewall ist BASE-050_070 Abschnitt 8; diese
-  Sequenz stimmt damit ueberein und ergaenzt den Start der Plattform
-  (BASE-000_010 SS-3 f START DER PLATTFORM). [Bis v1.0 starteten die
-  Tunnel VOR nftables; ersetzt durch F-001, Changelog v2.1.14.]
+  Kanonisch fuer die Firewall ist BASE-050_070 Abschnitt 8; Phasen 0
+  bis 4 und die Tunnel-Disziplin stimmen damit ueberein. ABWEICHUNG
+  (ausgewiesen, Angleichung angefordert: ANF-PF-11): freeradius,
+  vpn-wg-controller und php-fpm startet nicht systemd in Phase 3 bzw. 4,
+  sondern der Start der Plattform nach PRUEFEN (Phase 5; BASE-000_010
+  SS-3 f START DER PLATTFORM). [Bis v1.0 starteten die Tunnel VOR
+  nftables; ersetzt durch F-001, Changelog v2.1.14.]
 
   PHASE 0  FRUEH (sysinit, vor network-pre.target)
     - Kernelparameter (/etc/sysctl.d/, BASE-005_040 Abschnitt 1)
     - tmpfiles: Ordner unter /run/retrotunnel/ und Lock-Dateien
     - lo-service-ips.service: Service-IPs auf lo, Rueckfallrouten
     - nftables.service -> vpn-fw-load boot -> Zustand VERSIEGELT
-    - vpn-fw-check.timer aktiv
+    - vpn-fw-check.timer und vpn-platform-check.timer aktiv (beide ohne
+      Datenbank, Start SYSTEMD)
   PHASE 1  NETZ
     - network-online.target
     - wg-quick@rtmgmt0 (Notzugang; After=nftables.service und
@@ -115,11 +133,16 @@ KERNPUNKT:
       verbinden)
   PHASE 4  DIENSTE OHNE DATENBANK
     - unbound, AdGuardHome, Zeitdienst, openresty
-  PHASE 5  START DER PLATTFORM (vpn-platform-start.service; Requires= und
-           After= nftables.service, After= mariadb.service;
-           Type=simple mit RemainAfterExit=yes: Das Warten in S-0 und
-           die Wiederholung halten den Boot nicht auf, und die Units,
-           die der Start selbst startet, warten nicht auf ihn)
+  PHASE 5  START DER PLATTFORM (vpn-platform-start.service)
+    UNIT: After= nftables.service und mariadb.service, KEIN Requires=
+         (ein Stop oder Neustart von nftables oder der Datenbank nimmt
+         den Start nicht mit); Type=simple mit RemainAfterExit=yes: Das
+         Warten in S-0 haelt den Boot nicht auf, multi-user.target wird
+         erreicht. Restart=on-failure, RestartSec=30,
+         StartLimitIntervalSec=0, RestartPreventExitStatus=1 78:
+         Voruebergehende Gruende
+         (Exit 75) wiederholt die Dienstverwaltung alle 30 s ohne Ende;
+         SCHEMA_MISMATCH (78) und STARTFEHLER (1) nicht.
     S-0  Zeit (BASE-070 ANF-SC-14 c): Der Start wartet, bis die
          Zeitbasis die Systemzeit als synchronisiert meldet (Signal von
          BASE-060). Jede Sitzung beginnt ueber FreeRADIUS (L2TP) oder
@@ -129,32 +152,85 @@ KERNPUNKT:
          fuer die Anmeldedienste woertlich erfuellt, fuer die
          Tunnel-Daemons dem Zweck nach: Sie laufen ab Phase 3 ohne
          Anmeldung bzw. ohne Peers und haengen bewusst nur am Regelwerk
-         (Abschnitt 3a). Fehlt das Signal nach einer Wartezeit
-         (Vorschlag 5 min): Meldung PLATFORM_TIME_UNCONFIRMED (ALERT);
-         der Start wartet weiter. root kann die Zeit von Hand bestaetigen
-         (vpn-platform-start --zeit-bestaetigt, mit Grund; Eintrag im
-         Systemprotokoll und in status-start.json); dann setzt der Start
-         mit S-1 fort. Ein spaeterer Start in derselben Laufzeit des
-         Systems (nach einem Ausfall der Datenbank oder dem Erneuern)
-         findet das Signal vor; S-0 haelt ihn nicht auf.
-    S-1  Sperre der Datenbank nehmen (BASE-000_010 SS-3 a; haelt sie ein
-         anderer, hoechstens eine Wartezeit, sonst Ende mit Meldung).
+         (Abschnitt 3a). Fehlt das Signal 300 s nach Beginn des
+         Wartens (ab 300 s, nicht davor): Meldung PLATFORM_TIME_UNCONFIRMED
+         (ALERT, ANF-PF-10); der Start wartet weiter. root kann die Zeit
+         von Hand bestaetigen: "vpn-platform-start --zeit-bestaetigt
+         --grund <Text>" schreibt /run/retrotunnel/platform/
+         zeit-bestaetigt (root 0600: Zeitpunkt, Benutzer, Grund) und
+         endet; der wartende Start liest die Datei (spaetestens nach 5 s)
+         und setzt mit S-0b fort. Diese Bestaetigung gilt allein fuer den
+         Start; die Laeufe nach BASE-070_070 U-5 ruhen weiter, bis das
+         Signal kommt oder der Betreiber ihre eigene Bestaetigung gibt.
+         KOSTEN: Ohne Zeitsignal startet kein Dienst mit Datenbank
+         (keine Anmeldung, kein Panel), bis root bestaetigt; das ist
+         gewollt. Das Signal gilt fuer die ganze Laufzeit des Systems
+         (ANF-PF-04); ein spaeterer Start findet es vor.
+    S-0b Regelwerk: Meldet "vpn-fw-load has-ruleset" kein geladenes
+         Regelwerk, endet der Start mit KEIN_REGELWERK (Exit 75).
+    S-1  Sperre der Datenbank nehmen (BASE-000_010 SS-3 a) als root;
+         haelt sie ein anderer, wartet der Start hoechstens 600 s und
+         endet sonst mit WARTET_SPERRE (Exit 75: Wiederholung nach 30 s,
+         jedesmal mit Meldung). Bricht die Verbindung, die die Sperre
+         haelt, im Start ab, endet er mit WARTET_DATENBANK (Exit 75); was
+         er bis dahin gestartet hat, laeuft weiter, der naechste Versuch
+         prueft neu (BASE-000_010 SS-3 a).
     S-2  system_schema sperren, falls offen (BASE-000_010 Abschnitt 2.4).
     S-3  PRUEFEN (vpn-schema-check; BASE-000_010 SS-3 f).
-    S-4  Besteht es bei bestimmtem Stand: in dieser Reihenfolge starten
-         freeradius, vpn-sessiond, vpn-wg-controller, php-fpm,
-         boot-reconcile (Startabgleich: vpn-policy-apply --reconcile-all;
-         danach unseal -> Zustand BETRIEB), dann die Zeitgeber (Phase 6).
-    S-5  Weicht etwas ab oder ist der Stand UNBESTIMMT: keine Unit mit
-         Start PLATTFORM; Meldung SCHEMA_MISMATCH (BASE-000 ANF-SQL-02
-         d). Die Firewall bleibt VERSIEGELT.
-    S-6  Sperre freigeben; Ergebnis nach /run/retrotunnel/platform/
-         status-start.json.
-    Ist die Datenbank nicht erreichbar, wiederholt der Start S-1 bis S-6
-    in Abstaenden (Vorschlag 30 s), bis PRUEFEN laufen kann. Bis dahin
-    laeuft keine Unit mit Datenbank. Die Phasen 0 bis 4 haengen nicht an
-    der Datenbank: kein Boot-Deadlock.
-  PHASE 6  TIMER (Start PLATTFORM, ausser vpn-fw-check.timer)
+    S-4  Besteht es bei bestimmtem Stand: zuerst jede Unit mit Start
+         PLATTFORM deaktivieren, die aktiviert ist (WantedBy= aus einem
+         Paket; Meldung PLATFORM_UNIT_ENABLED), dann in dieser
+         Reihenfolge starten, Anbieter vor Verbraucher: vpn-sessiond
+         (stellt den Socket fuer den AAA-Dienst), freeradius,
+         vpn-wg-controller, php-fpm, boot-reconcile (Startabgleich:
+         vpn-policy-apply --reconcile-all; danach unseal -> Zustand
+         BETRIEB), dann die Zeitgeber (Phase 6). Jeder Start wartet, bis
+         die Unit bereit ist (Type=notify: READY), hoechstens ihre
+         TimeoutStartSec; scheitert einer, startet der Start keine
+         weitere Unit, meldet STARTFEHLER mit der Unit (Exit 1); was schon
+         laeuft, laeuft weiter.
+    S-5  Weicht etwas ab oder ist der Stand UNBESTIMMT (auch: die
+         Beschreibung des Soll fehlt oder ihre Pruefsumme stimmt nicht,
+         BASE-005_040 Abschnitt 2): keine Unit mit Start PLATTFORM;
+         Meldung SCHEMA_MISMATCH (BASE-000 ANF-SQL-02 d; Exit 78). Die
+         Firewall bleibt VERSIEGELT.
+    S-6  Sperre freigeben; Ergebnis nach status-start.json.
+    Ist die Datenbank nicht erreichbar, endet der Start mit
+    WARTET_DATENBANK (Exit 75); die Dienstverwaltung wiederholt ihn alle
+    30 s, bis PRUEFEN laufen kann. Bis dahin laeuft keine Unit mit
+    Datenbank. Die Phasen 0 bis 4 haengen nicht an der Datenbank: kein
+    Boot-Deadlock.
+
+    MODI DES WERKZEUGS vpn-platform-start (nur root):
+      --boot          die Unit (S-0 bis S-6).
+      --unter-sperre  Aufruf durch einen Ablauf, der die Sperre selbst
+                      haelt: Schritt 8 des Einspielablaufs, die Ruecknahme
+                      (SS-4 (6)) und das Erneuern (ROOT h). S-0 entfaellt
+                      (die Zeit ist im Betrieb gesetzt; fehlt das Signal,
+                      gilt die Bestaetigung des Starts), S-1, S-2 und S-6
+                      entfallen; S-3 bis S-5 laufen; das Ergebnis geht als
+                      Exit-Code an den Aufrufer und in status-start.json.
+      --zeit-bestaetigt --grund <Text>   siehe S-0.
+    Ein zweiter Start waehrend eines laufenden wird abgewiesen: Jeder
+    Modus nimmt /run/retrotunnel/platform/start.lock (flock, ohne zu
+    warten); ist sie belegt, endet er mit WARTET_SPERRE (Exit 75).
+    WIEDERAUFRUF durch den Betreiber (nach SCHEMA_MISMATCH oder
+    STARTFEHLER, nach dem Beheben der Ursache): "systemctl restart
+    vpn-platform-start" - nie ein direkter Start einer Unit mit Start
+    PLATTFORM (Abschnitt 5).
+    ERGEBNISSE (status-start.json, Feld ergebnis) und Exit-Codes:
+      OK                  0   alles gestartet
+      WARTET_ZEIT         -   S-0 laeuft (Datei schon waehrend des Wartens)
+      KEIN_REGELWERK      75  S-0b
+      WARTET_SPERRE       75  S-1 oder start.lock belegt
+      WARTET_DATENBANK    75  keine Verbindung oder Verbindung verloren
+      SCHEMA_MISMATCH     78  S-5
+      STARTFEHLER         1   S-4, mit der Unit
+    Weitere Felder: zeitpunkt (UTC), modus, grund, schema_stand,
+    units_gestartet, unit_fehler, zeit (SYNCHRONISIERT oder BESTAETIGT,
+    mit Benutzer und Grund). Die Datei ist root 0644 und enthaelt kein
+    Geheimnis (BASE-005_060 Abschnitt 2, Transportregel).
+  PHASE 6  TIMER (Start PLATTFORM, ausser den zwei aus Phase 0)
     - alle Zeitgeber aus BASE-005_070 Abschnitt 4
 
   EIGENSCHAFTEN (wie BASE-050_070 Abschnitt 8):
@@ -166,6 +242,8 @@ KERNPUNKT:
       laeuft nicht), Notzugang und Verwaltung ueber lo verfuegbar.
     - Vor synchronisierter oder von Hand bestaetigter Zeit beginnt
       keine Sitzung (S-0).
+    - Ein Stop oder Neustart von nftables.service oder mariadb.service
+      startet keine Unit mit Start PLATTFORM (keine Requires=-Kette).
 
 ================================================================================
 3a) BOOT-FIREWALL: EARLY-LOAD UND ORDERING/GATING-VERTRAG (F-001)
@@ -248,21 +326,34 @@ KERNPUNKT:
 5) SERVICE-RESTART (einzelner Dienst, aus B180)
 ================================================================================
 
-  RESTART-POLICY:
-    Alle Core-Dienste: Restart=on-failure (oder Restart=always)
-    mit StartLimitBurst + StartLimitIntervalSec zur
-    Restart-Loop-Verhinderung.
+  RESTART-POLICY je Art der Unit:
+    - Dauerhafte Dienste (Type=simple, notify, forking): Restart=
+      on-failure mit StartLimitBurst und StartLimitIntervalSec gegen
+      Restart-Schleifen; abweichend nennt der Owner Restart=always
+      (vpn-wg-controller, BASE-040).
+    - oneshot-Units (nftables, lo-service-ips, wg-quick@rtmgmt0,
+      awg-quick@awg0): kein automatischer Neustart; awg0 haengt am
+      Controller und an vpn-wg-failclosed (BASE-040_INDEX 5i).
+    - vpn-platform-start: Abschnitt 3, Phase 5.
     Der Neustart einer laufenden Unit nach einem Fehler ist KEIN Start
     durch die Dienstverwaltung im Sinn von BASE-000_010 SS-3 f: Die Unit
-    war von der Plattform gestartet. Hat der Einspielablauf sie
-    angehalten (dort Schritt 3), startet sie allein die Plattform.
+    war von der Plattform gestartet. Hat ein Ablauf sie angehalten
+    (Schritt 3 des Einspielablaufs, Wartung), startet sie allein die
+    Plattform. Hat eine Unit mit Start PLATTFORM ihr StartLimit erreicht
+    (failed), startet der Betreiber sie nur ueber den Start der Plattform
+    ("systemctl restart vpn-platform-start"), nie direkt; das gilt auch
+    fuer die Hinweise der Owner (etwa BASE-040_060 "Unit starten").
 
-  HEALTHCHECKS (B180):
-    "Prozess laeuft" reicht nicht. Healthcheck muss pruefen:
+  HEALTHCHECKS (B180): "Prozess laeuft" reicht nicht. Die Pruefungen
+    fuehrt vpn-platform-check aus (Zeitgeber alle 5 min, BASE-005_070
+    Abschnitt 4) und meldet ein Scheitern als Ereignis
+    PLATFORM_HEALTH_FAILED mit der Unit; die Alarmierung uebernimmt
+    MOD-007 (ANF-PF-10):
     - MariaDB: Socket + Query moeglich
-    - FreeRADIUS: DB-Verbindung intakt
+    - FreeRADIUS: laeuft und hat eine Verbindung zur Datenbank
     - OpenResty: SERVICE_WEB (.3) antwortet
     - Tunnel: Interfaces existieren + Config geladen
+    - SSH: SERVICE_SSH lauscht
 
   UEBERSCHREIBUNG: Immer via systemctl edit (Override in
   /etc/systemd/system/), NICHT via /lib/-Aenderung.
@@ -273,7 +364,14 @@ KERNPUNKT:
 
   AKTUELLE STRATEGIE: systemd-Default
 
-  systemd handled die Reihenfolge ueber Dependencies.
+  systemd handled die Reihenfolge ueber Dependencies (umgekehrte
+  Ordnung der After=-Beziehungen):
+    - Units mit Datenbank stoppen vor mariadb.service (After=, Abschnitt
+      1); der Controller stoppt vor awg0 (BASE-040_020 Abschnitt 6).
+    - Tunnel-Units stoppen vor nftables.service (Requires= und After=);
+      nftables stoppt ueber "vpn-fw-load stop", das zuerst die
+      Weiterleitung ausschaltet (BASE-050 Unit-Vertrag): Auch beim
+      Herunterfahren gibt es keine Weiterleitung ohne Regelwerk (PF-20).
   Sessions sterben wenn ihr Tunnel-Dienst stoppt.
   Kein Custom-Script, keine Grace-Semantik.
 
@@ -299,7 +397,9 @@ KERNPUNKT:
     → Alle Auth scheitert (Fail-Closed)
     → Bestehende Tunnel bleiben (Kernel-State intakt)
     → Laeufe → Best-Effort, enden ohne Wirkung
-    → systemd Restart=on-failure startet die DB neu
+    → systemd Restart=on-failure startet die DB neu; die Units mit
+      Datenbank laufen weiter und werden NICHT mit neu gestartet
+      (Abschnitt 1, Regel fuer Units mit Datenbank)
     → Nach Restart: Laeufe holen nach; der Abgleich stellt den Soll-
       Zustand her
 
@@ -347,5 +447,6 @@ KERNPUNKT:
       bestand (BASE-000_010 SS-5)
 
 ================================================================================
-KEINE OFFENEN INPUT-FRAGEN.
+OFFEN BEI NACHBARN: Angleichung der Boot-Folge in BASE-050 (ANF-PF-11),
+Signal des Zeitdienstes (ANF-PF-04), Alarmierung (ANF-PF-10).
 ================================================================================

@@ -20,9 +20,11 @@ HINWEIS:
 1) SERVICE-IPS (lo-basiert, SoT aus NETWORK_MODEL §4.1)
 ================================================================================
 
-  Alle Service-IPs leben auf lo, bereitgestellt durch
-  lo-service-ips.service (sysinit, vor allen Diensten; setzt auch die
-  Rueckfallrouten, Abschnitt 5).
+  Alle Service-IPs ausser SERVICE_GW_WG leben auf lo, bereitgestellt
+  durch lo-service-ips.service (sysinit, vor allen Diensten; setzt auch
+  die Rueckfallrouten, Abschnitt 5). SERVICE_GW_WG traegt awg0 selbst;
+  die Adresse entsteht und vergeht mit dem Interface (BASE-040
+  DEC-WT-12).
 
   IP v4       IP v6              Label   Dienst
   ─────────── ────────────────── ─────── ────────────────────────────────
@@ -45,34 +47,36 @@ HINWEIS:
   10.77.0.5   fd77:0:0:0::5     lo:ssh  SERVICE_SSH
                                          Port 27812 TCP (ADMIN-only, NICHT WAN,
                                          Custom-Port statt Standard-22)
-  10.77.0.6   fd77:0:0:0::6     lo:pma  SERVICE_PMA — phpMyAdmin via OpenResty
-                                         Port 80 TCP (ADMIN-only, kein TLS,
-                                         eigene IP fuer Kernel-Level ACL).
-                                         Auth: Quell-IP-Pruefung im Ordner-
-                                         Config. OK → PMA. Fail → 403
-                                         Forbidden (lokal, kein Redirect).
+  10.77.0.6   fd77:0:0:0::6     lo:pma  SERVICE_PMA — RESERVIERT, kein Dienst
+                                         (bis v1.1 phpMyAdmin; ruht seit
+                                         v1.2, Abschnitt 2 HINWEISE).
   10.77.0.7   —                  —       FREI (reserviert)
                                          War SERVICE_RADIUS, entfernt.
                                          FreeRADIUS laeuft auf localhost.
   10.77.0.10  fd77:0:0:0::10    lo:gw   SERVICE_GW_PPP
                                          PPP Gateway-Anchor (kein Port/Dienst)
-  10.77.0.11  fd77:0:0:0::11    lo:gwg  SERVICE_GW_WG
+  10.77.0.11  fd77:0:0:0::11    awg0    SERVICE_GW_WG
                                          WireGuard-Anchor (kein Port/Dienst;
-                                         BASE-040 DEC-WT-12). Clients erhalten
-                                         ihn nicht als Gateway.
+                                         auf awg0, nicht auf lo; BASE-040
+                                         DEC-WT-12). Clients erhalten ihn
+                                         nicht als Gateway.
 
   ANCHOR-TYPEN (Klarstellung):
   Nicht alle Service-Anchors sind Bind-Adressen. Zwei Typen:
     BIND-ANCHOR: Dienst bindet tatsaechlich auf diese IP.
       .1 (AdGuardHome), .2 (Unbound), .3 (OpenResty), .4 (NTP),
-      .5 (SSH), .6 (PMA)
-    NON-BIND-ANCHOR: IP existiert auf lo, aber kein Dienst bindet hier.
-      .10 (PPP Gateway), .11 (WireGuard) - reine Netz-Anchors
+      .5 (SSH)
+    NON-BIND-ANCHOR: IP existiert, aber kein Dienst bindet hier.
+      .10 (PPP Gateway, auf lo), .11 (WireGuard, auf awg0) - reine
+      Netz-Anchors
+    RESERVIERT: .6 (auf lo, ohne Dienst), .7 (frei).
 
-  WARTBARKEITS-PRINZIP: Jeder Dienst bindet auf seine eigene
-  Service-IP (nicht auf localhost), damit Logs sofort zeigen
-  welcher Dienst beteiligt ist. Bei localhost waeren tausend
-  Eintraege nicht unterscheidbar.
+  WARTBARKEITS-PRINZIP: Ein Dienst, den Clients im Tunnel erreichen,
+  bindet auf seine eigene Service-IP (nicht auf localhost), damit Logs
+  sofort zeigen welcher Dienst beteiligt ist. AUSNAHMEN mit Grund:
+  Dienste nur fuer den Server selbst binden an localhost bzw. einen
+  Socket (MariaDB, FreeRADIUS, CLI von accel-ppp, unten), die Dienste
+  der Klasse WAN an das WAN-Interface.
 
   NICHT ALS SERVICE-ANCHOR:
   - MariaDB: Bind auf localhost (127.0.0.1:3306) + Unix-Socket
@@ -81,6 +85,10 @@ HINWEIS:
     sind lokal: FreeRADIUS, PHP-FPM, VPN-Tooling).
   - FreeRADIUS: Bind auf localhost (127.0.0.1:1812/1813).
     Kein Service-Anchor im 10.77.0.x Netz.
+  - CLI von accel-ppp: 127.0.0.1:2001 TCP (BASE-030_010 Abschnitt
+    [cli]), geschuetzt durch ihr Kennwort (BASE-005_060 B-5); jeder
+    lokale Prozess erreicht den Port. Ob er bleibt oder auf einen
+    Socket wechselt, entscheidet BASE-030 (ANF-PF-02 c).
 
   VERWALTUNGSNETZ DES NOTZUGANGS (kein Service-Anchor, nicht auf lo):
     mgmt_net_v4  10.77.1.0/29 auf rtmgmt0 (BASE-050 DEC-FW-16): Server
@@ -108,14 +116,15 @@ HINWEIS:
   NTP                123         UDP      SERVICE_NTP (.4)   ALLE
   SSH                27812       TCP      SERVICE_SSH (.5)   ADMIN_VERWALTUNG
                                                              (+ mgmt_net)
-  phpMyAdmin         80          TCP      SERVICE_PMA (.6)   ADMIN_VERWALTUNG
   FreeRADIUS         1812, 1813  UDP      localhost          SERVER_INTERN
   MariaDB            3306        TCP      localhost/socket   SERVER_INTERN
+  accel-ppp CLI      2001        TCP      localhost          SERVER_INTERN
   strongSwan         500, 4500   UDP      WAN (ens18)        WAN (L2TP_IPSEC)
   accel-ppp (L2TP)   1701        UDP      via XFRM/IPsec     WAN, nur via
-                                                             IPsec
-  AmneziaWG          49392       UDP      WAN (ens18)        WAN (WIREGUARD)
-                     (Vorein-
+                                                             IPsec (Bedingung
+                                                             IPSEC)
+  AmneziaWG          49392       UDP      WAN (ens18),       WAN (WIREGUARD)
+                     (Vorein-             IPv4 und IPv6
                      stellung)
   Notzugang rtmgmt0  MGMT_PORT   UDP      WAN (ens18)        WAN (nur
                                                              Notzugang)
@@ -141,11 +150,15 @@ HINWEIS:
     SERVICE_SSH, erlaubt nur Schluessel (kein Kennwort) und nimmt nur
     Quellen aus dem ADMIN-Pool und aus mgmt_net an (BASE-050 ANF-FW-01
     e; Konfiguration BASE-005_040 Abschnitt 1).
-  - phpMyAdmin laeuft ueber Port 80 (kein TLS, keine selbst-
-    signierten Zertifikate). Auth: Quell-IP-Pruefung im
-    Ordner-Config (IP OK → PMA, IP Fail → 403 Forbidden).
-    Zusaetzlich Kernel-Level ACL: nftables erlaubt Zugriff
-    auf SERVICE_PMA (.6) NUR aus ADMIN-Pool.
+  - phpMyAdmin (bis v1.1 auf SERVICE_PMA, Port 80) ist NICHT
+    installiert (Entscheidung des Hauptarchitekten, v1.2): Ein
+    Werkzeug mit Zugang zur Datenbank braucht ein Konto der Kontoliste
+    (BASE-000_010 Abschnitt 2.7) und eine eigene Anmeldung; beides gibt
+    es nicht, und eine Pruefung allein der Quelladresse reicht fuer eine
+    Datenbank mit Geheimnisspalten nicht. Die Adresse .6 bleibt
+    reserviert; die Regel der Firewall fuer .6 ist ohne Dienst
+    wirkungslos (ANF-PF-11). Soll es ein solches Werkzeug geben,
+    entscheidet der Betreiber, und BASE-000 legt das Konto fest.
   - Am WAN lauschen nur die Ports der Klasse WAN; was sonst an der
     WAN-Adresse oder an allen Adressen lauscht, meldet vpn-fw-check
     (BASE-050_070 Abschnitt 4, LISTENER-ABGLEICH).
@@ -187,13 +200,28 @@ HINWEIS:
   Text, sondern aus einer Datei, die aus ihr erzeugt und mit dem
   Konzept ausgeliefert wird (BASE-050 ANF-FW-01 a):
     /usr/local/share/retrotunnel/platform/registry.json  (root:root 0644)
-  Inhalt: Name des WAN-Interfaces; je Dienst Name, Adresse v4 und v6,
-  Protokoll, Port und Klasse (Abschnitt 2); die Service-IPs und
-  Anchors (Abschnitt 1); die Rueckfallrouten (Abschnitt 5). Nicht
-  enthalten: wg_listen_port und MGMT_PORT - sie stammen aus ihrer
-  eigenen Quelle (Setting bzw. Datei des Notzugangs).
+    /usr/local/share/retrotunnel/platform/registry.sha256
+  SCHEMA (JSON, Feld "format": 1):
+    wan_interface        Name (ens18)
+    dienste[]            name, proto (udp|tcp), port (Zahl oder
+                         "SETTING:wg_listen_port" bzw. "DATEI:MGMT_PORT"),
+                         klasse (ALLE|ADMIN_VERWALTUNG|SERVER_INTERN|WAN),
+                         bind (SERVICE_<NAME>|localhost|socket|wan|xfrm),
+                         familie (v4|v6|v4v6), bedingung (leer oder
+                         IPSEC: nur mit IPsec-Kontext, Port 1701)
+    anker[]              name, v4, v6, ort (lo|awg0), art (BIND|NON_BIND|
+                         RESERVIERT)
+    rueckfallrouten[]    Praefixe (Abschnitt 5)
+  ADRESSREGEL: Bei bind = SERVICE_<NAME> ergeben sich die Adressen aus
+  anker[]; bei localhost 127.0.0.1 und ::1; bei wan die Adressen des
+  WAN-Interfaces; bei xfrm keine eigene (nur im IPsec-Kontext).
+  Ein Leser prueft vor dem Gebrauch die Pruefsumme; fehlt die Datei
+  oder stimmt die Summe nicht, verwendet er sie nicht und meldet es
+  (die Firewall bleibt bei ihrem geladenen Regelwerk; ANF-PF-11).
   Weicht die Datei vom Text dieser Registry ab, gilt der Text; die
-  Abweichung ist ein Fehler der Auslieferung (T-PF-01).
+  Abweichung ist ein Fehler der Auslieferung. vpn-platform-check
+  vergleicht die offenen Ports (ss -tulnp) mit der Datei und meldet
+  jede Abweichung (T-PF-01).
 
 ================================================================================
 OFFENE PUNKTE: keine. [Bis v1.0 stand hier der AmneziaWG-Port als

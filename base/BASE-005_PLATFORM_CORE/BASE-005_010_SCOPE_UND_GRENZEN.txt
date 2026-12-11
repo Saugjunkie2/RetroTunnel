@@ -74,7 +74,13 @@ Wenn auch nur einer dieser 4 Punkte NICHT erfuellt ist:
      Start der Plattform, Einrichtung, Einspielablauf, PRUEFEN und -
      bis es MOD-008 gibt - die Sicherung. Die Regeln dafuer stehen in
      BASE-000 (Abschnitte 2.6, 2.7, SS-3, SS-4, SS-7); hier stehen
-     Werkzeuge, Units, Pfade und Reihenfolge (BASE-000 ANF-SQL-02).
+     Werkzeuge, Units, Pfade und Reihenfolge (BASE-000 ANF-SQL-02;
+     Zuordnung Abschnitt 7).
+
+  I) Pflege der Installation und Kapazitaet
+     Paketpflege und Wartung (BASE-000_010 Abschnitt 2.7 weist sie der
+     Plattform zu) und die Grenzen fuer 1.000 Verbindungen
+     (BASE-005_020 Abschnitte 7 und 8).
 
 ================================================================================
 3) WAS GEHOERT NICHT HINEIN
@@ -137,5 +143,195 @@ Wenn du ueberlegst ob ein Thema in BASE-005 gehoert, frage:
   Nur-ein-Dienst -> gehoert in dessen Fach-Base.
   Mehrere-Dienste + Drift-Risiko -> BASE-005 pruefen gegen die
   4-Punkte-Regel in §1.
+
+================================================================================
+6) OWNER-GRENZEN (REVIEW_STANDARD Abschnitt 9, PATTERN-01)
+================================================================================
+
+  6.1 BASE-005 OWNT
+    - die Registries: Endpunkte und Ports (_030), Pfade, Werkzeuge und
+      Lock-Dateien (_040), Benutzer, Gruppen und Haertung (_050),
+      Geheimnis-Inventar (_060), Units (_070);
+    - Start, Abhaengigkeiten, Bereitschaft und Herunterfahren (_080),
+      den Start der Plattform (vpn-platform-start) und das Anhalten
+      (vpn-platform-stop);
+    - den Server-Betrieb von MariaDB (mariadb.service, Einstellungen,
+      Pflege der Installation; _020) - nicht den Inhalt der Datenbank;
+    - die Ausfuehrung der Ablaeufe von BASE-000 (Abschnitt 7), die
+      Aufzeichnung der root-Schritte, die Sicherung bis MOD-008, die CEK
+      und die Schluessel der Sicherung (_060);
+    - die Obergrenzen der Logs, des Spools und der Sicherungen, das
+      Platzbudget und die Kapazitaetswerte (_040, _020).
+  6.2 BASE-005 OWNT NICHT
+    - Regeln, Rechte und Inhalt der Datenbank (BASE-000), Tabellen der
+      Fachmodule; Fachlogik der Dienste (BASE-010 bis BASE-110, MOD-*);
+    - Inhalt des Regelwerks der Firewall (BASE-050), der Tunnel-
+      Konfiguration (BASE-030, BASE-040), der Spool-Regeln an ihrer
+      Grenze (BASE-070, BASE-040);
+    - Alarmierung und Aufbewahrung der Logs (MOD-007), Orchestrierung
+      der Sicherung nach MOD-008, Zeitbasis und DNS (BASE-060), den
+      privilegierten Auftragsweg (BASE-110).
+  6.3 GRENZREGELN
+    G-1  Ein Fachmodul definiert Pfad, Port, Benutzer oder Unit nicht
+         neu, sondern beantragt sie hier (ANTI-2).
+    G-2  Was eine Unit an der Datenbank tun darf, entscheidet BASE-000;
+         wann sie laufen darf, entscheidet BASE-005 (Start PLATTFORM).
+    G-3  Eine Anforderung an BASE-005 wird hier unter ihrer Kennung
+         beantwortet (Abschnitt 8); eine Anforderung von BASE-005 steht
+         im INDEX Abschnitt 7 als ANF-PF-nn.
+  6.4 LESE- UND SCHREIBGRENZEN
+    DATENBANK: Die Werkzeuge der Plattform melden sich nur mit den
+      Konten an, die BASE-000 ihnen gibt: root ueber den Socket allein
+      fuer die Schritte a bis h (BASE-000_010 Abschnitt 2.7),
+      system_schema im Einspielablauf, system_backup fuer die
+      Sicherung, system_cek fuer die CEK (ANF-PF-08). vpn-platform-
+      check meldet sich nicht an.
+    DATEISYSTEM: Schreibbar sind fuer jede Unit allein die Pfade, die
+      _040 ihr zuweist (H-2); die Plattform schreibt unter
+      /etc/retrotunnel/{db,cek,backup}/, /var/lib/retrotunnel/{platform,
+      backup}/ und /run/retrotunnel/platform/, sonst nur die
+      Konfiguration, die _040 als Owner BASE-005 fuehrt.
+
+================================================================================
+7) ABLAEUFE AN DER DATENBANK (Zuordnung; Regeln BASE-000)
+================================================================================
+
+  Je Ablauf: Werkzeug und Aufruf, Ausloeser, Sperre (BASE-000_010 SS-3
+  a) mit Wartezeit, Entscheidung des Betreibers. Alle Werkzeuge laufen
+  als root, schreiben jeden Schritt von root in die Aufzeichnung (unten)
+  und melden ihr Ergebnis im Journal und als Exit-Code.
+
+  ROOT a Einrichtung; Angleichen der Rechte von system_schema
+         vpn-db-setup --einrichten | --angleichen. Hand; das Angleichen
+         ruft vpn-schema-apply vor jedem Ablauf, dessen Fassung von der
+         zuletzt gesetzten abweicht. Sperre, Wartezeit 120 s.
+  ROOT b system_schema ent- und sperren
+         in vpn-schema-apply (Schritte 1, 2 und Ende) und im Start der
+         Plattform (S-2). Unter der Sperre des Ablaufs.
+  ROOT c PRUEFEN
+         vpn-schema-check. Zeitgeber (mindestens taeglich), Start der
+         Plattform (S-3), Einspielablauf (Schritte 4, 7), Ruecknahme,
+         vor jeder planmaessigen Sicherung. Planmaessig ohne zu warten
+         (Wiederholung alle 5 min, BASE-005_070 Abschnitt 4).
+  ROOT d Rechte entziehen in Wiederherstellung und Neuanlage
+         in vpn-schema-apply (SS-7 W3; SS-4). Unter der Sperre.
+  ROOT e Ruecknahme einer Drift
+         vpn-schema-apply --ruecknahme --bestaetigt-von <Name> --grund
+         <Text>. Hand. Sperre, Wartezeit 120 s. Entscheidung: Pflicht.
+  ROOT f Angleichen der Konten
+         in vpn-schema-apply (vor und nach Schritt 6). Unter der Sperre.
+  ROOT g Beenden von Verbindungen
+         in vpn-schema-apply (Schritt 3, Ruecknahme) und vpn-db-setup
+         (nach dem Erneuern); einen haengenden Halter der Sperre beendet
+         vpn-db-setup --halter-beenden <Verbindung> --bestaetigt-von
+         <Name> --grund <Text> (Entscheidung: Pflicht).
+  ROOT h Erneuern von Zugangsdaten
+         vpn-db-setup --erneuern <Konto>; ohne die Sperre nur mit
+         --ohne-sperre --bestaetigt-von <Name> --grund <Text>
+         (BASE-000_010 ROOT h). Sperre, Wartezeit 120 s. Danach startet
+         es die Dienste mit "vpn-platform-start --unter-sperre".
+  SS-3   Einspielablauf
+         vpn-schema-apply --einspielen <Fassung>. Hand (nach einer
+         Auslieferung). Sperre, Wartezeit 120 s. Schritt 3 haelt die
+         Dienste mit vpn-platform-stop an, Schritt 8 startet sie mit
+         vpn-platform-start --unter-sperre. Entscheidung, wo BASE-000 sie
+         verlangt (Fortsetzen nach einer Sicherung ohne Marke, die nicht
+         vollstaendig ist): --bestaetigt-von <Name> --grund <Text>.
+  SS-4   Neuanlage, Zuruecksetzen; SS-7 Wiederherstellung
+         vpn-schema-apply --neuanlage | --zuruecksetzen <Sicherung> |
+         --wiederherstellen <Sicherung>, je mit --bestaetigt-von und
+         --grund (die Wahl der Sicherung, W1, ist die Entscheidung).
+         Hand. Sperre, Wartezeit 120 s.
+  §2.6   Sicherung
+         vpn-db-backup. Zeitgeber (6 h) und Schritt 5 des Ablaufs.
+         Planmaessig ohne zu warten (Wiederholung alle 5 min).
+  SS-3 f Start der Plattform
+         vpn-platform-start --boot (Unit) bzw. --unter-sperre (Aufruf aus
+         einem Ablauf, der die Sperre haelt). Boot: Wartezeit 600 s, dann
+         Wiederholung alle 30 s (BASE-005_080 Abschnitt 3).
+  §2.7   Pflege der Installation
+         Wartung (BASE-005_020 Abschnitt 7). Hand. Keine Sperre;
+         vpn-platform-stop vorher, der Start der Plattform nachher.
+  Die Werte der Wartezeiten sind Werte der Plattform (BASE-000_010 SS-3
+  a laesst sie ihr); ein Ablauf, der die Wartezeit ueberschreitet, endet
+  ohne Aenderung mit Meldung. Ein zweiter Ablauf waehrend eines laufenden
+  scheitert an der Sperre.
+  ENTSCHEIDUNG DES BETREIBERS: Sie steht als --bestaetigt-von <Name> und
+  --grund <Text> im Aufruf; ohne beide beginnt der Ablauf nicht, wo
+  BASE-000 die Entscheidung verlangt. Beides geht in die Aufzeichnung.
+
+  AUFZEICHNUNG DER ROOT-SCHRITTE (BASE-000_010 Abschnitt 2.7):
+    Datei /var/lib/retrotunnel/platform/root-journal (root 0600; Ordner
+    0700), JSON Lines - je Zeile ein Eintrag mit den Feldern zeit (UTC,
+    ISO 8601), schritt (a bis h bzw. Ablauf und Schritt), anlass,
+    fassung (bei a die gesetzte ZG-5-Fassung), konto (Name und Host, beim
+    Anlegen und Entfernen), entscheidung (Name, Grund) und ergebnis
+    (BEGONNEN, ERFOLG, FEHLER, ABGEBROCHEN, NACHGETRAGEN).
+    DAUERHAFT VOR DER ANWEISUNG: Der Eintrag BEGONNEN wird angehaengt und
+    mit fsync geschrieben, bevor die Anweisung an die Datenbank geht;
+    scheitert das Schreiben, unterbleibt die Anweisung. Das Ergebnis
+    folgt als eigener Eintrag. Einen BEGONNEN ohne Ergebnis traegt der
+    naechste Schritt von root als NACHGETRAGEN nach, wie der Zustand des
+    Kontos ihn zeigt.
+    SCHUTZ UND WACHSTUM: nur anhaengen (Datei-Attribut append-only, wo das
+    Dateisystem es traegt); nie gekuerzt, nie rotiert (wenige Eintraege
+    je Ablauf); nicht im Datei-Archiv, und keine Wiederherstellung
+    beruehrt sie (BASE-005_060 Abschnitt 3).
+
+================================================================================
+8) ANTWORTEN AUF ANFORDERUNGEN ANDERER MODULE
+================================================================================
+
+  ERFUELLT heisst: Fundstelle in BASE-005; WEITERGEGEBEN: an den Owner,
+  mit Kennung; OFFEN: noch nicht erfuellt.
+  ANF-SQL-02 (BASE-000)
+    a ERFUELLT: Inventar _060 Abschnitt 1 D; Aufzeichnung Abschnitt 7;
+      Beschreibung und Migrationen _040 Abschnitt 2 und 5; Konten und
+      root: Abschnitt 7.
+    b ERFUELLT: Start der Plattform _080 Abschnitt 3; Einspielablauf
+      und planmaessiges PRUEFEN Abschnitt 7, _070 Abschnitt 4.
+    c ERFUELLT: _020 Abschnitt 5.
+    d ERFUELLT: SCHEMA_MISMATCH, _080 Abschnitt 3 S-5 und ERGEBNISSE.
+    e ERFUELLT: CEK _060 Abschnitt 6.
+    f ERFUELLT: Server-Protokolle aus, _020 Abschnitt 5.
+    g ERFUELLT: Sicherung _060 Abschnitt 3; Uebernahme durch MOD-008
+      WEITERGEGEBEN (ANF-PF-07).
+    h ERFUELLT: T-PF-20 (a) prueft die Laufzeit nach BASE-070 statt
+      einer Zeile in vpn_sessions (_095).
+  ANF-WT-05 (BASE-040) ERFUELLT: Rueckfallrouten _030 Abschnitt 5.
+  ANF-WT-18 (BASE-040) ERFUELLT: Port _030 Abschnitt 2; SERVICE_GW_WG
+    auf awg0 _030 Abschnitt 1; Pfade _040; Units _070; Secrets _060 B.
+  ANF-FW-01 (BASE-050)
+    a ERFUELLT: registry.json _030 Abschnitt 6.
+    b ERFUELLT mit ausgewiesener Abweichung: _080 Abschnitt 3 (Start
+      der Dienste mit Datenbank durch die Plattform); Angleichung von
+      BASE-050 WEITERGEGEBEN (ANF-PF-11).
+    c ERFUELLT: Rueckfallrouten _030 Abschnitt 5.
+    d ERFUELLT: Units, Werkzeuge, Pfade, sysctl-Datei (_070, _040).
+    e ERFUELLT: mgmt_net und Port des Notzugangs _030; sshd _030
+      Abschnitt 2, _040 Abschnitt 1.
+    f ERFUELLT: IPv6 am WAN _020 Abschnitt 4.
+    g ERFUELLT: keine weiteren Firewall-Werkzeuge _020 Abschnitt 6.
+    h ERFUELLT: Konsolenkonto _050 Abschnitt 1, _060 A-4.
+  ANF-SC-14 (BASE-070, an BASE-060 und BASE-005)
+    a ERFUELLT: Datenbankzeit gleich Systemzeit, tzdata (_020).
+    b WEITERGEGEBEN (ANF-PF-04).
+    c ERFUELLT mit ausgewiesener Abweichung: _080 Abschnitt 3 S-0.
+    d WEITERGEGEBEN (ANF-PF-04).
+  ANF-SC-15 (BASE-070) ERFUELLT: Units _070; Werkzeuge und Pfade _040;
+    Gruppe des Sockets _050; Spool-Grenzen _040 Abschnitt 6; Kennwort
+    der CLI _060 B-5.
+  ANF-PA-03 b (BASE-080) ERFUELLT: keine sudo-Regel, _050 Abschnitt 2.
+  ANF-PA-13 (BASE-080) ERFUELLT: Units _070; Werkzeuge und Pfade _040;
+    Systembenutzer _050; Startfolge _080 S-4; Lock-Dateien _040
+    Abschnitt 4; Raster _070 Abschnitt 4. Verzeichnis des Bewerters
+    WEITERGEGEBEN (ANF-PF-12).
+  ANF-ST-06 (BASE-090) ERFUELLT: Pfade und Units _040, _070;
+    Obergrenzen _040 Abschnitt 6; vpn_boot_janitor_delay_seconds und
+    Notwert _070 Abschnitt 3; Streuung fest _070 Abschnitt 4.
+  ANF-PO-10 (BASE-100) ERFUELLT: Werkzeuge, Pfade, Units _040, _070.
+  ANF-PL-12 (MOD-010) ERFUELLT: Werkzeuge, Units, Pfade _040, _070;
+    Systembenutzer _050; Leser des Pruefwert-Schluessels WEITERGEGEBEN
+    (ANF-PF-09).
 
 ================================================================================

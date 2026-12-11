@@ -49,7 +49,8 @@ ZWECK:
 
   EIGENE SYSTEMBENUTZER (Namensregel): rt-<aufgabe>; angelegt als
   Systembenutzer mit gleichnamiger Gruppe, Shell /usr/sbin/nologin, ohne
-  Kennwort, Home /nonexistent. Neue legt nur diese Datei fest; ein Modul
+  Kennwort, Home /nonexistent, ueber /etc/sysusers.d/retrotunnel.conf
+  (BASE-005_040 Abschnitt 1). Neue legt nur diese Datei fest; ein Modul
   beantragt sie (wie ANF-PA-13, ANF-PL-12).
 
   GRUPPEN:
@@ -59,16 +60,21 @@ ZWECK:
                      MOD-010_070 Abschnitt 5)
     freerad          Gruppe des AAA-Dienstes; darf den Socket
                      /run/retrotunnel/session/check.sock benutzen
-                     (BASE-070_070 Abschnitt 2, ANF-SC-15)
+                     (BASE-070_070 Abschnitt 2, ANF-SC-15); der Benutzer
+                     freerad schreibt den L2TP-Puffer /var/lib/
+                     vpn-accounting/l2tp-acct-buffer/ (ANF-PF-01 d)
 
   LOKALES KONSOLENKONTO (Ebene 4 der Wiederherstellung, BASE-050_040
   Abschnitt 6.7; ANF-FW-01 h):
     rt-console       Mensch, nicht Dienst. Anmeldung NUR an der Konsole
-                     des Hosters (getty), nie ueber SSH (sshd nimmt das
-                     Konto nicht an). Kennwort lang und zufaellig,
-                     getrennt verwahrt (BASE-005_060 Abschnitt 1 A);
-                     darf root werden (sudo mit Kennwort). Jede Anmeldung
-                     ist ein meldepflichtiges Ereignis (Journal; MOD-007).
+                     des Hosters (getty), nie ueber SSH (DenyUsers
+                     rt-console in /etc/ssh/sshd_config.d/
+                     60-retrotunnel.conf). Kennwort lang und zufaellig;
+                     am Server nur der Hash, der Klartext offline beim
+                     Betreiber (BASE-005_060 A-4). Darf root werden (sudo
+                     mit Kennwort, /etc/sudoers.d/60-retrotunnel). Jede
+                     Anmeldung ist ein meldepflichtiges Ereignis (Journal;
+                     Alarmierung MOD-007, ANF-PF-10).
 
 ================================================================================
 2) PRIVILEGE SEPARATION (aus B167 + B285)
@@ -97,15 +103,16 @@ ZWECK:
 
   Pfad                                      Owner:Group        Mode
   ----------------------------------------- ------------------ ----
-  /etc/freeradius/clients.conf              freerad:freerad    0640
+  /etc/freeradius/3.0/clients.conf          wie das Paket (Rechte nennt
+                                            BASE-020, ANF-PF-01 c)
   /etc/amnezia/amneziawg/awg0.key           root:root          0600
   /etc/amnezia/amneziawg/awg0.conf          root:root          0600
     (gerendert, ohne Peers und ohne Secret; BASE-040 DEC-WT-03)
   /etc/wireguard/rtmgmt0.conf               root:root          0600
   /etc/swanctl/swanctl.conf                 root:root          0600
   /etc/accel-ppp.conf                       root:root          0600
-    (enthaelt das Kennwort der Verwaltungsschnittstelle, BASE-005_060
-     Abschnitt 1 B)
+    (enthaelt das Kennwort der CLI und das RADIUS Shared Secret,
+     BASE-005_060 B-5 und C-1)
   /etc/mysql/debian.cnf                     root:root          0600
   /etc/retrotunnel/db/system_schema.cnf     root:root          0600
   /etc/retrotunnel/db/system_backup.cnf     root:root          0600
@@ -113,7 +120,10 @@ ZWECK:
   /etc/retrotunnel/cek/ (Ordner 0700)       root:root          0600
   /etc/retrotunnel/backup/ (Ordner 0700)    root:root          0600
   /etc/retrotunnel/plan/code-check.key      root:root          0600
-  /var/lib/retrotunnel/platform/root-journal root:root         0600
+  /etc/sudoers.d/60-retrotunnel             root:root          0440
+  /var/lib/retrotunnel/platform/ (0700):    root:root          0600
+    root-journal, soll/<fassung>/
+  /var/lib/vpn-accounting/l2tp-acct-buffer/ freerad:freerad    0700
   /var/lib/retrotunnel/backup/ (Ordner 0700) root:root         0600
   /var/lib/retrotunnel/wg-profiles/ (0700)  root:root          0600
   SSH Host Keys (/etc/ssh/ssh_host_*_key)   root:root          0600
@@ -127,7 +137,8 @@ ZWECK:
 
   VERBOTEN:
     - FreeRADIUS (freerad) hat KEINEN Zugriff auf /etc/amnezia/amneziawg/,
-      /etc/swanctl/, /etc/retrotunnel/ (ausser seinem Socket unter /run)
+      /etc/swanctl/, /etc/retrotunnel/ (ausser seinem Socket unter /run);
+      schreiben darf er allein in seinen Puffer (l2tp-acct-buffer/)
     - OpenResty/PHP-FPM (www-data) hat KEINEN Zugriff auf
       /etc/freeradius/, /etc/amnezia/amneziawg/, /etc/swanctl/,
       /etc/retrotunnel/db/ (ausser der Datei seines Zugangs, falls sie
@@ -157,6 +168,37 @@ ZWECK:
     H-5  Ein Zeitlimit je Lauf (RuntimeMaxSec bzw. TimeoutStartSec) nach
          den Werten des Owners (etwa BASE-080_070 Regel UP-5).
   Abweichungen nennt der Owner mit Grund; ohne Nennung gilt H-1 bis H-5.
+  DATENBANK: Jede Unit mit Datenbank verbindet sich ueber den Socket
+  /run/mysqld/mysqld.sock (AF_UNIX, passt zu H-4); TCP 127.0.0.1:3306
+  (BASE-005_030) benutzt keine Unit von RetroTunnel.
+  Die Owner nennen ihre Abweichungen in ihrem Plattform-Contract
+  (Punkt i, BASE-005_000 Abschnitt 5; ANF-PF-05 an alle Owner).
+
+  UNITS DER PLATTFORM (Owner BASE-005; Abweichungen mit Grund):
+    lo-service-ips      CAP_NET_ADMIN; keine IP-Verbindung; Zeitlimit
+                        30 s.
+    vpn-platform-start  root; schreibbar /run/retrotunnel/platform/;
+                        AF_UNIX (Socket der Datenbank, systemd);
+                        KEIN Zeitlimit (H-5 entfaellt: S-0 wartet auf
+                        die Zeit, BASE-005_080 Abschnitt 3).
+    vpn-platform-stop   root; schreibbar /run/retrotunnel/platform/;
+                        Zeitlimit 5 min.
+    vpn-schema-apply    root; schreibbar /var/lib/retrotunnel/platform/,
+    vpn-db-setup        /var/lib/retrotunnel/backup/, /etc/retrotunnel/
+                        db/ und die Dateien von D-3, D-4 (BASE-005_060);
+                        Zeitlimit 4 h (Wiederherstellung).
+    vpn-schema-check    root; schreibbar /run/retrotunnel/platform/;
+                        Zeitlimit 15 min.
+    vpn-db-backup       root; schreibbar /var/lib/retrotunnel/backup/;
+                        Zeitlimit 2 h.
+    vpn-platform-check  root; schreibbar /run/retrotunnel/platform/ und
+                        /var/log/ (Loeschen rotierter Dateien, BASE-005_040
+                        Abschnitt 6); Zeitlimit 5 min.
+    vpn-cek             root; schreibbar /etc/retrotunnel/cek/,
+                        /var/lib/retrotunnel/backup/cek/ und die Profile
+                        (BASE-040_040); Zeitlimit 4 h.
+    mariadb, ssh        Haertung des Pakets; Grenzen nach BASE-005_020
+                        Abschnitt 8.
 
 ================================================================================
 6) DB-USER ZUORDNUNG (Referenz auf BASE-000)
@@ -173,6 +215,7 @@ ZWECK:
                                              Abschnitt 4)
   vpn-plan-run              rt-plan-run      system (MOD-010_070)
   Sicherung                 root             system_backup
+  vpn-cek (Rotation)        root             system_cek (ANF-PF-08)
   Einspielablauf            root             system_schema (gesperrt
                                              ausserhalb des Ablaufs)
   Plattform-Schritte an der root (Socket)    root (BASE-000_010

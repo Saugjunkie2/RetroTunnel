@@ -25,12 +25,28 @@ ZWECK:
                       Boot) oder PLATTFORM (allein vpn-platform-start
                       startet sie; BASE-005_080 Abschnitt 3)
 
+  FORM: Jede Tabelle der Abschnitte 2 bis 4 hat die Spalten Unit,
+  Owner, User, Kritisch und Start in dieser Reihenfolge; die Rolle steht
+  in der Zeile darunter in Klammern, der Typ folgt aus dem Abschnitt
+  (Abschnitt 4: job, die Zeile nennt Lauf und Zeitgeber gemeinsam).
+
+  GELTUNGSBEREICH: Das Inventar fuehrt jede Unit von RetroTunnel und
+  jeden Dienst aus den Paketen, die BASE-005_020 Abschnitt 6 als
+  Pflicht nennt. Die Units des Betriebssystems (etwa journald, dbus,
+  logind, getty, die Zeitgeber von apt und fstrim, unattended-upgrades)
+  stehen nicht darin; sie oeffnen keinen Port nach aussen. Eine laufende
+  Unit, die weder hier steht noch zum Betriebssystem gehoert, oder eine
+  Unit, die einen nicht registrierten Port oeffnet, meldet
+  vpn-platform-check (PF-16).
+
   START PLATTFORM: Jede Unit, die eine Verbindung zur Datenbank haelt,
   und jeder Zeitgeber eines Laufs mit Datenbank startet allein die
   Plattform - beim Start, in Schritt 8 des Einspielablaufs, nach der
   Ruecknahme von Hand und nach dem Erneuern von Zugangsdaten - nie die
   Dienstverwaltung von sich aus (BASE-000_010 SS-3 f START DER
-  PLATTFORM; ANF-SQL-02 b). Solche Units haben kein WantedBy=.
+  PLATTFORM; ANF-SQL-02 b). Solche Units sind deaktiviert (kein
+  WantedBy=) und tragen kein Requires= auf mariadb.service
+  (BASE-005_080 Abschnitt 1).
 
 ================================================================================
 2) KERN-DIENSTE (dauerhaft)
@@ -55,7 +71,8 @@ ZWECK:
     (AmneziaWG-Fork: awg-quick statt wg-quick, eigenes Kernel-Modul
      amneziawg via DKMS; startet ohne Peers)
   vpn-wg-controller.service   BASE-040  root         Bedingt   PLATTFORM
-    (WG-Session-Controller; Type=notify, Watchdog; OnFailure=
+    (WG-Session-Controller mit der Pruefung der Datenbank,
+     BASE-040_060 Abschnitt 2; Type=notify, Watchdog; OnFailure=
      vpn-wg-failclosed.service; BASE-040_020 Abschnitt 6)
   vpn-sessiond.service        BASE-070  root         Nein      PLATTFORM
     (Sitzungsdienst und Socket fuer den AAA-Dienst; die Tunnel haengen
@@ -67,7 +84,7 @@ ZWECK:
     (bedient SERVICE_NTP und setzt das Signal "Zeit synchronisiert",
      auf das der Start der Plattform wartet (BASE-005_080 Abschnitt 3
      S-0) und das BASE-070 liest (ANF-SC-14); Software und Unit legt
-     BASE-060 fest)
+     BASE-060 fest, ANF-PF-04)
   openresty.service           BASE-110  root         Ja        SYSTEMD
     (Worker: www-data; Panel)
   php-fpm.service             BASE-110  www-data     Ja        PLATTFORM
@@ -79,31 +96,26 @@ ZWECK:
 3) HELPER-DIENSTE (einmalig oder on-demand)
 ================================================================================
 
-  Unit                           Owner     User  Start      Rolle
-  ------------------------------ --------- ----- ---------- --------------------
-  lo-service-ips.service         BASE-005  root  SYSTEMD    Service-IPs auf lo
-                                                 (sysinit)  und Rueckfallrouten
-                                                            (oneshot, vor allen
-                                                            Diensten)
-  vpn-platform-start.service     BASE-005  root  SYSTEMD    Start der Plattform:
-                                                            Zeit, Sperre,
-                                                            PRUEFEN,
-                                                            Start der Units mit
-                                                            Start PLATTFORM
-                                                            (BASE-005_080
-                                                            Abschnitt 3)
-  vpn-schema-apply.service       BASE-005  root  von Hand   Einspielablauf,
-                                                            Wiederherstellung,
-                                                            Neuanlage,
-                                                            Ruecknahme
-                                                            (BASE-000_010 SS-3,
-                                                            SS-4, SS-7)
-  boot-reconcile.service         BASE-080  root  PLATTFORM  Startabgleich
-                                                            (vpn-policy-apply
-                                                            --reconcile-all)
-  vpn-wg-failclosed.service      BASE-040  root  OnFailure  stoppt awg0, meldet
-                                                 des Con-   WG_CONTROLLER_FAILED
-                                                 trollers   (oneshot)
+  Unit                        Owner     User         Kritisch  Start
+  --------------------------- --------- ------------ --------- ---------
+  lo-service-ips.service      BASE-005  root         Ja        SYSTEMD
+    (oneshot, sysinit, vor allen Diensten: Service-IPs auf lo und
+     Rueckfallrouten)
+  vpn-platform-start.service  BASE-005  root         Ja        SYSTEMD
+    (Start der Plattform: Zeit, Regelwerk, Sperre, PRUEFEN, Start der
+     Units mit Start PLATTFORM; BASE-005_080 Abschnitt 3)
+  vpn-schema-apply.service    BASE-005  root         Nein      VON HAND
+    (Einspielablauf, Wiederherstellung, Neuanlage, Ruecknahme;
+     BASE-000_010 SS-3, SS-4, SS-7; Aufruf und Argumente BASE-005_010
+     Abschnitt 7)
+  boot-reconcile.service      BASE-080  root         Ja        PLATTFORM
+    (Startabgleich: vpn-policy-apply --reconcile-all)
+  vpn-wg-failclosed.service   BASE-040  root         Ja        ONFAILURE
+    (oneshot, OnFailure des Controllers: stoppt awg0, meldet
+     WG_CONTROLLER_FAILED)
+  Die uebrigen Werkzeuge der Plattform (vpn-db-setup, vpn-platform-stop,
+  vpn-cek) laufen ohne eigene Unit, von Hand oder aus einem Ablauf
+  (BASE-005_010 Abschnitt 7).
 
   ENTFALLEN gegenueber v1.0: boot-janitor.service - den ersten
   Bereinigungslauf nach dem Start steuert vpn-session-janitor selbst
@@ -119,6 +131,10 @@ ZWECK:
   Lauf aus seinem Setting und seiner Marke (BASE-080 DEC-PA-21, BASE-070
   Regel U-1); eine Aenderung des Takts braucht keine neue Unit. [Bis v1.0
   stand hier ein einheitlicher Takt von 60 s; ANF-PA-13.]
+
+  Spalten wie Abschnitt 1 FORM, dazu Raster und Takt; Kritisch ist bei
+  allen Laeufen Nein (ihr Ausfall ist ein Alarm), Start ist PLATTFORM
+  ausser bei vpn-fw-check und vpn-platform-check (SYSTEMD, START unten).
 
   Unit (.timer/.service)  Owner     User            Raster  Takt aus
   ----------------------- --------- --------------- ------- --------------------
@@ -144,19 +160,28 @@ ZWECK:
   vpn-schema-check        BASE-005  root            1 h     mindestens
                                                             taeglich (BASE-
                                                             000_010 SS-3 f)
-  vpn-db-backup           BASE-005  root            1 h     Abstand der
-                                                            Sicherung
-                                                            (K-PH6-03)
+  vpn-db-backup           BASE-005  root            6 h     RPO 6 h
+                                                            (BASE-005_060
+                                                            Abschnitt 3)
+  vpn-platform-check      BASE-005  root            5 min   fest (ohne DB:
+                                                            zaehlt die
+                                                            Verbindungen
+                                                            am Socket,
+                                                            meldet sich
+                                                            nicht an)
   "kurz": festes Raster, das BASE-070 bzw. BASE-030 festlegt.
 
-  START: vpn-fw-check.timer startet die Dienstverwaltung (SYSTEMD, frueh;
-  laeuft ohne Datenbank). Alle anderen Zeitgeber startet die Plattform
-  (START PLATTFORM).
+  START: vpn-fw-check.timer und vpn-platform-check.timer startet die
+  Dienstverwaltung (SYSTEMD, frueh; beide laufen ohne Datenbank und
+  melden gerade dann, wenn der Start der Plattform nicht durchkommt).
+  Alle anderen Zeitgeber startet die Plattform (START PLATTFORM).
   LOCKING: Jeder Lauf haelt einen eigenen Lock (Ort: BASE-005_040
   Abschnitt 4). Bei Lock-Kollision: sauberer Abbruch ohne Wirkung.
   vpn-db-backup und vpn-schema-check nehmen zusaetzlich die Sperre der
-  Datenbank (BASE-000_010 SS-3 a): Haelt sie ein anderer, sichern bzw.
-  pruefen sie diesmal nicht und holen es nach.
+  Datenbank ohne zu warten (BASE-000_010 SS-3 a, PLANMAESSIG): Haelt
+  sie ein anderer, enden sie mit Exit 75, und die Dienstverwaltung
+  wiederholt sie alle 5 min (Restart=on-failure, RestartSec=5min), bis
+  sie liefen - so holen sie es nach, sobald die Sperre frei ist.
 
 ================================================================================
 5) OPTIONALE / ZUKUENFTIGE DIENSTE
@@ -191,5 +216,5 @@ ZWECK:
   bis v1.0 stand hier BASE-020).
 
 ================================================================================
-KEINE OFFENEN INPUT-FRAGEN. Offen bei BASE-060: Unit des Zeitdienstes.
+OFFEN BEI NACHBARN: Unit des Zeitdienstes (BASE-060, ANF-PF-04).
 ================================================================================

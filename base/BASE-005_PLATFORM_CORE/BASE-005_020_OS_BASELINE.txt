@@ -39,7 +39,8 @@ ZWECK:
   OFFLOAD-TUNING (B190, D005-Alt):
     Auf dem WAN-Interface (ens18) werden TSO/GSO/GRO deaktiviert.
     Begruendung: VM-Stabilitaet (bekanntes Problem bei virtualisierten
-    NICs). Konfiguration via ethtool oder systemd-networkd Drop-In.
+    NICs). Dauerhaft gesetzt in der Netzkonfiguration (Abschnitt 4,
+    ifupdown) als post-up-Zeile:
       ethtool -K ens18 tso off gso off gro off
 
   KERNELPARAMETER: Die Netzparameter der Firewall stehen in der
@@ -79,6 +80,12 @@ ZWECK:
   WAN-Interface: ens18 (02_ASSUMPTIONS_AND_RULES A-03)
   Bandbreite:    1 Gbit/s, 40 TB/Monat (A-02)
                  Danach Drosselung auf 100 Mbit/s.
+  NETZKONFIGURATION: ifupdown (/etc/network/interfaces, Debian-Standard
+    fuer Server; BASE-005_040 Abschnitt 1): IPv4-Adresse und Gateway des
+    Hosters, die post-up-Zeile des Offload-Tunings; IPv6 nach dem Absatz
+    "IPv6 AM WAN". Kein systemd-networkd und kein NetworkManager: Beide
+    verwalten Router Advertisements selbst und stuenden gegen
+    accept_ra = 2 des Kernels.
 
   INTERFACES: siehe BASE-005_030 Abschnitt 3 (ens18, lo, awg0, ppp*,
   rtmgmt0).
@@ -108,6 +115,10 @@ ZWECK:
 5) MARIADB-SERVER (Betrieb durch die Plattform; BASE-000 ANF-SQL-02 c, f)
 ================================================================================
 
+  Fassung: MariaDB 11.8 aus Debian 13 (Pakete mariadb-server und
+  mariadb-client mit mariadb-dump); fuer sie gelten die Annahmen MA-1
+  bis MA-23 von BASE-000. Eine andere Fassung ist eine Entscheidung mit
+  neuer Pruefung der Annahmen.
   Datei: /etc/mysql/mariadb.conf.d/60-retrotunnel.cnf (BASE-005_040).
   Inhalt (Gruende und Pruefungen: BASE-000_010 VR-1 bis VR-4, §2.6):
     default_time_zone             '+00:00'
@@ -117,8 +128,8 @@ ZWECK:
     character_set_server          utf8mb4
     collation_server              utf8mb4_unicode_ci
     default_storage_engine        InnoDB
-    event_scheduler               OFF (Standard; BASE-000_010 SS-3,
-                                  Schritt 3, MA-22)
+    event_scheduler               OFF (ausdruecklich gesetzt;
+                                  BASE-000_010 SS-3 Schritt 3, MA-22)
     bind_address                  127.0.0.1 (dazu der Socket
                                   /run/mysqld/mysqld.sock; BASE-005_030)
     general_log                   OFF
@@ -129,6 +140,8 @@ ZWECK:
     log_bin                       aus; nur mit Grund, dann
                                   binlog_format ROW und Aufbewahrung wie
                                   eine Sicherung (BASE-000_010 §2.6)
+    max_connections, open_files_limit, innodb_buffer_pool_size
+                                  nach Abschnitt 8 (Kapazitaet)
   Die Zeit der Datenbank ist die Uhr des Systems (BASE-070 ANF-SC-14 a);
   default_time_zone legt nur die Zeitzone der Sitzungen fest.
   root meldet sich nur ueber den Socket an (unix_socket, ohne nutzbares
@@ -139,14 +152,94 @@ ZWECK:
 6) PAKETBESTAND
 ================================================================================
 
+  PFLICHT (je Owner; Paketquelle Debian 13 stable mit Security-Updates,
+  wo nichts anderes steht):
+    BASE-005  mariadb-server, mariadb-client, gnupg, zstd, sudo,
+              iproute2, ethtool, ifupdown, wireguard-tools
+              (Notzugang), openssh-server, logrotate, tzdata
+    BASE-020  freeradius, freeradius-mysql
+    BASE-030  strongswan (charon, swanctl), accel-ppp (Quelle und Bau
+              nennt BASE-030)
+    BASE-040  amneziawg (DKMS, mit linux-headers), amneziawg-tools
+              (Quelle: Amnezia, BASE-040)
+    BASE-050  nftables, conntrack
+    BASE-060  unbound, AdGuardHome (Binary), der Zeitdienst
+    BASE-110  openresty, php-fpm
+  VERBOTEN:
   Keine weiteren Werkzeuge, die nftables- oder iptables-Regeln setzen
   (ufw, firewalld, iptables-Dienste, Container-Laufzeiten mit eigener
   Regelverwaltung, Fail2ban mit eigenen Tabellen); ihre Objekte waeren
   Fremdobjekte (BASE-050_070 Abschnitt 6; ANF-FW-01 g).
   Kein Debian-Paket ppp (accel-ppp statt pppd, BASE-005_040 Abschnitt 3).
+  Kein phpMyAdmin (BASE-005_030 Abschnitt 2), kein systemd-networkd,
+  kein NetworkManager (Abschnitt 4).
   tzdata bleibt installiert und wird mit den Updates aktuell gehalten
   (BASE-070 ANF-SC-14 a); Zeitbasis und Zeitzonendaten fuehrt BASE-060.
 
 ================================================================================
-KEINE OFFENEN INPUT-FRAGEN — alle Punkte geklaert.
+7) PFLEGE DER INSTALLATION (BASE-000_010 Abschnitt 2.7: sie gehoert zur
+   Plattform und darf nichts aendern, was die BESCHREIBUNG DES SOLL fuehrt)
+================================================================================
+
+  PAKETE DER PLATTFORM: mariadb-*, freeradius*, php*-fpm, strongswan*,
+  accel-ppp, amneziawg*, wireguard-tools, nftables, linux-image-*,
+  linux-headers-* sind gehalten (apt-mark hold). Sie aendern sich NUR in
+  der WARTUNG; die uebrigen Pakete erhalten ihre Sicherheits-Updates
+  automatisch (unattended-upgrades, ohne Neustart des Systems).
+  WARTUNG (root, angekuendigt; Plan und Rhythmus spaeter MOD-008,
+  ANF-PF-07):
+    (1) vpn-platform-stop: haelt die Units mit Start PLATTFORM in
+        umgekehrter Reihenfolge von S-4 und die Zeitgeber an
+        (BASE-005_080 Abschnitt 3); die Tunnel-Daemons laufen weiter,
+        neue Anmeldungen scheitern (fail-closed).
+    (2) Aktualisieren der gehaltenen Pakete. Paketskripte starten keine
+        Unit mit Start PLATTFORM, denn diese sind deaktiviert (PF-21);
+        startet ein Paket sie doch, meldet das der naechste Start der
+        Plattform (PLATFORM_UNIT_ENABLED).
+    (3) Wurde MariaDB aktualisiert: mariadb-upgrade als root ueber den
+        Socket (aendert nur die Systemtabellen, nicht das Soll).
+    (4) Wurde der Kernel aktualisiert: das DKMS-Modul amneziawg ist fuer
+        den neuen Kernel gebaut (dkms status), sonst kein Neustart; dann
+        Neustart des Systems (Pruefung nach dem Kernel-Update: BASE-040
+        ANF-WT-17 an MOD-008).
+    (5) Start der Plattform ("systemctl restart vpn-platform-start" bzw.
+        der Boot): PRUEFEN vor jedem Dienst mit Datenbank (BASE-000
+        MA-17); weicht etwas ab, bleibt es bei SCHEMA_MISMATCH.
+  tzdata und die Zeitzonendaten bleiben aktuell (normale Updates;
+  BASE-070 ANF-SC-14 a). Updates der Tunnel-Pakete beenden Sitzungen
+  (Neustart der Dienste); die Wartung ist deshalb angekuendigt.
+
+================================================================================
+8) KAPAZITAET (Ziel: 1.000 gleichzeitige Verbindungen)
+================================================================================
+
+  AUSLEGUNG: 1.200 gleichzeitige Verbindungen (20 % Reserve). Die Werte
+  sind Annahmen der Auslegung, nicht gemessen; ob sie tragen, zeigt
+  T-PF-26 (Abnahme unter Last).
+  GRENZEN DER UNITS: LimitNOFILE=65536 fuer accel-ppp, strongswan,
+  freeradius, mariadb (dazu open_files_limit = 65535) und openresty
+  (worker_rlimit_nofile); 8192 fuer vpn-sessiond und vpn-wg-controller;
+  TasksMax=4096 fuer accel-ppp und freeradius. Die Owner nennen
+  Abweichungen in ihrem Plattform-Contract (ANF-PF-05).
+  DATENBANK: max_connections = 400, verteilt als Budget:
+    freeradius (Pool)          64     php-fpm (pm.max_children)   48
+    vpn-sessiond               16     vpn-wg-controller            4
+    Hooks von vpn-policy-apply 64     Laeufe und Zeitgeber        32
+    Werkzeuge der Plattform     8     Reserve                    164
+  Die Hooks laufen in keiner Unit (BASE-080_070); ihre gleichzeitigen
+  Verbindungen begrenzt BASE-080 (ANF-PF-12). innodb_buffer_pool_size =
+  1 GiB (Annahme: mindestens 4 GiB Arbeitsspeicher).
+  KERNEL: conntrack und die Netzparameter der Weiterleitung setzt
+  BASE-050 (nf_conntrack_max als Setting, BASE-050_070 Abschnitt 6).
+  UEBER DER GRENZE (fail-closed, gemeldet): Mehr Sitzungen als die
+  Obergrenze ihrer Tunnelart lehnt der Tunnel ab (Obergrenze je
+  Tunnelart: ANF-PF-02 d, ANF-PF-03); ist max_connections erreicht,
+  scheitern neue Verbindungen zur Datenbank, und die Dienste verhalten
+  sich wie ohne Datenbank (BASE-005_080 Abschnitt 4). vpn-platform-check
+  meldet PLATFORM_CAPACITY_LIMIT ab 80 % der Verbindungen zur Datenbank
+  und der Obergrenzen der Tunnel.
+
+================================================================================
+OFFEN BEI NACHBARN: Obergrenzen je Tunnelart (ANF-PF-02 d, ANF-PF-03),
+Begrenzung der Hook-Verbindungen (ANF-PF-12), Plan der Wartung (ANF-PF-07).
 ================================================================================

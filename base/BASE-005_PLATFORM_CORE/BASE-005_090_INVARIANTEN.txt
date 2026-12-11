@@ -2,7 +2,7 @@
 BASE-005 — INVARIANTEN (MUST)
 ================================================================================
 DATEI: BASE-005_090_INVARIANTEN.txt
-STATUS: IN ARBEIT (PF-01..PF-23; Herkunft unvollstaendig, Entwurf in der
+STATUS: IN ARBEIT (PF-01..PF-30; Herkunft unvollstaendig, Entwurf in der
         Modulpruefung)
 
 ZWECK:
@@ -30,11 +30,11 @@ ZWECK:
   PF-04  Jede systemd-Unit laeuft unter einem in BASE-005_050
          definierten User. Kein Drift.
   PF-05  Sensitive Secret-Dateien haben die Rechte aus BASE-005_050
-         Abschnitt 3: 0600 fuer den berechtigten User, oder 0640 mit der
-         Gruppe des einzigen lesenden Dienstes.
+         Abschnitt 3: 0600 fuer den berechtigten User, oder 0640 mit
+         einer Gruppe, die allein die berechtigten Leser umfasst.
   PF-06  Least-Privilege: Kein Dienst-User liest Dateien eines fremden
          Bereichs (BASE-005_050 Abschnitt 4) - insbesondere FreeRADIUS
-         nicht /etc/amnezia/amneziawg/, das Panel nicht /etc/freeradius/,
+         nicht /etc/amnezia/amneziawg/, das Panel nicht /etc/freeradius/3.0/,
          /etc/retrotunnel/cek/ und /etc/retrotunnel/db/ (ausser der
          eigenen Datei). (Analog zu BASE-000 DB-Zonen, aber auf
          OS-Ebene.)
@@ -47,8 +47,10 @@ ZWECK:
          Keine Base darf eigene Pfade einfuehren ohne hier zu
          registrieren.
   PF-08  Runtime-Artefakte leben in /run/ und sind nicht persistent.
-  PF-09  Persistenter State lebt in /var/lib/ und ist im Backup-Scope
-         (BASE-005_060 Abschnitt 3; ausgenommen die Sicherungen selbst).
+  PF-09  Persistenter State lebt in /var/lib/. Gesichert wird er nach
+         der Positivliste (BASE-005_060 Abschnitt 3): nie /var/lib/mysql/
+         (die Datenbank allein ueber den Dump), nie die Aufzeichnung der
+         root-Schritte, nie die Sicherungen selbst, nie der Spool.
 
 ================================================================================
 4) LIFECYCLE-INVARIANTEN
@@ -56,10 +58,15 @@ ZWECK:
 
   PF-10  Jeder Dienst hat ein Readiness-Kriterium (BASE-005_080 §2).
          "systemd started" reicht nicht.
-  PF-11  Harte Dependencies sind symmetrisch: Wenn A Requires B,
-         muss B vor A bereit sein.
-  PF-12  Ausfall eines kritischen Dienstes (Kritisch=Ja im Inventar)
-         loest Alert UND Reconcile-Versuch aus.
+  PF-11  Harte Abhaengigkeiten sind geordnet: Traegt A Requires= auf B,
+         dann auch After= auf B; A startet erst, wenn B bereit ist.
+  PF-12  Faellt ein dauerhafter Dienst mit Kritisch=Ja aus, startet ihn
+         die Dienstverwaltung nach der Restart-Politik neu (BASE-005_080
+         Abschnitt 5; oneshot-Units stellt ihr Owner her), und
+         vpn-platform-check meldet den Ausfall (PLATFORM_HEALTH_FAILED);
+         die Alarmierung uebernimmt MOD-007 (ANF-PF-10). [Bis v1.1:
+         "Alert UND Reconcile-Versuch" - ein Abgleich hilft nur bei den
+         Diensten des Abgleichs und hatte keinen Traeger.]
 
 ================================================================================
 5) SECRET-INVARIANTEN
@@ -72,9 +79,10 @@ ZWECK:
          Abruf mit Protokoll (BASE-005_060 Abschnitt 5 B, INV-75). Fuer
          Logs und Diag-Output gilt die Redaktionspflicht (R-12) fuer
          ALLE Secret-Typen.
-  PF-14  Jede Sicherung (DB-Dump und Datei-Archiv) liegt nur
-         GPG-verschluesselt ausserhalb des Servers; die CEK wird getrennt
-         gesichert (BASE-005_060 Abschnitte 3 und 6).
+  PF-14  Jede Sicherung (DB-Dump, Datei-Archiv, CEK-Sicherung) ist
+         GPG-verschluesselt und signiert, bevor sie den Server verlaesst;
+         die CEK steht in keinem Datei-Archiv, nur in ihrer eigenen
+         Sicherung (BASE-005_060 Abschnitte 3 und 6).
   PF-15  Rotation eines Secrets erzwingt Invalidierung des alten
          (kein paralleler Betrieb).
 
@@ -82,8 +90,11 @@ ZWECK:
 6) INVENTAR-INVARIANTEN
 ================================================================================
 
-  PF-16  Jede systemd-Unit im laufenden System muss in BASE-005_070
-         registriert sein. Unregistrierte Units sind Drift.
+  PF-16  Jede Unit von RetroTunnel und jeder Dienst aus den
+         Pflichtpaketen (BASE-005_020 Abschnitt 6) steht im Inventar
+         BASE-005_070; Units des Betriebssystems sind ausgenommen
+         (BASE-005_070 Abschnitt 1, GELTUNGSBEREICH). Eine nicht
+         registrierte Unit, die einen Port oeffnet, ist Drift.
   PF-17  Jede Unit hat genau EINE Owner-Base.
 
 ================================================================================
@@ -149,13 +160,48 @@ ZWECK:
          Laufs mit Datenbank laufen nur, wenn die Plattform sie gestartet
          hat, nachdem die Zeit synchronisiert oder von Hand bestaetigt
          war und PRUEFEN bestand (BASE-005_080 Abschnitt 3 Phase 5;
-         BASE-000_010 SS-3 f; BASE-070 ANF-SC-14 c); sie haben kein
-         WantedBy=.
+         BASE-000_010 SS-3 f; BASE-070 ANF-SC-14 c). Sie sind
+         deaktiviert (kein WantedBy=) und tragen kein Requires=, BindsTo=
+         oder PartOf= auf mariadb.service (nur After=). Ein Neustart nach
+         einem Fehler durch die Dienstverwaltung ist zulaessig, ein Start
+         aus dem Stillstand nicht (BASE-005_080 Abschnitte 1 und 5).
   PF-22  Der Webprozess (www-data) fuehrt kein Werkzeug von RetroTunnel
          aus und hat keinen sudo-Eintrag; seine Handlungen laufen ueber
          den privilegierten Auftragsweg (BASE-005_050 Abschnitt 2).
   PF-23  Die CEK steht nie in der Datenbank und nie im Datei-Archiv der
          Sicherung; lesen duerfen sie nur die in BASE-005_060
          Abschnitt 6 genannten root-Prozesse.
+
+================================================================================
+10) BETRIEBS-INVARIANTEN
+================================================================================
+
+  PF-24  Die Units der Tunnel, des AAA-Dienstes, der Datenbank und des
+         Panels laufen mit den Grenzen aus BASE-005_020 Abschnitt 8;
+         mehr Verbindungen als die Auslegung lehnen Tunnel und Datenbank
+         ab (fail-closed), und das wird gemeldet.
+  PF-25  Kein Schritt von root an der Datenbank ohne einen vorher
+         dauerhaft geschriebenen Eintrag BEGONNEN in der Aufzeichnung
+         (BASE-005_010 Abschnitt 7); jeder Eintrag erhaelt sein Ergebnis
+         oder wird nachgetragen; die Aufzeichnung wird nur angehaengt.
+  PF-26  Die Sicherung laeuft mindestens alle 6 h; die zwei juengsten
+         Sicherungen mit der Marke GEPRUEFT werden nie geloescht; jede
+         Abholung ist vermerkt, und liegt die juengste Abholung mehr als
+         3 Tage zurueck, wird das gemeldet (BASE-005_060 Abschnitt 3).
+  PF-27  Jede key_id, unter der eine Geheimnisspalte, ein Profil oder
+         eine aufbewahrte Sicherung Chiffrate enthaelt, liegt in der
+         CEK-Sicherung; den alten Schluessel entfernt eine Rotation erst,
+         wenn die CEK-Sicherung mit ihm abgeholt ist (BASE-005_060
+         Abschnitt 6).
+  PF-28  Die gehaltenen Pakete der Plattform aendern sich nur in der
+         Wartung; danach startet kein Dienst mit Datenbank vor
+         bestandenem PRUEFEN (BASE-005_020 Abschnitt 7).
+  PF-29  Logs und Sicherungen bleiben unter ihren Obergrenzen
+         (drop-oldest mit Meldung; nie aktive Logdateien, nie die
+         Mindestregel der Sicherung); Spool-Eintraege verwirft allein ihr
+         Owner (BASE-005_040 Abschnitt 6).
+  PF-30  Kein Geheimnis steht in einer Kommandozeile, einer
+         Umgebungsvariable, einer Statusdatei oder einem Speicherabbild
+         (BASE-005_060 Abschnitt 2, PRINZIP 5).
 
 ================================================================================
