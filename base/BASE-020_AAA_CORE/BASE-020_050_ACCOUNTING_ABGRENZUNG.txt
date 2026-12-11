@@ -1,73 +1,216 @@
 ================================================================================
-BASE-020 — ACCOUNTING ABGRENZUNG
+BASE-020 - ACCOUNTING: ROLLE, SCHEMA, PUFFER, AUFBEWAHRUNG
 ================================================================================
 DATEI: BASE-020_050_ACCOUNTING_ABGRENZUNG.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Klaert die Rolle von radacct vs vpn_sessions und definiert
-  was "Accounting" im neuen Konzept bedeutet.
+  Rolle von radacct nach D004, Schema der Tabellen radacct und
+  radpostauth (Owner dieses Moduls, Registry RAD), Regeln der
+  Abrechnungsabfragen, Puffer bei Datenbankstoerung und Aufbewahrung.
+  [v1.0: "zwei Schichten vpn_sessions und radacct" - ersetzt durch D004;
+  vpn_sessions entfaellt.]
 
 ================================================================================
-1) ZWEI ACCOUNTING-SCHICHTEN (NEU GEGENUEBER ALTKONZEPT)
+1) ROLLE (D004-E01, D004-E02)
 ================================================================================
 
-  Im Altkonzept war radacct die EINZIGE Session-Truth.
-  In RetroTunnel gibt es zwei Schichten:
+  Wahrheit ueber Leben und Zaehler ist die Laufzeit: fuer L2TP accel-ppp
+  zusammen mit seinem Protokoll radacct, fuer WireGuard der Kernel.
+  Wahrheit ueber Policy, Aggregate und Budget ist SQL.
 
-  SCHICHT 1: vpn_sessions (SESSION-TRUTH, kanonisch)
-    Quelle: L2TP_IPSEC (via RADIUS Acct-Start) + WIREGUARD (via
-            AWG Session Controller)
-    Zweck: "Ist eine Session aktiv?" — die EINZIGE Antwort.
-    Felder: vpn_connection_id, truth_source, session_token,
-            client_ipv4, client_ipv6, started_at, last_seen_at,
-            closed_at, close_reason, runtime_ref, source_event_at
-    Owner: BASE-070_SESSION_CORE
+  Frage                       Quelle
+  --------------------------- ----------------------------------------------
+  Lebt eine Sitzung?          Laufzeit (BASE-070_020 Abschnitt 1; fuer den
+                              Anmeldepfad die Sonde)
+  Hat der Daemon sie gemeldet radacct, offene Zeile ("GEMELDET")
+  (L2TP)?
+  SimUse im Anmeldepfad       Sonde UND radacct (BASE-020_030 P1 bis P5)
+  Wie viel Verkehr (L2TP)?    radacct-Zaehler -> Buchung auf
+                              vpn_connections (BASE-070_050 Abschnitt 3)
+  Wie viel Verkehr (WG)?      Kernelzaehler (BASE-040, BASE-070)
+  Episoden, Ende-Gruende      log_runtime_activity (BASE-070_020)
+  Verbrauch je Connection     vpn_connections Gruppe D (BASE-010, BASE-070)
+  Wer hat sich wann versucht? radpostauth (Abschnitt 2)
 
-  SCHICHT 2: radacct (FORENSIK / LEGACY-ACCOUNTING)
-    Quelle: Nur L2TP_IPSEC (FreeRADIUS Standard-Mechanismus)
-    Zweck: Forensik, Traffic-Volumina, Verbindungshistorie.
-    NICHT Session-Truth. NICHT SimUse-Quelle.
-    Bleibt als Standard-FreeRADIUS-Tabelle aktiv (automatisch
-    durch SQL-Accounting-Modul befuellt).
-    Owner: BASE-020_AAA_CORE (dieses Modul)
+  WireGuard erzeugt KEINE radacct-Zeilen; FreeRADIUS ist an WireGuard
+  nicht beteiligt.
 
-================================================================================
-2) WIREGUARD HAT KEIN RADIUS-ACCOUNTING
-================================================================================
-
-  WIREGUARD-Verbindungen erzeugen KEINE radacct-Eintraege.
-  FreeRADIUS ist fuer WireGuard-Traffic nicht involviert.
-
-  Session-Tracking fuer WIREGUARD:
-  → AWG Session Controller schreibt in vpn_sessions
-  → Traffic-Accounting ueber Kernel-Counter (wg show transfer)
-  → Detail → BASE-040 / BASE-070
+  Die Zeile in radacct wird geschrieben vom AAA-Dienst (Konto radius,
+  Abschnitt 3), geschlossen als Geist allein vom Konto system nach den
+  Regeln von BASE-070_040 (nur acctstoptime, acctsessiontime,
+  acctterminatecause; ANF-SC-05 bestaetigt) und geloescht allein vom
+  Aufbewahrungslauf (Abschnitt 5).
 
 ================================================================================
-3) ABGRENZUNGSTABELLE
+2) SCHEMA radacct UND radpostauth (Owner BASE-020)
 ================================================================================
 
-  Frage                        radacct              vpn_sessions
-  ──────────────────────────── ──────────────────── ────────────────
-  "Ist Session aktiv?"         NEIN (nicht Truth)   JA (SoT)
-  "SimUse=1 Check?"            NEIN                 JA
-  "Wann verbunden?"            JA (Forensik)        JA (SoT)
-  "Wie viel Traffic?"          JA (L2TP only)       NEIN
-  "Warum getrennt?"            JA (Terminate-Cause) JA (close_reason)
-  "Tunnel-Typ?"                Implizit (nur L2TP)  Explizit (Feld)
-  "WIREGUARD Sessions?"        NEIN (nie)           JA (SoT)
-  "Janitor-Referenz?"          NEIN                 JA
+  Grundlage ist das Schema der ausgelieferten FreeRADIUS-Fassung fuer
+  MySQL/MariaDB. Verbindlich sind die folgenden Spalten und
+  Abweichungen; Spalten des Standards, die hier nicht genannt sind,
+  bleiben leer.
+
+  radacct
+  Spalte              Typ / Regel
+  ------------------- ----------------------------------------------------
+  radacctid           BIGINT UNSIGNED, PK, AUTO_INCREMENT
+  acctuniqueid        VARCHAR(32) ascii_nopad_bin, NOT NULL, UNIQUE
+                      (KO-2; BASE-020_030 M1)
+  acctsessionid       VARCHAR(64) ascii_nopad_bin, NOT NULL
+  username            VARCHAR(64) utf8mb4_nopad_bin, NOT NULL (KO-2;
+                      byteweise wie subaccount_login, ANF-SC-16 b)
+  nasipaddress        VARCHAR(15), NOT NULL (eigener NAS: 127.0.0.1)
+  nasportid           VARCHAR(32), NULL (Interface des Daemons; nur
+                      Diagnose)
+  acctstarttime       DATETIME, NULL  \
+  acctupdatetime      DATETIME, NULL   > Weltzeit (VR-1), Zeit der
+  acctstoptime        DATETIME, NULL  /  Annahme (BASE-020_030 M2)
+  acctsessiontime     INT UNSIGNED, NULL
+  acctinputoctets     BIGINT UNSIGNED, NULL (vom Client empfangen;
+                      64 Bit, AR-4)
+  acctoutputoctets    BIGINT UNSIGNED, NULL (an den Client gesendet)
+  callingstationid    VARCHAR(50), NOT NULL DEFAULT '' (Gegenstelle)
+  acctterminatecause  VARCHAR(32), NOT NULL DEFAULT ''
+  framedipaddress     VARCHAR(15), NOT NULL DEFAULT '' (aus der Meldung)
+  class               bleibt NULL: Der Halter wird nicht gespeichert
+                      (AAA-35)
+  Indizes: UNIQUE(acctuniqueid); INDEX(username, acctstoptime);
+  INDEX(framedipaddress, acctstoptime); INDEX(acctstoptime). Die ersten
+  beiden tragen P3 und P5 a, der dritte den Abgleich und die
+  Aufbewahrung.
+  DATETIME wie im Standard: Bei Weltzeit in allen Verbindungen (VR-1)
+  sind diese Spalten mit den TIMESTAMP-Spalten anderer Tabellen
+  verlustfrei vergleichbar.
+
+  radpostauth
+  Spalte              Typ / Regel
+  ------------------- ----------------------------------------------------
+  id                  BIGINT UNSIGNED, PK, AUTO_INCREMENT
+  username            VARCHAR(64) utf8mb4_nopad_bin, NOT NULL (nur ein
+                      formgerechter Name oder '-'; BASE-020_030 A1)
+  pass                Standardspalte, bleibt '' (radius kann sie nicht
+                      schreiben; Geheimnisspalte, BASE-000_010 2.6)
+  reply               VARCHAR(32), NULL (Grund; NULL bei ACCEPT)
+  callingstationid    VARCHAR(50), NOT NULL DEFAULT '' (NEU gegenueber
+                      dem Standard)
+  authdate            TIMESTAMP(6), NOT NULL (Weltzeit)
+  class               bleibt NULL
+  Indizes: INDEX(authdate); INDEX(username, authdate).
 
 ================================================================================
-4) MIGRATION VOM ALTKONZEPT
+3) REGELN DER ABRECHNUNGSABFRAGEN (ANF-SC-04 d; P-f)
 ================================================================================
 
-  Altkonzept B050/D012: "Session aktiv := radacct.stop_time IS NULL"
-  RetroTunnel: "Session aktiv := vpn_sessions.closed_at IS NULL"
+  Die Standardabfragen leisten das nicht von selbst; sie werden ersetzt.
+  AR-1  START legt die Zeile an. Existiert sie schon (eine Interim- oder
+       Stop-Meldung kam zuerst), werden nur fehlende Startangaben
+       ergaenzt; Zaehler nach AR-4.
+  AR-2  INTERIM legt eine fehlende Zeile an. An einer offenen Zeile:
+       Zaehler nach AR-4, acctupdatetime und acctsessiontime nie kleiner
+       als bisher. An einer geschlossenen Zeile: NUR die Zaehler, und nur
+       nach oben; die Zeile wird nie wieder geoeffnet.
+  AR-3  STOP schliesst die Zeile (acctstoptime, acctsessiontime,
+       acctterminatecause); fehlt sie, wird sie geschlossen angelegt.
+       Hatte die Bereinigung geschlossen (acctterminatecause
+       'Janitor-Ghost' oder 'Janitor-Restart'), ueberschreibt die echte
+       Stop-Meldung Abschluss und Ursache - sie ist genauer
+       (BASE-070_040 G-6). Hatte schon eine echte Stop-Meldung
+       geschlossen, bleibt deren Abschluss (Wiederholung); die Zaehler
+       folgen AR-4.
+  AR-4  ZAEHLER: 64 Bit aus Gigawords und Octets (Wert = Gigawords * 2^32
+       + Octets, beide Richtungen). Geschrieben wird stets der GROESSERE
+       von altem und neuem Wert. Kein Zaehler sinkt, auch nicht durch
+       eine verspaetete aeltere Meldung.
+  AR-5  ZEITEN aus der Annahmezeit (BASE-020_030 M2), in Weltzeit.
+  AR-6  Geschrieben werden nur die Spalten aus Abschnitt 2; Class nie.
+  AR-7  SCHEMA-STAND: Vor jedem Schreiben in radacct und radpostauth
+       prueft der Dienst den Stand (SS-5) - in der Anweisung selbst oder
+       unmittelbar davor auf derselben Verbindung (Migrationen laufen
+       nur bei angehaltenen Diensten, SS-5 FOLGEN). Ungleich oder
+       unbestimmt: kein Schreiben; eine Abrechnungsmeldung geht in den
+       Puffer, Postauth entfaellt.
 
-  radacct bleibt AKTIV fuer L2TP_IPSEC (automatisch durch
-  FreeRADIUS SQL-Accounting). Aber kein Code darf radacct als
-  Session-Truth behandeln. Die Migration ist nicht "radacct
-  abschalten" sondern "radacct als Forensik behalten, vpn_sessions
-  als einzige Truth etablieren".
+================================================================================
+4) PUFFER BEI DATENBANKSTOERUNG (BASE-070_050 Abschnitt 8, P-a bis P-h;
+   ANF-SC-04 c)
+================================================================================
+
+  Schreiber und Leser ist FreeRADIUS selbst (Konto freerad; BASE-005
+  ANF-PF-01 d bestaetigt). Umsetzung: das Ablagemodul von FreeRADIUS
+  (detail) als Schreiber und ein Leser im selben Dienst, der in
+  Eingangsreihenfolge nachspielt.
+
+  P-a  ORT /var/lib/vpn-accounting/l2tp-acct-buffer/ (freerad:freerad
+       0700; BASE-005_040 Abschnitt 5). GRENZEN: weich 768 MiB, hart
+       1 GiB (die Haelfte von SPOOL_HARD_MAX_BYTES; die andere Haelfte
+       gehoert dem Snapshot-Spool von WireGuard), Alter 72 h.
+  P-b  Geantwortet wird erst, wenn die Meldung dauerhaft (auf der Platte
+       festgeschrieben) in der Datenbank ODER im Puffer steht.
+  P-c  REIHENFOLGE: Solange der Puffer nicht leer ist, geht JEDE neue
+       Meldung durch ihn (strenger als "je Sitzung", ohne Buchfuehrung
+       ueber Sitzungen). Ein Leser spielt in Eingangsreihenfolge nach.
+  P-d  GRENZEN:
+       - Ab der weichen Grenze werden neue Interim-Meldungen nicht mehr
+         abgelegt, aber beantwortet (eine spaetere Meldung derselben
+         Sitzung traegt die vollstaendigen Zaehler).
+       - An der harten Grenze werden auch Start- und Stop-Meldungen
+         nicht mehr angenommen und nicht beantwortet; der Daemon
+         wiederholt sie nach seinem Zeitlimit.
+       - Beim Nachspielen werden Eintraege, die aelter als 72 h sind,
+         verworfen; die Bereinigung schliesst die Zeile dann nach ihren
+         Regeln (BASE-070_040).
+       Jeder Verwurf wird gezaehlt und gemeldet, ebenso Fuellstand, Alter
+       des aeltesten Eintrags und erreichte Grenze (Meldecodes
+       ACCT_BUFFER_NOT_EMPTY, ACCT_BUFFER_INTERIM_DROPPED,
+       ACCT_BUFFER_FULL, ACCT_BUFFER_AGED_OUT) - ueber Journal und
+       Statusweg der Plattform, ohne Datenbank.
+  P-e  Der Puffer enthaelt keine Kennwoerter (Abrechnungsmeldungen
+       tragen keine) und keinen Halter: Class wird vor dem Ablegen
+       entfernt.
+  P-f  Nachgespielt wird mit den Regeln aus Abschnitt 3 (AR-4).
+  P-g  PUFFERAUSKUNFT ohne Datenbank: Das Verzeichnis (Dateien, Groesse,
+       Zeitstempel) und in jedem Eintrag die Abrechnungskennung
+       (acctuniqueid) sind fuer root lesbar. Der L2TP-Abgleich bildet
+       daraus /run/retrotunnel/session/buffer-index (BASE-070_040 G-8 a).
+  P-h  Die Zeitspalten tragen die Annahmezeit (BASE-020_030 M2), nicht
+       die Zeit des Nachspielens.
+  NACHSPIELEN: mit Pruefung des Schema-Stands (AR-7); scheitert ein
+  Eintrag, bleibt er im Puffer und wird nach einer Pause wiederholt. Beim
+  Nachspielen wird nie eine Sperre freigegeben (BASE-020_030
+  Abschnitt 4). Ein Anhalten des Dienstes laesst den Puffer auf der
+  Platte; nach dem Start geht es weiter.
+  LAENGSTE VERWEILDAUER: 72 h. Sie ist kleiner als die kleinste
+  zulaessige vpn_l2tp_late_acct_window_days (7 Tage; Regel K-e von
+  BASE-090).
+
+================================================================================
+5) AUFBEWAHRUNG (ANF-SQL-03 f; ANF-SC-05)
+================================================================================
+
+  radpostauth  30 Tage nach authdate (Vorschlag). Danach loescht der
+               Aufbewahrungslauf (MOD-007, eigener Zugang). Kein anderer
+               Weg loescht.
+  radacct      180 Tage nach acctstoptime (Vorschlag), und erst wenn der
+               Buchungsstand der Zeile abgeschlossen ist (finalized_at
+               gesetzt; BASE-070_050 A-5). Eine offene Zeile wird nie
+               geloescht. Der Buchungsstand wird nur zusammen mit seiner
+               Zeile oder nach ihr geloescht.
+  Die Werte werden als Keys angemeldet (ANF-AAA-06); bis dahin gelten
+  die Vorschlaege. Grund der Dauer: radpostauth traegt Quelladressen
+  (personenbezogen) und dient der kurzfristigen Fehlersuche und den
+  Sperren; radacct belegt Verbrauch.
+  KONSISTENZ: Die Aufbewahrung von radacct ist GROESSER als
+  vpn_l2tp_late_acct_window_days (Vorschlag 35, Grenzen 7..400). Sonst
+  legte eine spaete Meldung zu einer schon geloeschten Zeile diese neu
+  an (AR-2, AR-3), ohne Buchungsstand - und sie wuerde ein zweites Mal
+  gebucht. Die Regel wird mit dem Key bei BASE-090 angemeldet.
+
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
+================================================================================

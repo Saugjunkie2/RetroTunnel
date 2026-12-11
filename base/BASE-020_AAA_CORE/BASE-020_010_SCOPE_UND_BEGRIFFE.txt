@@ -1,106 +1,156 @@
 ================================================================================
-BASE-020 — SCOPE UND BEGRIFFE
+BASE-020 - SCOPE UND BEGRIFFE
 ================================================================================
 DATEI: BASE-020_010_SCOPE_UND_BEGRIFFE.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Definiert was AAA in RetroTunnel bedeutet, welche Begriffe gelten,
+  Definiert, was AAA in RetroTunnel bedeutet, welche Begriffe gelten
   und wo die Grenzen dieses Moduls liegen.
 
 ================================================================================
 1) WAS AAA IN RETROTUNNEL BEDEUTET
 ================================================================================
 
-  RetroTunnel hat zwei fundamental verschiedene Zugangswege:
+  RetroTunnel hat zwei grundverschieden gebaute Zugangswege:
 
-  L2TP_IPSEC: Synchroner Login-Flow. Client sendet Username+Passwort,
-  FreeRADIUS entscheidet in Echtzeit (ACCEPT/REJECT). RADIUS ist
-  die klassische AAA-Implementierung.
+  L2TP_IPSEC: Synchrone Anmeldung. Der Client sendet Anmeldename und
+  Kennwort (MSCHAPv2 im PPP); accel-ppp (BASE-030) fragt FreeRADIUS auf
+  127.0.0.1, und FreeRADIUS entscheidet je Versuch (ACCEPT/REJECT).
+  RADIUS ist hier die klassische AAA-Realisierung.
 
-  WIREGUARD: Kein Login-Flow. Client praesentiert PublicKey,
-  kryptographischer Handshake erfolgt automatisch. Die "Autorisierung"
-  ist die Praesenz des Peers in der Server-Config. Kein RADIUS,
-  kein Username/Passwort, keine Echtzeit-Entscheidung pro Handshake.
+  WIREGUARD: Keine Anmeldung. Der Client weist sich mit seinem
+  Schluessel im Handshake aus; der Handshake laeuft im Kernel ohne
+  Rueckfrage. Die Zulassung ist die PRAESENZ des Peers am Interface
+  awg0 (BASE-040 DEC-WT-01). Kein RADIUS, kein Kennwort, keine
+  Entscheidung je Handshake.
 
-  AAA_CORE bedeutet daher NICHT "RADIUS fuer beide Tunnel-Typen".
-  Es bedeutet: Gemeinsamer Vertrag, der definiert WANN ein Client
-  Zugang erhaelt und WANN nicht — unabhaengig vom technischen
-  Mechanismus.
+  AAA_CORE heisst daher NICHT "RADIUS fuer beide Tunnel". Es heisst:
+  ein gemeinsamer Vertrag, WANN eine Connection Zugang erhaelt und wann
+  nicht - unabhaengig vom technischen Mechanismus (Abschnitt 5).
 
 ================================================================================
-2) BEGRIFFE (Admission-spezifisch, ergaenzt Glossar)
+2) BEGRIFFE (ergaenzen das Glossar)
 ================================================================================
 
-  ADMISSION: Systemische Zugangsentscheidung. Umfasst Authentication
-  (wer ist der Client?) und Authorization (darf er zugreifen?).
-  Nicht synonym mit "Login" — WireGuard hat kein Login.
+  ADMISSION (Zulassung): die systemische Zugangsentscheidung. Umfasst
+  Authentisierung (wer ist es?) und Autorisierung (darf er?). Nicht
+  gleichbedeutend mit "Anmeldung": WireGuard hat keine.
 
-  ZUGANGSVERSUCH: Jedes Ereignis bei dem das System entscheiden muss
-  ob ein Client Zugang erhaelt.
-  L2TP_IPSEC: RADIUS Access-Request (synchron, pro Verbindungsversuch)
-  WIREGUARD: Erster gueltiger Handshake eines Peers (asynchron, detektiert)
+  ZUGANGSVERSUCH: jedes Ereignis, bei dem das System ueber den Zugang
+  entscheidet.
+    L2TP_IPSEC: ein RADIUS Access-Request (synchron, je Versuch).
+    WIREGUARD:  das Eintragen des Peers (Gate vor Peer-Add, BASE-040
+                DEC-WT-01, Changelog v2.1.15) und seine Pruefung in
+                jedem Zyklus des Controllers (Admission-Waechter,
+                BASE-040_050 C3). Ein Handshake ist KEIN Zugangsversuch,
+                sondern Nutzung eines bereits zugelassenen Peers.
 
-  ADMISSION-ERGEBNIS: Das Resultat der Zugangsentscheidung.
-  ACCEPT = Client darf zugreifen (Full oder Restricted gemaess Policy)
-  REJECT = Client wird abgewiesen (kein Tunnel)
+  ZUSAGE: das Ergebnis ACCEPT. Sie oeffnet kein Netz. Eine L2TP-Sitzung
+  ist bis zum Eintrag im Freigabe-Set allowed_l2tp_v4 vollstaendig
+  gesperrt; den Eintrag setzt vpn-policy-apply, sobald Berechtigung,
+  Adresse und Policy stimmen (BASE-050 DEC-FW-08, BASE-080 DEC-PA-07).
 
-  SESSION-START-SIGNAL: Information an BASE-070 dass ein neuer
-  Session-Start stattgefunden hat. Triggert vpn_sessions INSERT
-  und vpn_session_locks Guard. Tunnelneutral.
+  ABLEHNUNG: das Ergebnis REJECT mit genau einem Grund aus der
+  Allowlist (BASE-020_070).
 
-  DIRECT-READ: RADIUS liest Auth-Daten direkt aus der kanonischen
-  SoT-Tabelle (vpn_connection_l2tp_ipsec_auth), nicht aus
-  materialisierten Kopien (radcheck/radreply).
+  HALTER: ein frischer Zufallswert je L2TP-Zugangsversuch (mindestens
+  96 Bit), unter dem die Sperre L2TP_ADMISSION erworben wird. Die Zusage
+  traegt ihn im Attribut Class; der Daemon sendet ihn mit der
+  Start-Meldung zurueck, und nur diese Meldung gibt die Sperre frei
+  (BASE-070 DEC-SC-07; BASE-020_030 Abschnitt 4).
+
+  SONDE: der Aufruf vpn-session-check (BASE-070_040 Abschnitt 3) mit
+  den Antworten LIVE, NOT_LIVE, TRANSITION, UNKNOWN (BASE-070 DEC-SC-08).
+
+  ABRECHNUNGSSITZUNG: eine Zeile in radacct, eindeutig ueber
+  acctuniqueid. Sie ist das Protokoll einer L2TP-Laufzeitsitzung
+  ("GEMELDET"), nicht deren Wahrheit (D004-E01; BASE-070_020).
+
+  GEISTERZEILE: eine offene Abrechnungssitzung (acctstoptime IS NULL),
+  zu der keine Laufzeitsitzung mehr besteht. Geschlossen wird sie vom
+  DB-User system (BASE-070 ANF-SC-05), nicht von diesem Modul.
+
+  PUFFER: der dauerhafte Ablageort fuer Abrechnungsmeldungen, die der
+  AAA-Dienst ohne Datenbank annimmt (BASE-020_050 Abschnitt 4).
+
+  AKTIVITAETSBEGINN: die Meldung des Beginns einer Episode nach SV-1
+  (BASE-070_020 Abschnitt 4). Sie ersetzt das fruehere
+  "Session-Start-Signal mit INSERT in vpn_sessions". Sie schreibt der
+  DB-User system, nie der AAA-Dienst (W-2).
+
+  DIRECT-READ: FreeRADIUS liest die Zugangsdaten direkt aus der Tabelle
+  vpn_connection_l2tp_ipsec_auth, nicht aus Kopien in radcheck oder
+  radreply (BASE-020_030 Abschnitt 1).
+
+  BEGRIFFSHYGIENE (D004-E07): "Session" allein wird vermieden. Es gelten
+  wg_secure_session (Kryptositzung im Kernel), runtime_activity
+  (Daemon-Sicht, Wahrheit fuer SimUse) und operational_session
+  (Projektion fuer Panel und Berichte, MOD-006). Fuer L2TP heisst es
+  hier "Laufzeitsitzung" (accel-ppp) oder "Abrechnungssitzung"
+  (radacct).
 
 ================================================================================
 3) SCOPE: WAS HIER STEHT
 ================================================================================
 
-  a) Gemeinsamer Admission-Vertrag (beide Tunnel-Typen)
-  b) Entscheidungsklassen (ACCEPT/REJECT/Fail-Closed)
-  c) Session-Signal-Vertrag (wie BASE-070 informiert wird)
-  d) L2TP/IPsec RADIUS-Realisierung (vollstaendig)
-  e) WireGuard Admission-Klarstellung (Vertrag, nicht Implementierung)
-  f) Accounting-Abgrenzung (radacct vs vpn_sessions)
-  g) Security/Fail-Closed-Vertrag
-  h) Owner-Grenzen
+  a) gemeinsamer Admission-Vertrag (beide Tunnel)
+  b) Entscheidungsklassen und Fail-Closed (BASE-020_020)
+  c) FreeRADIUS-Realisierung fuer L2TP/IPsec: Pruefkette, SimUse-
+     Baustein als Runner, Antwortattribute, Accounting, Postauth,
+     Rechte, Konfigurationsvertrag (BASE-020_030)
+  d) WireGuard: Vertragsbindung und Kulanzzeit bei Datenbankausfall
+     (BASE-020_040; die Realisierung lebt in BASE-040)
+  e) Accounting: Rolle von radacct, Puffer, Aufbewahrung (BASE-020_050)
+  f) Schema der Tabellen radacct und radpostauth (Owner dieses Moduls,
+     Registry RAD; BASE-020_050 Abschnitt 2)
+  g) Owner-Grenzen (BASE-020_060) und Ablehnungsgruende (BASE-020_070)
 
 ================================================================================
 4) SCOPE: WAS HIER NICHT STEHT
 ================================================================================
 
-  - Konkrete pppd/xl2tpd/strongSwan/accel-ppp Runtime-Sequenzen
-    → BASE-030_TUNNEL_L2TP_IPSEC
-  - Konkrete WireGuard Peer-Add/Remove/Config-Render-Details
-    → BASE-040_TUNNEL_WIREGUARD
-  - vpn_sessions Tabelle, Invarianten, Lifecycle
-    → BASE-070_SESSION_CORE
-  - vpn_session_locks Ownership, TTL, Janitor-Mechanik
-    → BASE-070_SESSION_CORE
-  - nftables Connect-Gate (connect_pending Sets)
-    → BASE-050_FIREWALL_CORE / BASE-080_POLICY_APPLY_CORE
-  - Auth-Schema-Definitionen (Felder, Typen, Constraints)
-    → BASE-010_IDENTITY_CORE (SoT fuer Schema)
-  - Settings-Keys und deren Resolution
-    → BASE-090_SETTINGS_CORE
-  - Panel-Auth (Customer-Login, CSRF, Session-Management)
-    → BASE-110_WEBSTACK_CORE
+  - Laufzeit von accel-ppp und strongSwan, IPsec-PSK, Schlussriegel im
+    Daemon (single-session=deny), Hooks, L2TP-Abgleich als Runner
+    -> BASE-030_TUNNEL_L2TP_IPSEC
+  - Peers, Rendern von awg0, Controller, Grace-Automat
+    -> BASE-040_TUNNEL_WIREGUARD
+  - Laufzeit-Wahrheit, Episoden, Signalvertrag, Sonde, Sperrvertrag
+    vpn_session_locks, Bereinigung, Verbrauchsbuchung
+    -> BASE-070_SESSION_CORE
+  - Freigabe-Set, Gate, Siegel -> BASE-050_FIREWALL_CORE und
+    BASE-080_POLICY_APPLY_CORE
+  - Schema der Auth-Tabellen und der Connections, Lebenszyklus,
+    Kennwortwechsel -> BASE-010_IDENTITY_CORE
+  - Keys und ihre Aufloesung -> BASE-090_SETTINGS_CORE
+  - Sperrlisten nach Fehlversuchen -> MOD-005
+  - Aufbewahrungslauf (Loeschen) -> MOD-007
+  - Anmeldung am Panel -> BASE-110_WEBSTACK_CORE
+  - Die Tabelle vpn_sessions: ENTFALLEN (D004-E02; im Zielschema nicht
+    angelegt). Kein Pfad dieses Moduls liest oder schreibt sie.
 
 ================================================================================
 5) TUNNELNEUTRALITAET
 ================================================================================
 
-  BASE-020 beschreibt BEIDE Tunnel-Typen, aber NICHT als identische
-  Mechanik. Die Tunnelneutralitaet liegt im VERTRAG, nicht im Flow:
+  BASE-020 beschreibt BEIDE Tunnel, aber nicht als gleiche Mechanik. Die
+  Neutralitaet liegt im VERTRAG:
+  - Nur zugelassene Connections sind zur Laufzeit aktiv.
+  - Der Beginn jeder Episode wird nach SV-1 gemeldet (BASE-070_020).
+  - SimUse=1 gilt systemweit (BASE-070 DEC-SC-06).
+  - Fail-Closed bei nicht erreichbarer oder unbestimmter Datenbank,
+    fuer WireGuard mit der Kulanzzeit nach BASE-020_040 Abschnitt 3.
+  - RESTRICT und DISABLE sind technisch durchsetzbar (BASE-080).
 
-  Beide Tunnel-Typen muessen denselben Systemvertrag erfuellen:
-  - Nur autorisierte Connections duerfen runtime-seitig aktiv sein
-  - Session-Start muss in vpn_sessions registriert werden
-  - SimUse=1 gilt systemweit
-  - Fail-Closed bei DB-Down / fehlenden Daten
-  - RESTRICT/DISABLE muessen technisch durchsetzbar sein
+  Der WEG ist verschieden:
+  - L2TP_IPSEC: FreeRADIUS entscheidet synchron je Versuch.
+  - WIREGUARD: das System steuert die Peer-Praesenz asynchron.
 
-  Der WEG wie sie diesen Vertrag erfuellen, ist verschieden:
-  - L2TP_IPSEC: RADIUS entscheidet synchron pro Login-Versuch
-  - WIREGUARD: SYSTEM kontrolliert Peer-Praesenz asynchron
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
+================================================================================

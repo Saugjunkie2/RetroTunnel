@@ -1,99 +1,403 @@
 ================================================================================
-BASE-020 — AAA CORE (INDEX)
+BASE-020 - AAA CORE (INDEX)
 ================================================================================
 DATEI: BASE-020_INDEX.txt
-VERSION: v1.0
-DATUM: 2026-04-19
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; Herkunft der neuen
+        Invarianten unvollstaendig; Abschnitt 6)
 
 ZWECK:
-  Gemeinsamer AAA-/Admission-Core fuer RetroTunnel. Definiert den
-  systemweiten Zugangsvertrag fuer beide Tunnel-Typen und traegt
-  die vollstaendige FreeRADIUS-Realisierung fuer L2TP/IPsec.
-
-  BASE-020 ist NICHT "nur RADIUS". Der Modulname AAA_CORE bedeutet:
-  gemeinsame Authentication/Authorization/Accounting-Grundnorm.
-  RADIUS ist die konkrete Realisierung fuer EINEN Tunnel-Typ.
-
-  WireGuard hat keinen RADIUS-Login-Flow. BASE-020 definiert den
-  Admission-Vertrag den auch der WG-Pfad erfuellen muss, aber die
-  konkrete WG-Realisierung lebt in BASE-040_TUNNEL_WIREGUARD.
-  Die tunnelneutrale Session-Truth/SimUse-Logik lebt in
-  BASE-070_SESSION_CORE.
+  Gemeinsamer AAA- und Admission-Kern. Definiert den systemweiten
+  Zugangsvertrag fuer beide Tunnel und traegt die FreeRADIUS-
+  Realisierung fuer L2TP/IPsec. AAA_CORE heisst NICHT "nur RADIUS":
+  RADIUS ist die Realisierung fuer EINEN Tunneltyp. WireGuard hat keine
+  Anmeldung; BASE-020 legt den Vertrag fest, den auch der WireGuard-Pfad
+  erfuellt, die Realisierung lebt in BASE-040. Laufzeit-Wahrheit, SimUse
+  und Sperrvertrag gehoeren BASE-070.
 
 VORGAENGER (Altkonzept):
-  B050_SQL_AAA_RADIUS.txt — AAA-Flow, SimUse, Fail-Closed
-  B056_RADIUS_SCHEMA_MAPPING.txt — radcheck/radreply Mapping, Guard
-  B165_ACCOUNTING_COLLECTOR_SESSION_MAPPING.txt — Accounting, Mapping
-  D002_SQL_FIRST_NO_MIGRATION.txt (Alt) — SQL-first ab Tag 1
-  D012_SESSION_CONTROL_A_B.txt — Truth/Guard/Repair
+  B050_SQL_AAA_RADIUS.txt - Anmeldefluss, SimUse, Fail-Closed
+  B056_RADIUS_SCHEMA_MAPPING.txt - radcheck/radreply, Guard
+  B165_ACCOUNTING_COLLECTOR_SESSION_MAPPING.txt - Accounting, Spool
+  B169 (On-Demand-Pruefung) - Nachfolger: Sonde P1
+  D002-Alt (SQL-first ab Tag 1), D012-Alt (Truth/Guard/Repair)
 
 VORGAENGER (neues Konzept, deprecated):
-  model/state_machines/SM_SESSION.txt — Session-Lifecycle (→ BASE-070)
+  model/state_machines/SM_SESSION.txt - Sitzungslebenszyklus (heute
+  BASE-070)
 
-ENTSCHEIDUNGEN DIE IN DIESE BASE EINGEFLOSSEN SIND:
-  - SQL-first ab Tag 1, kein chap-secrets (Alt-D002, uebernommen)
-  - RADIUS direct-read aus vpn_connection_l2tp_ipsec_auth
-    (Marco + Claude + ChatGPT konvergiert, 2026-04-18)
-  - radcheck/radreply NICHT als primaere operative Auth-Truth
+================================================================================
+1) ENTSCHEIDUNGEN
+================================================================================
+
+  BIS v1.0 (2026-04-18/19; Betreiber, Hauptarchitekt, Zweitmeinung):
+  - SQL-first ab Tag 1, kein chap-secrets (D002-Alt uebernommen)
+  - Direktes Lesen aus vpn_connection_l2tp_ipsec_auth; radcheck und
+    radreply sind keine Wahrheit
   - vpn_session_locks tunnelneutral, Owner BASE-070
-    (ChatGPT-Korrektur, Marco bestaetigt 2026-04-18)
-  - WireGuard-Admission als abweichender Vertragspfad, kein
-    Pseudo-Login (ChatGPT-Empfehlung, Marco bestaetigt 2026-04-18)
+  - WireGuard-Admission als eigener Vertragspfad, keine Schein-Anmeldung
+  - WireGuard-Kulanzzeit bei Datenbankausfall (Betreiberentscheidung vom
+    2026-04-18: fuenf Minuten, dann Dienst-Stop)
+  - Schluesselwechsel bei WireGuard erzwingt eine neue Episodengrenze
 
-DATEIEN IN DIESEM MODUL:
+  NEU IN v1.1 (Hauptarchitekt, BM-0019; Block M2-020):
+  - Format des Anmeldenamens vor jeder Suche; formwidrig heisst
+    unbekannt, ohne Datenbankzugriff, mit Platzhalter im Protokoll
+    (BASE-020_030 A1).
+  - Anmeldelesung als EINE Anweisung mit Schema-Stand, NT-Hash und
+    Zulassungsstand; Status vor dem Nachweis (A2 bis A6).
+  - Format des NT-Hash: 32 Zeichen [0-9a-f] (BASE-020_030 Abschnitt 1).
+  - SimUse-Baustein als Runner: Sonde ueber exec ohne Shell, P3 bis P5
+    als ein Aufruf; der Halter entsteht in der Routine aus dem
+    Zufallsgenerator des Datenbankservers (BASE-020_030 Abschnitt 3).
+  - Zusage abschliessend: Framed-IP-Address = fixed_ip und Class = Halter
+    (AAA-12). Der Abrechnungsabstand kommt allein aus accel-ppp.
+  - Freigabe nur auf dem Direktweg; nie beim Nachspielen; Accounting-On
+    und -Off aendern radacct nicht (BASE-020_030 Abschnitt 4).
+  - Puffer global geordnet ("solange nicht leer, alles hinein"); Grenzen
+    768 MiB, 1 GiB, 72 h (BASE-020_050 Abschnitt 4).
+  - radpostauth mit Gegenstelle; Aufbewahrung 30 Tage (radpostauth) und
+    180 Tage nach Abschluss (radacct) als Vorschlag (BASE-020_050
+    Abschnitt 5).
+  - Sperrwirkung je Ablehnungsgrund (BASE-020_070 Abschnitt 1).
+  - Antwortbudget 5 s je Anmeldung (BASE-020_030 Abschnitt 6).
+  - Notzugang ohne AAA (BF-0011): rtmgmt0 und Konsole (BASE-020_020
+    Abschnitt 4).
+  - Bewertung der WireGuard-Kulanzzeit samt Restrisiko (BF-0061, Anteil
+    BASE-020), zur unabhaengigen Pruefung vorgelegt (BASE-020_040
+    Abschnitt 3).
 
-  010  SCOPE_UND_BEGRIFFE     Was AAA in RetroTunnel bedeutet.
-                               Begriffe, Abgrenzung, Tunnelneutralitaet.
-  020  ADMISSION_VERTRAG      Gemeinsamer Zugangsvertrag fuer beide
-                               Tunnel-Typen. Entscheidungsklassen,
-                               Fail-Closed, Session-Signal-Vertrag.
-  030  L2TP_IPSEC_RADIUS      Volle FreeRADIUS-Realisierung.
-                               Direct-read, MSCHAPv2, Reply-Attribute,
-                               On-Demand-Janitor, DB-Down-Verhalten.
-  040  WIREGUARD_ADMISSION    Abweichendes Admission-Modell.
-                               Peer-Praesenz = Autorisierung.
-                               Vertragsbindung an Admission-Vertrag.
-  050  ACCOUNTING_ABGRENZUNG  radacct vs vpn_sessions.
-                               Was ist Forensik, was ist Truth.
-  060  OWNER_GRENZEN          Was BASE-020 ownt, was nicht.
-                               Grenzregeln gegen Scope-Drift.
-  070  REJECT_REASONS         Allowlist erlaubter R_*-Strings fuer
-                               FreeRADIUS Reply-Messages. Kanonische
-                               Liste, kein Freitext.
-  090  INVARIANTEN            AAA-01..AAA-xx. Harter Vertrag.
-  095  TESTS                  T-AAA-01..xx. Definition of Done.
+================================================================================
+2) DATEIEN
+================================================================================
 
-ABHAENGIGKEITEN:
+  BASE-020_INDEX.txt                    dieser Index
+  BASE-020_010_SCOPE_UND_BEGRIFFE.txt   Begriffe, Abgrenzung,
+                                        Tunnelneutralitaet
+  BASE-020_020_ADMISSION_VERTRAG.txt    Eingaben, Entscheidungsklassen,
+                                        Pruefkette, Fail-Closed,
+                                        Notzugang, Beitrag zum
+                                        Signalvertrag
+  BASE-020_030_L2TP_IPSEC_RADIUS.txt    Pruefkette A1 bis A7, SimUse
+                                        P1 bis P6, Accounting-Pfad,
+                                        Postauth, Stoerung, Rechte,
+                                        Konfigurationsvertrag
+  BASE-020_040_WIREGUARD_ADMISSION.txt  Peer-Praesenz, Kulanzzeit
+                                        (WG-GRACE-01..05), Restrisiko,
+                                        Schluesselwechsel, DNS
+                                        (WG-01..05)
+  BASE-020_050_ACCOUNTING_ABGRENZUNG.txt  Rolle von radacct, Schema
+                                        radacct/radpostauth,
+                                        Abfrageregeln, Puffer,
+                                        Aufbewahrung
+  BASE-020_060_OWNER_GRENZEN.txt        Owner-Grenzen, Lese-, Schreib-
+                                        und Aufrufgrenzen
+  BASE-020_070_REJECT_REASONS.txt       Allowlist der R_-Codes,
+                                        Sperrwirkung
+  BASE-020_090_INVARIANTEN.txt          Invarianten AAA-01..AAA-42
+  BASE-020_095_TESTS.txt                57 Abnahmetests
+
+================================================================================
+3) ZAEHLUNG
+================================================================================
+
+  Invarianten: AAA-01..AAA-42 (42). AAA-01 bis AAA-31 behalten ihr Thema
+  aus v1.0 (teils neu gefasst), AAA-32 bis AAA-42 sind neu.
+  Tests: T-AAA-01..T-AAA-57 (57), lueckenlos. Die Tests der v1.0 sind neu
+  geordnet; T-AAA-02 und T-AAA-06 behalten ihr Thema.
+  Vertragsklauseln ohne eigene Invariante: WG-GRACE-01..05 und WG-01..05
+  (BASE-020_040), A1 bis A7, P1 bis P6, M1 bis M4 (BASE-020_030), AR-1 bis
+  AR-7 (BASE-020_050), RM-1 bis RM-5 (BASE-020_070).
+
+================================================================================
+4) ABHAENGIGKEITEN UND PANEL
+================================================================================
+
   REQUIRES:
-    BASE-000_SQL_FIRST (Naming, Prefixe, Registry, DB-User GRANTs)
-    BASE-005_PLATFORM_CORE (OS-Baseline, Service-User, Lifecycle)
-    BASE-010_IDENTITY_CORE (Auth-Split Schema, Connection-Lifecycle,
-                            Reason-Registry, Write-Path)
+    BASE-000_SQL_FIRST (Rechte des Kontos radius, KO-2, VR-1 bis VR-4,
+      Schema-Stand SS-5, Registry RAD)
+    BASE-005_PLATFORM_CORE (Konto freerad, Pfade, Start der Plattform,
+      Secrets C-1 und D-3, Haertung)
+    BASE-010_IDENTITY_CORE (Auth-Tabelle, Zulassungsstand, Kennwort- und
+      Schluesselwechsel, Widerruf)
+    BASE-070_SESSION_CORE (SimUse-Baustein, zwei Routinen, Sonde,
+      Bereinigung, Signalvertrag, Pufferregeln P-a bis P-h)
+    BASE-090_SETTINGS_CORE (Keys der Sperre, der Sonde, der Kulanzzeit,
+      des Abrechnungsabstands)
   INFLUENCES:
-    BASE-030_TUNNEL_L2TP_IPSEC (konsumiert RADIUS-Entscheidung)
-    BASE-040_TUNNEL_WIREGUARD (konsumiert Admission-Vertrag)
-    BASE-050_FIREWALL_CORE (Connect-Gate nutzt Admission-Ergebnis)
-    BASE-070_SESSION_CORE (Session-Start-Signal, Guard-Vertrag)
-    BASE-080_POLICY_APPLY_CORE (Policy-Apply nach Admission)
+    BASE-030_TUNNEL_L2TP_IPSEC (fragt den AAA-Dienst; Schlussriegel,
+      Class, Zeitlimit, Abstand; ANF-AAA-04)
+    BASE-040_TUNNEL_WIREGUARD (erfuellt den Admission- und den
+      Kulanzzeit-Vertrag; ANF-AAA-10)
+    BASE-050_FIREWALL_CORE (Freigabe-Set nach der Zusage; Notzugang)
+    BASE-070_SESSION_CORE (radacct als Protokoll und Buchungsquelle)
+    BASE-080_POLICY_APPLY_CORE (Herstellung nach der Zusage)
+    MOD-005 (Sperren nur nach "Fehlversuch: ja"), MOD-007 (Aufbewahrung)
 
-PLATTFORM-CONTRACT (BASE-005):
-  a) systemd-Unit(s): freeradius.service (Owner: BASE-020)
-  b) Linux-User: freerad (FreeRADIUS Daemon-User)
-  c) Endpunkte: localhost:1812/udp (Auth), localhost:1813/udp (Acct)
-     Kein WAN-Exposure (nur accel-ppp/strongSwan auf localhost)
-  d) Pfade: /etc/freeradius/3.0/ (Config), /var/log/freeradius/ (Logs)
-  e) Secrets: DB-Passwort fuer radius DB-User (/etc/freeradius/...)
-  f) Dependencies: Requires=mariadb.service (harte Abhaengigkeit)
-  g) Readiness: Prozess laeuft UND DB-Verbindung etabliert
-  h) Restart: Restart=on-failure (systemd)
+  PANEL-CONSUMABILITY (DP-07):
+  - je Connection die letzten Versuche aus radpostauth (Code, Zeit,
+    Gegenstelle); ein Kunde nur fuer seine Anmeldenamen (BASE-110)
+  - Erlaeuterung je Ablehnungsgrund (Uebersetzung im Panel)
+  - Verwaltung: Zahl je Code und Zeitraum; Anteil der Backend-Gruende als
+    Gesundheitssignal; Fuellstand und Meldungen des Puffers
+  - KEINE Anzeige von Sperren und kein Knopf "Sperre loeschen" (SC-20).
+    v1.0 nannte "SimUse-Lock-Status einsehbar" und "On-Demand-Janitor
+    manuell ausloesbar": Das erste entfaellt, das zweite gehoert zur
+    Bereinigung von BASE-070, nicht zu diesem Modul.
 
-PANEL-CONSUMABILITY (DP-07):
-  - Panel zeigt Auth-Status pro Connection (authenticated/rejected/never)
-  - Panel zeigt letzte Auth-Events (radpostauth, anonymisiert)
-  - Admin-Panel: SimUse-Lock-Status einsehbar (read-only)
-  - Admin-Panel: On-Demand-Janitor manuell ausloesbar
-  - SOLL/IST: RADIUS-Health (DB-Verbindung, Queue-Tiefe)
+================================================================================
+5) PLATTFORM-CONTRACT (BASE-005_000 Abschnitt 5; ANF-PF-01, ANF-PF-05)
+================================================================================
+
+  Dieses Modul hat genau einen Dienst: freeradius.service. Die
+  Registries von BASE-005 fuehren die Eintraege (ANF-AAA-03).
+
+  a) UNIT: freeradius.service (Paket, mit Drop-in von RetroTunnel).
+     Start PLATTFORM: deaktiviert; gestartet vom Start der Plattform nach
+     PRUEFEN (BASE-005_080 Abschnitt 3, Phase 5). mariadb.service gehoert
+     der Plattform (ANF-PF-01 a).
+  b) LINUX-USER: freerad (Gruppe freerad). Die Gruppe erlaubt den Socket
+     der Sonde (/run/retrotunnel/session/check.sock, root:freerad 0660).
+  c) ENDPUNKTE: 127.0.0.1:1812/udp (Anmeldung), 127.0.0.1:1813/udp
+     (Accounting); SERVER_INTERN, kein WAN, kein IPv6. Datenbank ueber
+     den Socket /run/mysqld/mysqld.sock. Als Client: der Socket der Sonde.
+  d) PFADE: /etc/freeradius/3.0/ (Konfiguration, Paket),
+     /etc/freeradius/3.0/retrotunnel/ (eigene Teile; root:freerad 0750),
+     /var/lib/vpn-accounting/l2tp-acct-buffer/ (Puffer; freerad:freerad
+     0700), /var/log/freeradius/ (Paket; ohne Kennwoerter), /run/
+     freeradius/ (Laufzeit, j). Aufgerufenes Werkzeug:
+     /usr/local/bin/vpn-session-check (BASE-070).
+  e) SECRETS:
+     - Shared Secret (BASE-005_060 C-1): /etc/freeradius/3.0/
+       clients.conf, root:freerad 0640; zweiter Ort /etc/accel-ppp.conf
+       (BASE-030).
+     - Zugang des Kontos radius (D-3): /etc/freeradius/3.0/retrotunnel/
+       db-radius.conf, root:freerad 0640, eingebunden vom sql-Modul;
+       Format: Benutzername und Kennwort des Kontos, Socket. Leser
+       FreeRADIUS.
+     - NT-Hashes (C-2): nur je Anfrage im Speicher.
+  f) DEPENDENCIES: After=mariadb.service OHNE Requires= (ANF-PF-01 b).
+     Keine Abhaengigkeit von vpn-sessiond (die Sonde faellt auf UNKNOWN
+     zurueck).
+  g) READINESS: ExecStartPre bestanden (n), der Prozess lauscht auf
+     127.0.0.1:1812 und 1813 und haelt Verbindungen zur Datenbank
+     (BASE-005_080, Pruefung D).
+  h) RESTART/RELOAD/RECOVERY: Restart=on-failure (RestartSec 5 s).
+     Aenderungen der Konfiguration wirken mit einem Neustart; der Puffer
+     ueberdauert ihn, accel-ppp wiederholt offene Anfragen. Eine
+     Datenbankstoerung ist kein Grund zum Neustart (BASE-020_030
+     Abschnitt 6).
+  i) CAPABILITIES UND SCHREIBBARE PFADE: keine Capabilities (Ports ueber
+     1024). H-1 und H-2 gelten; schreibbar nur der Puffer,
+     /var/log/freeradius/ und /run/freeradius/. ABWEICHUNG von H-4 mit
+     Grund: AF_INET fuer UDP auf 127.0.0.1 ist der Zweck des Dienstes;
+     dazu AF_UNIX (Datenbank, Sonde); IPAddressAllow=localhost,
+     IPAddressDeny=any. vpn-session-check laeuft als Kind mit denselben
+     Grenzen.
+  j) LOCK-DATEIEN, LAUFZEITORDNER: /run/freeradius/ (freerad:freerad
+     0750; RuntimeDirectory), darin PID-Datei und Steuersocket des
+     Pakets. Keine weiteren Sperrdateien; die Sperren der Anmeldung
+     liegen in der Datenbank (BASE-070_030).
+  k) GRENZEN: LimitNOFILE 65536, TasksMax 4096 (BASE-005_020 Abschnitt
+     8); hoechstens 64 Bearbeiter und 64 Verbindungen zur Datenbank;
+     TimeoutStartSec 60 s (mit ExecStartPre), TimeoutStopSec 30 s;
+     Antwortbudget je Anmeldung 5 s; Aufrufgrenze der Sonde 3 s.
+  l) STATUS: keine eigene Statusdatei. Meldecodes im Journal:
+     SCHEMA_MISMATCH, ACCT_BUFFER_NOT_EMPTY, ACCT_BUFFER_INTERIM_DROPPED,
+     ACCT_BUFFER_FULL, ACCT_BUFFER_AGED_OUT; je Entscheidung eine Zeile
+     (BASE-020_030 Abschnitt 8 i). Scheitert der Start, meldet die
+     Plattform PLATFORM_START_FAILED (Ergebnis TEILWEISE).
+  m) DATENBANKKONTO: radius (Rechte BASE-000_010 Abschnitt 2.2; hier
+     bestaetigt in BASE-020_030 Abschnitt 7); Zugangsdatei siehe e).
+  n) ZEIT UND SCHEMA-STAND: Schema-Stand ja - ExecStartPre prueft als
+     freerad mit dem Zugang radius den Stand gegen das Soll der
+     ausgelieferten Fassung; ungleich oder unbestimmt: Die Unit startet
+     nicht und meldet SCHEMA_MISMATCH (ANF-PF-01 e). Im Betrieb in jeder
+     Abfrageart (A3, AR-7). Zeit: mittelbar - die Plattform startet den
+     Dienst erst nach der Bedingung S-0; die Zeitspalten folgen der
+     Systemzeit.
+  o) ANHALTEN UND WIEDERANLAUF: vpn-platform-stop haelt freeradius an
+     (BASE-005_010). Danach scheitern neue L2TP-Anmeldungen (keine
+     Antwort); bestehende Sitzungen laufen weiter (acct-timeout = 0).
+     Der Puffer bleibt auf der Platte; nach dem Start wird er
+     nachgespielt. Kein Aufraeumen noetig.
+
+================================================================================
+6) STAND UND NACHZUG
+================================================================================
+
+  v1.1 (2026-12-11; Block M2-020). Die Dateien lagen auf dem Stand v1.0
+  (INDEX 2026-04-19, _070 2026-05-11). Nachgezogen sind:
+  - die im Changelog beschriebenen Aenderungen (BF-0010): Signalvertrag
+    (v1.5, heute ersetzt durch BASE-070_020), DNS-Vertrag WG-01..05
+    (v1.7), Markierung der Kulanzzeit-Keys (v1.8), Vertrag
+    WG-GRACE-01..05 (v2.1.3), D004-Folgen in _020, _040, _050, _090
+    (v2.1.4), Gruppe D (v2.1.5), awg-quick@awg0 statt wg-quick@wg0 und
+    der Stop von Hand (v2.1.9), -Alt-Markierung (v2.1.11), Forward-
+    Admission nach Option C (v2.1.15);
+  - die Anforderungen BASE-000 ANF-SQL-03, BASE-005 ANF-PF-01 und
+    ANF-PF-05, BASE-010 ANF-ID-07, BASE-070 ANF-SC-04, ANF-SC-05,
+    ANF-SC-06 und ANF-SC-16 a, BASE-080 ANF-PA-05, BASE-090 ANF-ST-08
+    (Anteil BASE-020); die Antworten stehen in Abschnitt 8;
+  - die Befunde in ihrem Anteil BASE-020: BF-0001 (D004: vpn_sessions
+    nur noch als entfallen), BF-0010 (Nachzug), BF-0011 (Notzugang statt
+    "out-of-band"), BF-0012 (AAA-04 mit Schlussriegel deny), BF-0061
+    (Kulanzzeit benannt, Restrisiko beschrieben und bewertet; das
+    Urteil faellt in der unabhaengigen Pruefung), BF-0124 Funde 17 bis 21
+    (R_SIMUSE_GUARD_BUSY; eigene Postauth-Abfrage nach RM-3, bis v1.0
+    R-03; AAA-10 auf SQL-07; Pfade nach BASE-005; vpn_connection_id ohne
+    eigenen Typ hier, der Typ steht in BASE-010; T-AAA-40 zaehlt die
+    leere Zeichenkette folgerichtig als Verstoss, bei ACCEPT steht NULL;
+    "pppd/xl2tpd" entfernt).
+  Neu entschieden: Abschnitt 1 (NEU IN v1.1). Invarianten AAA-32 bis
+  AAA-42 neu, AAA-06, -21, -23, -24, -25 neu gefasst; Tests neu
+  geordnet.
+  HERKUNFT: Die Spurensaetze RT_BASE-020_0xx zitieren v1.0 (Stand der
+  Baseline); die neuen Invarianten haben noch keinen Herkunftsnachweis.
+  Deshalb fuehrt die Modulpruefung das Modul als Entwurf.
+
+================================================================================
+7) ANFORDERUNGEN AN NACHBARMODULE
+================================================================================
+
+  ANF-AAA-01 (BASE-010)
+    subaccount_nt_hash im Format aus BASE-020_030 Abschnitt 1 (32 Zeichen
+    [0-9a-f]): Typ CHAR(32) ascii_nopad_bin mit CHECK statt VARCHAR(255);
+    Anlage und KW-2 erzeugen genau dieses Format.
+  ANF-AAA-02 (BASE-000)
+    a) Registry RAD nach BASE-020_050 Abschnitt 2 (Spalten, Kollationen,
+       Indizes; radpostauth.callingstationid neu; class bleibt leer).
+    b) BASE-000_010 Abschnitt 2.2: Der Satz "ob eine Accounting-Abfrage
+       nasreload schreibt, klaert BASE-020" wird zu "keine Abfrage
+       schreibt nasreload (BASE-020_030 Abschnitt 7)". Die Rechte sind
+       sonst bestaetigt.
+  ANF-AAA-03 (BASE-005)
+    Eintraege fuer den Plattform-Contract (Abschnitt 5): Pfad
+    /etc/freeradius/3.0/retrotunnel/ und die Zugangsdatei (Registries
+    _040, _050 Abschnitt 3, _060 D-3), Rechte von clients.conf (root:
+    freerad 0640), Abweichung H-4 (AF_INET nur Loopback) in _050
+    Abschnitt 5, Pruefung D in _080 nach Abschnitt 5 g.
+  ANF-AAA-04 (BASE-030)
+    a) accel-ppp [radius] timeout groesser als das Antwortbudget
+       (Vorschlag 6 s; heute ungesetzt, also 3 s).
+    b) single-session=deny statt replace (BASE-070 DEC-SC-06; BF-0012).
+    c) Class aus der Zusage unveraendert in jeder Abrechnungsmeldung
+       zuruecksenden (E-AAA-02).
+    d) Acct-Session-Id ueber Neustarts eindeutig und schon im
+       Access-Request (Sonde, P1; E-AAA-07).
+    e) acct-interim-interval aus radius_acct_interim_seconds (RENDER,
+       Vorschlag 60) statt fest 300 (ANF-ST-08).
+    f) NAS-IP-Address 127.0.0.1 (ein NAS; P3).
+  ANF-AAA-05 (MOD-007)
+    Aufbewahrungslauf: radpostauth nach 30 Tagen; radacct 180 Tage nach
+    acctstoptime und nur mit abgeschlossenem Buchungsstand; Buchungsstand
+    nie vor seiner Zeile (BASE-020_050 Abschnitt 5; ANF-SC-05).
+  ANF-AAA-06 (BASE-090)
+    Keys anmelden: radius_postauth_retention_days (Vorschlag 30, Grenzen
+    7..90) und radius_acct_retention_days (Vorschlag 180, Grenzen
+    60..730) mit der Konsistenzregel radius_acct_retention_days >
+    vpn_l2tp_late_acct_window_days. ANF-ST-08: Vorschlag 60 bestaetigt;
+    Wirkung RENDER ueber accel-ppp (BASE-030), der AAA-Dienst sendet kein
+    Acct-Interim-Interval.
+  ANF-AAA-07 (BASE-070)
+    a) Namen und Vertrag der zwei Routinen festlegen (Arbeitsnamen
+       l2tp_admission_try und l2tp_admission_release): Eingaben und die
+       Rueckgaben ZUGELASSEN mit Halter, AKTIV, BELEGT, GEAENDERT
+       (BASE-020_030 Abschnitt 3); der Halter entsteht in der Routine
+       (mindestens 96 Bit aus dem Zufallsgenerator des Servers); die
+       Freigabe nimmt Anmeldename und Class.
+    b) Werte fuer die Konsistenzregeln: Aufrufgrenze der Sonde im
+       AAA-Dienst 3 s (zu K-d); laengste Verweildauer im Puffer 72 h
+       (zu K-e).
+  ANF-AAA-08 (MOD-005)
+    Nur Codes mit "Fehlversuch: ja" zaehlen (BASE-020_070 Abschnitt 1);
+    Quelle radpostauth (eigener Zugang, ANF-SQL-12) oder das Journal.
+  ANF-AAA-09 (BASE-110)
+    Protokollanzeige aus radpostauth ohne pass, ein Kunde nur fuer seine
+    Anmeldenamen; Erlaeuterung je Code (R_SIMUSE_GUARD_BUSY: "gleich
+    erneut versuchen"); keine Anzeige von Sperren.
+  ANF-AAA-10 (BASE-040)
+    BASE-040_060 an die Fassung v1.1 des Kulanzzeit-Vertrags angleichen:
+    "Hybrid-Entscheidung des Owners" heisst Betreiberentscheidung vom
+    2026-04-18; die Zuordnung in Abschnitt 8 nennt die neuen Klauseln;
+    BASE-040_050 Fall C bleibt die Quelle der Meldung des Beginns.
+
+================================================================================
+8) ANTWORTEN AUF DIE ANFORDERUNGEN AN DIESES MODUL
+================================================================================
+
+  ANF-SQL-03 (BASE-000): a) BASE-020_030 Abschnitt 7 (je Tabelle
+    bestaetigt; nasreload braucht keine Abfrage); vpn_sessions nur als
+    entfallen. b) BASE-020_050 Abschnitt 2 (utf8mb4_nopad_bin) und A2
+    (Kollation der Spalte). c) AAA-38. d) A3, AR-7, AAA-34; Antwort an den
+    NAS: Access-Reject, bei Accounting der Puffer. e) BASE-020_030
+    Abschnitt 5. f) BASE-020_050 Abschnitt 5 (30 Tage; ANF-AAA-05).
+  ANF-ID-07 (BASE-010): Format des NT-Hash in BASE-020_030 Abschnitt 1;
+    gelesen ohne Chiffrat (A2); widerrufen heisst ohne Auth-Zeile (A4).
+  ANF-PF-01 (BASE-005): a) bis e) Abschnitt 5 a, f, d/e, d, n; der
+    Schreiber des Puffers ist FreeRADIUS als freerad (bestaetigt).
+  ANF-PF-05 (BASE-005): Abschnitt 5 a) bis o).
+  ANF-SC-04 (BASE-070): a) A2, P1 bis P5; b) P3 bis P5, Freigabe in
+    BASE-020_030 Abschnitt 4; c) BASE-020_050 Abschnitt 4; d) AR-1 bis
+    AR-4; e) vpn_sessions nur noch als entfallen (alle Dateien); f)
+    AAA-38.
+  ANF-SC-05 (BASE-070): BASE-020_050 Abschnitte 1 und 5.
+  ANF-SC-06 (BASE-070): BASE-020_070 (R_SIMUSE_GUARD_BUSY neu,
+    R_SIMUSE_ACTIVE auf Sonde und radacct, beide "Fehlversuch: nein");
+    SimUse-Ablehnungen stehen in radpostauth und im Journal, nicht im
+    Lebenszyklus-Protokoll.
+  ANF-SC-16 a (BASE-070): A1, AAA-32.
+  ANF-PA-05 (BASE-080): P6, AAA-12.
+  ANF-ST-08 (BASE-090): BASE-020_030 Abschnitt 8 f (Anteil BASE-020;
+    der Anteil BASE-030 folgt dort, ANF-AAA-04 e).
+
+================================================================================
+9) OFFENE PUNKTE UND ZU VERIFIZIERENDE ANNAHMEN
+================================================================================
+
+  OFFENE PUNKTE:
+  OPEN-AAA-01  Die Obergrenze 900 s von wg_failclosed_grace_seconds
+               (BASE-090) geht ueber die Betreiberentscheidung (fuenf
+               Minuten) hinaus. Frage an den Betreiber: Obergrenze 300 s
+               oder Freigabe hoeherer Werte (BASE-020_040 Abschnitt 3).
+  OPEN-AAA-02  Die Aufbewahrungsfristen (30 und 180 Tage) sind
+               Vorschlaege des Hauptarchitekten; die Keys meldet
+               BASE-090 an (ANF-AAA-06).
+  OPEN-AAA-03  Namen und Vertrag der zwei Routinen legt BASE-070 fest
+               (ANF-AAA-07); bis dahin gelten die Arbeitsnamen.
+
+  ANNAHMEN (nicht praktisch geprueft; je mit Ausweichweg):
+  E-AAA-01  FreeRADIUS kann die Anmeldelesung als eine Anweisung
+            auswerten, auch wenn kein Name passt (Zeile mit Stand und
+            leeren Feldern). AUSWEICHWEG: Stand in einer eigenen
+            Anweisung unmittelbar davor auf derselben Verbindung; Hash
+            und Zulassungsstand bleiben eine Anweisung.
+  E-AAA-02  accel-ppp sendet Class aus der Zusage unveraendert in jeder
+            Abrechnungsmeldung zurueck (RFC 2865). AUSWEICHWEG: keine;
+            ohne Ruecksendung wird nie freigegeben, die Sperre laeuft
+            nach ihrer TTL ab - ein Versuch in dieser Zeit erhaelt
+            R_SIMUSE_GUARD_BUSY statt R_SIMUSE_ACTIVE; die Sicherheit
+            bleibt.
+  E-AAA-03  Eine gespeicherte Prozedur mit Ergebniszeile laesst sich
+            ueber das sql-Modul aufrufen (Mehrfachergebnisse des
+            Treibers). AUSWEICHWEG: kleines Hilfsprogramm ueber exec mit
+            eigener Verbindung des Kontos radius.
+  E-AAA-04  Das mschap-Modul nimmt NT-Password als 32 Hex-Zeichen.
+            AUSWEICHWEG: Umwandlung in 16 Byte in der Anmeldelesung.
+  E-AAA-05  Der Leser des Ablagemoduls spielt in Eingangsreihenfolge
+            nach. AUSWEICHWEG: die Annahmezeit (M2) steht in jedem
+            Eintrag; die Abfrageregeln AR-1 bis AR-4 vertragen jede
+            Reihenfolge ohne Zaehlerverlust.
+  E-AAA-06  Die Zeitlimits (Verbindungsaufbau, Lesen,
+            innodb_lock_wait_timeout, Hoechstlaufzeit je Anweisung)
+            lassen sich je Verbindung des sql-Moduls setzen.
+            AUSWEICHWEG: die Hoechstzeit je Anfrage von FreeRADIUS als
+            harte Grenze.
+  E-AAA-07  accel-ppp traegt Acct-Session-Id schon im Access-Request.
+            AUSWEICHWEG: Sonde ohne Kennung; eine eigene Sitzung im
+            Aufbau kann dann als TRANSITION gelten (Ablehnung
+            R_SIMUSE_GUARD_BUSY, der naechste Versuch gelingt).
 
 ================================================================================
 CHANGELOG

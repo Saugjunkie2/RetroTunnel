@@ -1,252 +1,367 @@
 ================================================================================
-BASE-020 — L2TP/IPsec RADIUS REALISIERUNG
+BASE-020 - L2TP/IPsec: FREERADIUS-REALISIERUNG
 ================================================================================
 DATEI: BASE-020_030_L2TP_IPSEC_RADIUS.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Vollstaendige FreeRADIUS-Realisierung des Admission-Vertrags
-  fuer L2TP/IPsec-Verbindungen. RADIUS ist der AAA-Backbone
-  fuer diesen Tunnel-Typ.
+  Realisierung des Admission-Vertrags fuer L2TP/IPsec mit FreeRADIUS:
+  Pruefkette, SimUse-Baustein (Runner fuer BASE-070), Antwort,
+  Accounting-Pfad, Postauth, Stoerungsverhalten, Rechte des Kontos
+  radius und Konfigurationsvertrag. Beschrieben ist WAS gilt, nicht der
+  Code der Konfiguration.
 
-  Diese Datei ist die Nachfolgerin von B050, B056 und Teilen von
-  B165 aus dem Altkonzept, angepasst an den RetroTunnel-Kanon
-  (Auth-Split, vpn_sessions als Truth, direct-read).
-
-VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING
-
-================================================================================
-1) ARCHITEKTUR-ENTSCHEIDUNG: DIRECT-READ (keine materialisierten Kopien)
-================================================================================
-
-  RADIUS liest Auth-Daten DIREKT aus der kanonischen SoT-Tabelle
-  vpn_connection_l2tp_ipsec_auth. NICHT aus materialisierten
-  radcheck/radreply-Kopien.
-
-  BEGRUENDUNG (Marco + Claude + ChatGPT konvergiert, 2026-04-18):
-  a) SQL-first: Eine Wahrheit, ein Ort. Materialisierte Kopien
-     erzeugen eine zweite operative Wahrheit mit Sync-/Drift-Risiko.
-  b) Kanon-Konsistenz: BASE-000_010 gibt dem radius DB-User bereits
-     SELECT auf vpn_connection_l2tp_ipsec_auth. Der Kanon zeigt
-     bereits in Richtung direct-read.
-
-  c) Sicherheit: Auth-Secrets (NT-Hash) sollten nicht als
-     Schattenkopien in radcheck existieren. Ein Mismatch zwischen
-     SoT und Kopie ist ein AuthN-/Security-Problem.
-  d) Wartbarkeit: Kein Sync-Job, kein Drift-Handling, kein Rebuild.
-
-  TECHNISCHE UMSETZUNG:
-  FreeRADIUS SQL-Modul unterstuetzt Custom Queries ueber
-  authorize_check_query und authorize_reply_query. Diese werden
-  so konfiguriert, dass sie direkt gegen die kanonischen Tabellen
-  lesen. Das ist kein Hack, sondern ein unterstuetzter Konfigurations-
-  pfad des FreeRADIUS SQL-Moduls.
-
-  KONSEQUENZ FUER radcheck/radreply:
-  radcheck und radreply werden NICHT als Runtime-Tabellen befuellt.
-  Sie existieren als leere FreeRADIUS-Standard-Tabellen in der DB
-  (werden bei FreeRADIUS-Installation angelegt), haben aber KEINE
-  operative Funktion. Kein Sync-Job, kein Writer, kein Consumer.
+VORGAENGER: B050_SQL_AAA_RADIUS, B056_RADIUS_SCHEMA_MAPPING, Teile von
+  B165 (Accounting) und B169 (On-Demand-Pruefung). Abweichungen: kein
+  vpn_sessions (D004-E02), SimUse nach BASE-070_030 Abschnitt 4.
 
 ================================================================================
-2) RADIUS AUTHORIZE FLOW (Pruefkette, kanonisch)
+1) DIRECT-READ (keine Kopien der Zugangsdaten)
 ================================================================================
 
-  FreeRADIUS authorize-Section, Reihenfolge MUST:
+  FreeRADIUS liest die Zugangsdaten DIREKT aus
+  vpn_connection_l2tp_ipsec_auth (Owner BASE-010) und den
+  Zulassungsstand aus vpn_connections, nicht aus radcheck oder radreply.
 
-  2.1) USERNAME NORMALISIERUNG
-    User-Name wird getrimmt (Whitespace). Keine Transformation.
-    subaccount_login ist case-sensitive (Base32 lowercase).
+  BEGRUENDUNG (Betreiber, Hauptarchitekt und Zweitmeinung, 2026-04-18):
+  a) Eine Wahrheit, ein Ort: Kopien erzeugen eine zweite Wahrheit mit
+     Drift.
+  b) Der NT-Hash existiert nicht als Schattenkopie.
+  c) Kein Abgleichsjob, kein Neuaufbau.
+  d) Das Konto radius erreicht die Tabellen, die eine Anmeldung steuern
+     koennten (radcheck, radreply, Gruppen), gar nicht (Abschnitt 7).
 
-  2.2) IDENTITY LOOKUP (direct-read)
-    Custom authorize_check_query:
-    Liest aus vpn_connection_l2tp_ipsec_auth + vpn_connections:
+  FOLGE: radcheck, radreply, radgroupcheck, radgroupreply und
+  radusergroup existieren als leere Standardtabellen ohne Funktion;
+  ihre Abfragen sind abgeschaltet (Abschnitt 8, NEBENPFADE).
 
-    Benoetigte Daten:
-      - subaccount_nt_hash (NT-Password fuer MSCHAPv2)
-      - vpn_connection_id (fuer SimUse-Check und Session-Signal)
-      - op_status (fuer Status-Pruefung)
-      - op_reason_code (fuer Reason-Logging)
-      - tunnel_type (muss L2TP_IPSEC sein, Plausibilitaet)
-      - fixed_ip (fuer Framed-IP-Address Reply)
-      - fixed_ipv6 (NULL bei L2TP_IPSEC, Vollstaendigkeit)
-
-    Wenn kein Treffer → REJECT (R_AUTH_UNKNOWN_IDENTITY, BASE-020_070)
-    Wenn tunnel_type != L2TP_IPSEC → REJECT (R_AUTH_TUNNEL_TYPE_MISMATCH,
-                                              BASE-020_070; Fehlkonfiguration)
-
-  2.3) STATUS-PRUEFUNG
-    op_status = DISABLED → REJECT (R_ACCOUNT_DISABLED, BASE-020_070)
-    op_status = ACTIVE oder RESTRICTED → weiter
-
-  2.4) CREDENTIAL-VERIFIKATION
-    FreeRADIUS MSCHAPv2-Modul vergleicht Client-Challenge gegen
-    den aus der DB geladenen NT-Hash (NT-Password Attribut).
-    Bei Mismatch → REJECT (R_AUTH_CREDENTIALS_INVALID, BASE-020_070)
-
-  2.5) ON-DEMAND JANITOR (vor SimUse)
-    Vor der SimUse-Pruefung: On-Demand Cleanup fuer die
-    vpn_connection_id ausfuehren. Schliesst stale/ghost Sessions
-    in vpn_sessions. Detail → BASE-070 (Owner).
-    Rate-limited, cached (B169-Muster).
-
-  2.6) SIMUSE-PRUEFUNG
-    Pruefe vpn_sessions: Offene Session (closed_at IS NULL) fuer
-    diese vpn_connection_id?
-    Wenn ja (nach On-Demand Janitor) → REJECT (R_SIMUSE_ACTIVE, BASE-020_070)
-
-  2.7) GUARD ERWERBEN (vpn_session_locks)
-    INSERT INTO vpn_session_locks (vpn_connection_id, acquired_at,
-    expires_at) VALUES (:id, NOW(), NOW() + :lock_ttl)
-    Lock-TTL: vpn_active_session_lock_ttl_seconds (Settings-Key,
-    SQL-first, Fallback per B057 Fail-Class).
-    HINWEIS: Keyname prefixed (vpn_), finale Normierung in BASE-090.
-    Wenn UNIQUE-Constraint verletzt (Lock existiert, nicht expired)
-    → REJECT (SimUse-Guard aktiv)
-    Wenn Lock expired → Expired Lock loeschen, neuen setzen
-
-  2.8) ACCEPT
-    FreeRADIUS antwortet mit Access-Accept.
+  FORMAT DES NT-HASH (ANF-ID-07; hier festgelegt): MD4 ueber das
+  Kennwort in UTF-16LE, gespeichert als genau 32 Zeichen [0-9a-f]
+  (Kleinschreibung, ohne Praefix, ohne Trennzeichen). Er ist
+  kennwortgleich fuer MSCHAPv2 und damit ein Geheimnis (BASE-005_060
+  C-2): Er erscheint nie in einer Antwort, einem Protokoll, dem Puffer
+  oder dem Panel. Erzeugt wird er allein im Kennwortwechsel von BASE-010
+  (KW-2) bzw. in der Anlage.
 
 ================================================================================
-3) RADIUS REPLY ATTRIBUTE (authorize_reply_query)
+2) PRUEFKETTE (authorize und authenticate; Reihenfolge MUST)
 ================================================================================
 
-  Custom authorize_reply_query liest aus vpn_connections:
+  A1  FORMAT (ANF-SC-16 a)
+      User-Name muss genau dem Muster ^vpn_[a-z2-7]{16}$ entsprechen
+      (20 Zeichen, byteweise). Nichts wird gekuerzt, umgewandelt oder
+      abgeschnitten; ein Bereich (DOMAIN\, @realm) ist ein Formfehler.
+      Formwidrig -> REJECT R_AUTH_UNKNOWN_IDENTITY, OHNE Datenbankzugriff
+      (ein solcher Name kann keine Connection bezeichnen). Im Protokoll
+      steht dann nicht der gesendete Name, sondern ein Platzhalter
+      (Abschnitt 5): Wer sich vertippt, gibt dort oft sein Kennwort ein.
 
-  PFLICHT (MUST):
-    Framed-IP-Address = vpn_connections.fixed_ip
-    (Stabile IP pro Connection, keine Random-Leases. B061-Muster.)
+  A2  ANMELDELESUNG (EINE Anweisung, festgeschriebenes Lesen)
+      Liefert in einer Zeile:
+        - den Schema-Stand nach der Regel STAND (BASE-000 SS-2), aus
+          log_schema_migrations
+        - und, falls der Name existiert: vpn_connection_id, tunnel_type,
+          op_status, revoked_at, fixed_ip, credential_version,
+          subaccount_nt_hash
+      Verknuepft wird die Auth-Zeile mit ihrer Connection; gesucht wird
+      mit subaccount_login = User-Name in der Kollation der Spalte (kein
+      COLLATE, kein LOWER; BASE-000 KO-3). Die Spalte
+      subaccount_password_enc wird nie genannt (Spaltenrecht).
+      EINE LESUNG (ANF-SC-04 a): Hash, Zulassungsstand und Schema-Stand
+      stammen aus dieser einen Anweisung. Die Werte op_status,
+      revoked_at, fixed_ip und credential_version sind der FESTGEHALTENE
+      STAND, gegen den P5 b vergleicht.
+      Fehler: keine Verbindung -> R_AUTH_BACKEND_SQL_DOWN; jeder andere
+      Fehler und jedes Zeitlimit -> R_AUTH_BACKEND_SQL_FAIL.
 
-  OPTIONAL (konfigurierbar):
-    Session-Timeout (wenn Timeout-Policy aktiv)
-    Idle-Timeout (wenn Idle-Disconnect gewuenscht)
-    DNS-Server (falls per RADIUS zugewiesen, sonst DNAT53)
+  A3  SCHEMA-STAND (ANF-SQL-03 d; BASE-000 SS-5)
+      Stand ungleich dem Soll der ausgelieferten Konfiguration oder
+      UNBESTIMMT -> REJECT R_AUTH_BACKEND_SQL_FAIL, Detail
+      SCHEMA_MISMATCH. Scheitert A2 an einer fehlenden Tabelle oder
+      Spalte, gilt das ebenso als SCHEMA_MISMATCH. Geprueft wird der
+      Stand VOR der Auswertung des Treffers: Ein falscher Stand ist ein
+      Fehler des SQL-Backends, nie "kein Treffer" (nie
+      R_AUTH_UNKNOWN_IDENTITY) und loest keine Sperre aus (AAA-07).
 
-================================================================================
-4) RADIUS ACCOUNTING (radacct)
-================================================================================
+  A4  IDENTITAET
+      Kein Treffer -> REJECT R_AUTH_UNKNOWN_IDENTITY. Eine widerrufene
+      Connection hat keine Auth-Zeile (BASE-010 WR-1) und landet hier.
 
-  ROLLE IM NEUEN KONZEPT: Legacy-Accounting / Forensik.
-  radacct ist NICHT mehr Session-Truth (das ist vpn_sessions).
-  radacct bleibt aber als Standard-FreeRADIUS-Mechanismus aktiv
-  und liefert wertvolle forensische Daten.
+  A5  TUNNELTYP
+      tunnel_type <> L2TP_IPSEC -> REJECT R_AUTH_TUNNEL_TYPE_MISMATCH
+      (Gegenwehr gegen Fehlkonfiguration; nach dem Auth-Split nicht
+      erwartet).
 
-  ACCOUNTING-EVENTS (automatisch durch FreeRADIUS SQL-Modul):
-    Acct-Start:  Neue Session in radacct (start_time)
-    Acct-Update: Interim-Updates (Bytes, Session-Time)
-    Acct-Stop:   Session beendet (stop_time, Terminate-Cause)
+  A6  STATUS
+      op_status = DISABLED oder revoked_at IS NOT NULL -> REJECT
+      R_ACCOUNT_DISABLED (vor dem Nachweis; ein Kennwort wird dann gar
+      nicht geprueft). ACTIVE oder RESTRICTED -> weiter.
+      Datenfehler (fixed_ip keine IPv4-Adresse, NT-Hash nicht im
+      Format aus Abschnitt 1) -> REJECT R_AUTH_BACKEND_SQL_FAIL, Detail
+      DATA_INVALID (nie R_AUTH_CREDENTIALS_INVALID: kein Fehlversuch).
 
-  SESSION-SIGNAL BEI ACCT-START:
-    Acct-Start ist das Trigger-Ereignis fuer den Session-Start.
-    Der vpn_sessions INSERT wird NICHT durch den RADIUS-Prozess
-    selbst ausgefuehrt, sondern durch den system-User via
-    Legacy-Bridge/ip-up-Hook NACH Acct-Start:
-    → Bridge empfaengt Acct-Start-Signal
-    → Bridge fuehrt vpn_sessions INSERT aus (system DB-User)
-    → Bridge loest vpn_session_locks Release aus
-    Trennung: RADIUS entscheidet (Auth), System committet (Truth).
-    Owner-Prinzip: R-15 (fachlicher Owner ≠ technischer Runner).
-
-  GUARD-RELEASE BEI ACCT-START:
-    Sobald die Bridge Acct-Start verarbeitet hat, wird der Guard
-    durch den system-User geloescht:
-    DELETE FROM vpn_session_locks WHERE vpn_connection_id = :id
-    Wenn Acct-Start nie kommt: Guard laeuft nach TTL ab.
-    Janitor (BASE-070) raeumt expired Guards auf.
-
-================================================================================
-5) POST-AUTH LOGGING (radpostauth)
-================================================================================
-
-  JEDER Auth-Versuch (ACCEPT und REJECT) wird in radpostauth geloggt.
-  FreeRADIUS Standard-Mechanismus, kein Custom-Code noetig.
-
-  Geloggte Felder: User-Name, Reply-Message, Auth-Type, Timestamp.
-  KEINE Secrets in Logs (R-12). Kein NT-Hash, kein Passwort.
-
-  radpostauth ist die primaere Quelle fuer:
-  - Auth-Forensik (wer hat wann versucht sich zu verbinden?)
-  - Fail2ban Event-Klassifikation (BASE-020 → MOD-005)
-  - Support-Debugging (warum wurde jemand abgewiesen?)
-
-================================================================================
-6) DB-DOWN VERHALTEN (FAIL-CLOSED, kanonisch)
-================================================================================
-
-  DB nicht erreichbar:
-    → FreeRADIUS SQL-Modul erhaelt Connection-Fehler
-    → RADIUS antwortet mit Access-Reject (DENY)
-    → KEIN Haengen, KEIN Timeout-Warten
-    → Reason: R_AUTH_BACKEND_SQL_DOWN (BASE-020_070)
-    → Backend-Fehler DUERFEN NIEMALS Bans triggern (B340/B341)
-    → Recovery: DB kommt wieder → naechster Login funktioniert
-
-  SQL-Query-Fehler (Syntax, Timeout, Permission):
-    → RADIUS antwortet mit Access-Reject (DENY)
-    → Reason: R_AUTH_BACKEND_SQL_FAIL (BASE-020_070)
-    → Wird als Health-Event geloggt, nicht als Auth-Event
+  A7  NACHWEIS (authenticate)
+      MSCHAPv2 gegen den NT-Hash aus A2. Abweichung -> REJECT
+      R_AUTH_CREDENTIALS_INVALID. Jedes andere Verfahren (PAP, CHAP,
+      MS-CHAP v1, EAP) endet ebenso mit R_AUTH_CREDENTIALS_INVALID.
 
 ================================================================================
-7) DB-USER GRANTS FUER RADIUS (Referenz BASE-000_010)
+3) SIMUSE-BAUSTEIN (P1 bis P6; Owner BASE-070_030 Abschnitt 4)
 ================================================================================
 
-  DB-User: radius (Passwort in /etc/freeradius/3.0/mods-enabled/sql)
+  Nur nach bestandenem A7. Dieses Modul ist RUNNER: Bedeutung,
+  Reihenfolge und die zwei Routinen gehoeren BASE-070; hier steht, wie
+  der AAA-Dienst sie ausfuehrt.
 
-  ERLAUBT:
-    vpn_connection_l2tp_ipsec_auth  SELECT (Auth-Lookup)
-    vpn_connections                 SELECT (Status/IP-Pruefung)
-    vpn_session_locks               SELECT, INSERT, DELETE (Guard)
-    vpn_sessions                    SELECT (SimUse-/Truth-Check)
-    rad*                            SELECT, INSERT, UPDATE (Standard)
+  P1  SONDE
+      Aufruf von vpn-session-check mit der vpn_connection_id aus A2 und,
+      falls die Anfrage sie traegt, der Sitzungskennung des Versuchs
+      (Acct-Session-Id). Aufruf OHNE Shell, Argumente als einzelne
+      Werte; die Kennung der Connection ist eine Zahl aus der Datenbank.
+      Aufrufgrenze 3 s; der Dienst selbst antwortet nach hoechstens
+      vpn_cleanup_timeout_seconds (Vorschlag 2, Grenzen 1..2; O4).
+      Jedes Scheitern (Programm fehlt, Zeitlimit, unerwartete Ausgabe)
+      gilt als UNKNOWN.
+  P2  LIVE        -> REJECT R_SIMUSE_ACTIVE
+      TRANSITION  -> REJECT R_SIMUSE_GUARD_BUSY
+      NOT_LIVE oder UNKNOWN -> weiter (UNKNOWN schliesst nichts und
+      entbindet von nichts; DEC-SC-08).
+  P3  bis P5 - EIN Aufruf der Routine "Zulassung versuchen" (Arbeitsname
+      l2tp_admission_try; Name und Vertrag legt BASE-070 fest,
+      ANF-AAA-07). Uebergeben: vpn_connection_id, Anmeldename und der
+      festgehaltene Stand aus A2 (op_status, fixed_ip,
+      credential_version). Die Routine
+        - prueft radacct auf eine offene Zeile dieses NAS mit diesem
+          Namen ODER dieser Adresse (P3),
+        - erwirbt die Sperre L2TP_ADMISSION mit TTL
+          vpn_active_session_lock_ttl_seconds (Vorschlag 20, Grenzen
+          10..60) unter einem frisch erzeugten Halter (P4),
+        - wiederholt unter der Sperre die Pruefung aus P3 und vergleicht
+          den Zulassungsstand mit dem festgehaltenen (P5 a, b), in
+          festgeschriebenem Lesen,
+        - gibt bei jedem negativen Ausgang die eigene Sperre selbst frei,
+        - und liefert GENAU EINEN Wert:
+            ZUGELASSEN mit dem Halter  -> P6
+            AKTIV      (P3 oder P5 a)  -> REJECT R_SIMUSE_ACTIVE
+            BELEGT     (P4)            -> REJECT R_SIMUSE_GUARD_BUSY
+            GEAENDERT  (P5 b)          -> REJECT R_SIMUSE_GUARD_BUSY
+            Datenbankfehler, Zeitlimit -> REJECT R_AUTH_BACKEND_SQL_DOWN
+              oder keine Antwort          bzw. _FAIL (nie eine Zusage)
+      HALTER: mindestens 96 Bit aus dem kryptographischen
+      Zufallsgenerator des Datenbankservers, erzeugt in der Routine und
+      als Hex-Zeichenkette zurueckgegeben. Er steht nur in der Sperre,
+      im Attribut Class der Zusage und in der Start-Meldung - nie in
+      einem Protokoll, nie im Puffer-Index, nie in radpostauth.
+  P6  ZUSAGE (Access-Accept), Inhalt abschliessend:
+        Framed-IP-Address  = fixed_ip aus A2 (ANF-PA-05; der Daemon
+                             fuehrt keinen eigenen Adressvorrat)
+        Class              = Halter aus P3 bis P5
+        dazu, was MSCHAPv2 selbst liefert (MS-CHAP2-Success, MPPE-
+        Schluessel).
+      KEINE weiteren Attribute: kein Acct-Interim-Interval (der Abstand
+      kommt aus der Konfiguration von accel-ppp, Abschnitt 8 f), kein
+      DNS (PF-19, LT-41), kein Session- oder Idle-Timeout, keine
+      Filter- oder Gruppenattribute.
 
-  NICHT ERLAUBT (auch nicht fuer radius):
-    vpn_sessions INSERT             → system-User via Bridge/ip-up
-                                      nach Acct-Start (R-15 Owner≠Runner)
-    web_*     KEIN Zugriff (Panel-Daten)
-    wg_*      KEIN Zugriff (WireGuard-Credentials, SQL-09)
-    settings_* KEIN Zugriff
-    policy_*  KEIN Zugriff
-    log_*     KEIN Zugriff
-
-  SICHERHEITSARGUMENT (aus BASE-010_030):
-  RADIUS sieht WireGuard-Auth physisch nicht. Ein kompromittierter
-  RADIUS-DB-User kann keine WireGuard-Keys lesen und keinen
-  WG-Flooding-Angriff ueber Auth-Lookups fahren.
+  Die Abbildung der Rueckgabewerte auf Gruende ist eine feste Tabelle
+  (oben); sie ist die einzige "Logik" in der Ablaufsprache von
+  FreeRADIUS (AAA-27).
 
 ================================================================================
-8) FREERADIUS KONFIGURATIONSVERTRAG (nicht Implementation)
+4) ACCOUNTING-PFAD (radacct)
 ================================================================================
 
-  BASE-020 definiert WAS konfiguriert werden muss.
-  Die konkreten Konfigurationsdateien (mods-enabled/sql,
-  sites-enabled/default, policy.d/) leben in
-  implementation/configs/etc/freeradius/.
+  ROLLE: radacct ist fuer L2TP das Protokoll der Laufzeit ("GEMELDET")
+  und die Quelle der Verbrauchsbuchung (BASE-070_050 Abschnitt 3). Die
+  Wahrheit ueber Leben und Tod einer Sitzung ist die Laufzeit (D004-E01).
+  Schema und Abfrageregeln: BASE-020_050 Abschnitte 2 und 3.
 
-  KONFIGURATIONSVERTRAG:
-  a) SQL-Modul: direct-read Queries gegen kanonische Tabellen
-  b) Auth-Type: MSCHAPv2 (kein PAP, kein EAP)
-  c) Accounting: Standard radacct + vpn_sessions Bridge (system-User)
-  d) Post-Auth: radpostauth Logging (alle Versuche)
-  e) Simultaneous-Use: Ueber vpn_sessions + vpn_session_locks
-     (nicht ueber FreeRADIUS-eigenes SimUse-Check-Attribut)
-  f) Reject-Reply: Reply-Message mit Reason-Code (B342 kanonisch)
-  g) No-unlang-Businesslogik: Komplexe Logik in SQL/Script,
-     nicht in FreeRADIUS unlang (schwer testbar)
+  JE MELDUNG (Start, Interim, Stop):
+    M1  acctuniqueid bilden (Standardregel von FreeRADIUS: Hash ueber
+        Anmeldename, Acct-Session-Id, NAS-Adresse und NAS-Port; 32
+        Zeichen [0-9a-f]) - VOR Datenbank und Puffer, damit beide
+        dieselbe Kennung tragen (S-1, P-g).
+    M2  Annahmezeit festhalten: Traegt die Meldung kein
+        Event-Timestamp, wird die Empfangszeit als Event-Timestamp
+        gesetzt. Alle Zeitspalten werden daraus gebildet - auch nach
+        dem Puffer (P-h).
+    M3  Schreibweg waehlen: Ist der Puffer nicht leer, geht die Meldung
+        in den Puffer (Reihenfolge, P-c); sonst Direktweg. Direktweg
+        scheitert (Verbindung, Fehler, Zeitlimit, Schema-Stand) -> in
+        den Puffer.
+    M4  Erst wenn die Meldung dauerhaft in der Datenbank ODER im Puffer
+        steht, antwortet der AAA-Dienst dem Daemon (P-b). Eine
+        verworfene Meldung (BASE-020_050 Abschnitt 4, Grenzen) wird nach
+        der dortigen Regel beantwortet oder nicht.
 
-  ABGRENZUNG:
-  IPsec-PSK ist ein IPsec-Layer-Secret und NICHT Teil des
-  RADIUS/PPP-Credential-Mappings. PSK-Definition und -Verwaltung
-  gehoert in BASE-030_TUNNEL_L2TP_IPSEC (Tunnel-Owner).
+  FREIGABE BEI ACCOUNTING-START (ANF-SC-04 b):
+    Nach dem dauerhaften Schreiben der radacct-Zeile AUF DEM DIREKTWEG,
+    im selben Verarbeitungsschritt: Aufruf der Routine "Sperre
+    freigeben" (Arbeitsname l2tp_admission_release; BASE-070) mit
+    Anmeldename und dem Class der Meldung. Die Routine loescht NUR die
+    Sperre L2TP_ADMISSION dieser Connection mit holder = Class.
+    - Kein Class oder ein fremdes Class: kein Aufruf bzw. keine Wirkung;
+      die Sperre laeuft ab.
+    - Ging die Start-Meldung in den Puffer: keine Freigabe; die Sperre
+      laeuft nach ihrer TTL ab, lange bevor nachgespielt wird. Beim
+      Nachspielen wird nie freigegeben.
+    - Scheitert die Freigabe, bleibt die Antwort an den Daemon davon
+      unberuehrt (die Zeile steht); die Sperre laeuft ab.
 
-  DEAKTIVIERTE STANDARD-NEBENPFADE (MUST):
-  Folgende FreeRADIUS-Standard-SQL-Pfade sind NICHT autoritativ
-  und muessen in der Konfiguration deaktiviert oder leer bleiben:
-  - radgroupcheck / radgroupreply (keine Gruppenlogik)
-  - usergroup (keine SQL-Gruppenzuordnung)
-  - Huntgroups (keine Huntgroup-Zuordnung)
-  - FreeRADIUS-eigenes Simultaneous-Use Check-Attribut
-    (SimUse wird ueber vpn_sessions + vpn_session_locks geloest,
-     NICHT ueber radcheck Simultaneous-Use)
-  Begruendung: Diese Nebenpfade wuerden bei direct-read genau
-  die Drift erzeugen die der Verzicht auf radcheck vermeiden soll.
+  ACCOUNTING-ON UND -OFF: beantwortet und protokolliert; KEINE Aenderung
+  an radacct. Offene Zeilen nach einem Neustart des Daemons schliesst
+  allein die Bereinigung (BASE-070_040 G-Regeln, 'Janitor-Restart';
+  ANF-SC-05). Die Standardabfrage, die alle offenen Zeilen des NAS
+  schliesst, ist abgeschaltet: Sie schloesse auch Zeilen, deren
+  Stop-Meldung noch im Puffer liegt (G-8).
+
+================================================================================
+5) POSTAUTH (radpostauth)
+================================================================================
+
+  JEDER Zugangsversuch (ACCEPT und REJECT) erzeugt eine Zeile; die
+  Standardabfrage wird ERSETZT (BF-0124 Fund 18: sie schreibt den
+  Pakettyp statt des Grundes und nennt die Spalte pass):
+    username          der gesendete Name, wenn er A1 bestanden hat;
+                      sonst der Platzhalter '-' (Abschnitt 2, A1)
+    reply             der Grund (genau ein Code aus BASE-020_070) bei
+                      REJECT; NULL bei ACCEPT (RM-3)
+    callingstationid  die Gegenstelle (Quelladresse des Clients laut
+                      Daemon), hoechstens 50 Zeichen
+    authdate          Zeitpunkt der Entscheidung (Weltzeit, VR-1)
+  Die Spalte pass wird NIE genannt (Spaltenrecht; ANF-SQL-03 e): Eine
+  Abfrage, die sie nennt, scheitert. Kein Halter, kein Hash, keine
+  Challenge.
+  Ist die Datenbank nicht erreichbar oder der Schema-Stand falsch,
+  schreibt Postauth nichts (SS-5); die Entscheidung steht dann nur im
+  Journal (Abschnitt 8 i). Postauth puffert nicht.
+  Zweck: Forensik, Support, Klassifikation fuer Sperren nach
+  Fehlversuchen (MOD-005; welche Gruende zaehlen: BASE-020_070
+  Abschnitt 2). Aufbewahrung: BASE-020_050 Abschnitt 5.
+
+================================================================================
+6) STOERUNG UND ANTWORTBUDGET
+================================================================================
+
+  Ablehnungsgruende der Stoerung:
+    keine Verbindung zur Datenbank          R_AUTH_BACKEND_SQL_DOWN
+    Abfragefehler, Rechtefehler, Zeitlimit  R_AUTH_BACKEND_SQL_FAIL
+    Schema-Stand falsch oder unbestimmt     R_AUTH_BACKEND_SQL_FAIL
+                                            (Detail SCHEMA_MISMATCH)
+    Daten nicht im erwarteten Format        R_AUTH_BACKEND_SQL_FAIL
+                                            (Detail DATA_INVALID)
+  Details stehen im Journal und im Statusweg der Plattform, nie in der
+  Reply-Message (RM-2). Kein Backend-Grund loest eine Sperre aus.
+
+  ANTWORTBUDGET je Access-Request: hoechstens 5 s bis zur Antwort.
+    Anmeldelesung (A2)      Zeitlimit 1 s
+    Sonde (P1)              Aufrufgrenze 3 s
+    Routine (P3 bis P5)     Zeitlimit 1 s
+  Erreicht wird das ueber die Sitzungswerte der Verbindung: Zeitlimit
+  fuer Verbindungsaufbau und Lesen von 1 s, innodb_lock_wait_timeout =
+  1 und ein Hoechstwert der Laufzeit je Anweisung von 1 s. Ein
+  ueberschrittenes Zeitlimit ist ein Backend-Fehler, nie eine Zusage.
+  Damit eine Antwort nicht verfaellt, wartet accel-ppp laenger als das
+  Budget (ANF-AAA-04 a).
+
+  Recovery: Ist die Datenbank wieder erreichbar und im Soll-Stand,
+  gelingt die naechste Anmeldung ohne weiteres Zutun. Der Puffer wird
+  nachgespielt (BASE-020_050 Abschnitt 4).
+
+================================================================================
+7) RECHTE DES KONTOS radius (Bestaetigung von BASE-000_010 2.2;
+   ANF-SQL-03 a)
+================================================================================
+
+  Tabelle                          Recht              gebraucht von
+  -------------------------------- ------------------ --------------------
+  vpn_connection_l2tp_ipsec_auth   SELECT (Spalten-   A2
+                                   recht, ohne
+                                   subaccount_
+                                   password_enc)
+  vpn_connections                  SELECT (Spalten-   A2
+                                   recht, ohne
+                                   claim_token_hash)
+  log_schema_migrations            SELECT             A2 (A3), Start
+                                                      (ExecStartPre),
+                                                      Accounting,
+                                                      Postauth
+  radacct                          SELECT, INSERT,    Accounting
+                                   UPDATE             (Abfrageregeln
+                                                      BASE-020_050)
+  radpostauth                      INSERT als         Postauth
+                                   Spaltenrecht ohne
+                                   pass
+  Routinen des Zwecks              EXECUTE            P3 bis P5, Freigabe
+  L2TP_ADMISSION (zwei)
+  Alles andere                     KEIN Recht
+
+  BESTAETIGUNG JE TABELLE: Keine Abfrage braucht radcheck, radreply,
+  radgroupcheck, radgroupreply, radusergroup, nas oder nasreload - die
+  Anmeldung liest direkt (Abschnitt 1), die Clients stehen in
+  clients.conf (keine Clients aus der Datenbank), und die Abfragen zu
+  Accounting-On und -Off sind abgeschaltet (Abschnitt 4), also schreibt
+  keine nasreload. Ebenso kein Recht an vpn_session_locks (nur die
+  Routinen), an keiner Tabelle web_*, wg_*, settings_*, policy_*,
+  peak_*, spool_*, an keiner anderen Tabelle der Zone log_, kein
+  Schreibrecht in vpn_*. Der Dienst schreibt keine Hinweisfelder, keine
+  Ereignisse und keine Zaehler der Gruppe D (BASE-070_020 W-2).
+  [v1.0 nannte Leserecht an vpn_sessions, INSERT/DELETE an
+  vpn_session_locks und "log_* kein Zugriff" - ersetzt.]
+
+  SICHERHEITSARGUMENT: Erbeutet jemand die Zugangsdaten von radius,
+  liest er ausser dem NT-Hash keine Geheimnisspalte, erreicht keine
+  Tabelle, die eine Anmeldung steuert, sieht keine WireGuard-Daten und
+  kann fremde Sperren nicht anfassen. Faelschen kann er Zeilen in
+  radacct - das ist der Zweck des Zugangs (BASE-000_010 2.5).
+
+================================================================================
+8) KONFIGURATIONSVERTRAG (WAS konfiguriert wird)
+================================================================================
+
+  Die Dateien liegen unter /etc/freeradius/3.0/ (Plattform-Contract,
+  BASE-020_INDEX Abschnitt 5). Verbindlich ist:
+  a) LAUSCHEN: nur 127.0.0.1:1812 (Anmeldung) und 127.0.0.1:1813
+     (Accounting); kein anderes Interface, kein IPv6, kein Proxy.
+  b) CLIENTS: genau ein Client 127.0.0.1 (accel-ppp) mit dem Shared
+     Secret C-1; keine Clients aus der Datenbank.
+  c) MODULE: sql (Anmeldelesung, Abfrageregeln, Postauth), mschap, exec
+     (Sonde), detail (Puffer), linelog (Journal). ABGESCHALTET: files,
+     pap, chap, eap, unix, expiration, logintime, radutmp, sradutmp,
+     preprocess mit hints und huntgroups.
+  d) VERFAHREN: nur MS-CHAP v2 (A7).
+  e) SIMUSE: allein der Baustein aus Abschnitt 3; das Simultaneous-Use
+     von FreeRADIUS, checkrad und radutmp sind aus.
+  f) ABRECHNUNGSABSTAND: radius_acct_interim_seconds (Vorschlag 60,
+     Grenzen 60..600, BASE-090; ANF-ST-08) wirkt ueber die Konfiguration
+     von accel-ppp (Wirkung RENDER, BASE-030). Der AAA-Dienst sendet
+     kein Acct-Interim-Interval und erwartet Zwischenmeldungen in diesem
+     Abstand. Bestaetigt: Vorschlag 60.
+  g) SOLL-SCHEMA-STAND: eine Zahl in der ausgelieferten Fassung der
+     Konfiguration; dieselbe prueft der Start (ExecStartPre).
+  h) PARALLELITAET: hoechstens 64 Bearbeiter und 64 Verbindungen zur
+     Datenbank (Budget BASE-005_020 Abschnitt 8); Verbindungen
+     mit den Sitzungswerten VR-1 bis VR-4 und den Zeitlimits aus
+     Abschnitt 6.
+  i) PROTOKOLL: je Entscheidung eine Zeile ins Journal (Ergebnis, Grund,
+     Detail, Name nur nach bestandenem A1, Gegenstelle; nie Kennwort,
+     Hash, Challenge oder Halter). Das Protokollieren von Kennwoertern
+     (auth_badpass, auth_goodpass) ist aus. Dateien unter
+     /var/log/freeradius/ nur nach der Registry von BASE-005.
+  j) ABLAUFSPRACHE: keine Entscheidungslogik in unlang (AAA-27).
+  k) ABGRENZUNG: Der IPsec-PSK gehoert BASE-030, nicht zur Anmeldung.
+
+  NEBENPFADE (MUST abgeschaltet oder leer): radgroupcheck,
+  radgroupreply, radusergroup (keine Gruppen), huntgroups, das
+  Simultaneous-Use von FreeRADIUS, die Abfragen zu Accounting-On/-Off,
+  Clients aus der Datenbank. Grund: Jeder dieser Pfade waere eine
+  zweite Wahrheit neben dem direkten Lesen.
+
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
+================================================================================

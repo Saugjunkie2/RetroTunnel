@@ -1,190 +1,238 @@
 ================================================================================
-BASE-020 — WIREGUARD ADMISSION (Abweichendes Zugangsmodell)
+BASE-020 - WIREGUARD-ADMISSION (abweichendes Zugangsmodell)
 ================================================================================
 DATEI: BASE-020_040_WIREGUARD_ADMISSION.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Beschreibt wie WireGuard den gemeinsamen Admission-Vertrag
-  (BASE-020_020) erfuellt — OHNE RADIUS, OHNE Username/Passwort,
-  OHNE synchronen Login-Flow.
+  Wie WireGuard den Admission-Vertrag (BASE-020_020) erfuellt - ohne
+  RADIUS, ohne Kennwort, ohne synchrone Anmeldung. Dazu der Vertrag der
+  Kulanzzeit bei Datenbankausfall (WG-GRACE-01..05), der
+  Schluesselwechsel und die DNS-Ausgabe an die Clients (WG-01..05).
 
-  WICHTIG: Dies ist KEIN Pseudo-Login-Flow. WireGuard hat eine
-  fundamental andere Autorisierungs-Mechanik als L2TP/IPsec.
-  Die konkrete Implementierung (Peer-Add/Remove, Controller,
-  Polling) lebt in BASE-040_TUNNEL_WIREGUARD.
+  Dies ist KEIN Ersatz-Anmeldefluss. Die Realisierung (Peers, Rendern,
+  Controller, Grace-Automat) lebt in BASE-040_TUNNEL_WIREGUARD; hier
+  steht der Vertrag, den sie erfuellt.
 
 ================================================================================
 1) WAS WIREGUARD-ADMISSION BEDEUTET
 ================================================================================
 
-  Bei WireGuard gibt es keinen "Login-Versuch" im klassischen Sinn.
-  Stattdessen:
+  ZULASSUNG = PEER-PRAESENZ
+    Eine Connection ist zugelassen, WENN ihr Peer am Interface awg0
+    eingetragen ist. Peers sind dauerhaft; ihre Praesenz folgt dem
+    Zustand in SQL, und der Policy-Zustand ist fuer die ganze Dauer der
+    Praesenz hergestellt (BASE-040 DEC-WT-01, Option C). "Peer
+    vorhanden" heisst damit "zugelassen und gepolict".
 
-  AUTORISIERUNG = PEER-PRAESENZ
-    Ein Client ist autorisiert WENN sein PublicKey in der Server-
-    Config steht (wg set peer ...). Das ist die gesamte "Auth".
-    Es gibt keinen Passwort-Dialog, keinen RADIUS-Roundtrip.
-
-  SESSION-DETEKTION = ERSTER GUELTIGER HANDSHAKE
-    Wenn ein autorisierter Peer einen Handshake durchfuehrt,
-    detektiert der AWG Session Controller (Polling) dies ueber
-    last_handshake_time. Das ist kein "Login" — es ist eine
-    Detektion eines kryptographischen Ereignisses.
+  NUTZUNG = HANDSHAKE
+    Ein Handshake eines eingetragenen Peers ist Nutzung, keine Anmeldung.
+    Der Controller erkennt ihn an der Handshake-Zeit des Kernels und
+    meldet den Beginn einer Episode nach SV-1 (BASE-040_050 Fall C).
 
 ================================================================================
-2) WIE WIREGUARD DEN ADMISSION-VERTRAG ERFUELLT
+2) WIE WIREGUARD DIE PRUEFKETTE ERFUELLT
 ================================================================================
 
-  Der Admission-Vertrag (§3 in BASE-020_020) definiert 6 Schritte.
-  WireGuard erfuellt sie ANDERS als L2TP/IPsec:
+  Schritt 1 IDENTITAET: der Public Key in wg_connection_auth
+    (BASE-010_030 Abschnitt 2) im SOLL-Abbild des Controllers.
 
-  Schritt 1 IDENTITAET: wg_public_key → Lookup vpn_connection_id
-    (ueber wg_connection_auth, BASE-010_030)
+  Schritt 2 STATUS: Ein Peer wird nur eingetragen und bleibt nur, wenn
+    op_status ACTIVE oder RESTRICTED ist, revoked_at NULL ist und die
+    Auth-Zeile genau diesen Schluessel traegt. Geprueft wird VOR dem
+    Eintragen (vpn-policy-apply mit der Gate-Sequenz, BASE-040_030
+    Abschnitt 3) und in JEDEM Zyklus des Controllers (Admission-
+    Waechter C3). Das System entscheidet vorab, nicht beim Handshake.
 
-  Schritt 2 STATUS: op_status-Pruefung vor Peer-Add.
-    DISABLED → Peer wird NICHT zur Config hinzugefuegt (oder entfernt).
-    ACTIVE/RESTRICTED → Peer darf in der Config sein.
-    ENTSCHEIDEND: Diese Pruefung passiert BEIM PEER-ADD (SYSTEM-Aktion),
-    NICHT beim Handshake (Client-Aktion). Das System entscheidet
-    vorab, nicht reaktiv.
+  Schritt 3 NACHWEIS: der kryptographische Handshake; er gelingt nur mit
+    dem Schluessel eines eingetragenen Peers.
 
-  Schritt 3 CREDENTIAL: Kryptographischer Handshake.
-    Implizit erfuellt — wenn der Peer in der Config steht, ist
-    der Handshake die Credential-Verifikation.
+  Schritt 4 SIMUSE: WireGuard laesst je Peer technisch nur einen
+    Endpunkt zu (BASE-070 DEC-SC-06, Schicht 4). Ein Endpunktwechsel
+    (Fall A) ist kein neuer Beginn und kein Ablehnungsfall; er wird nach
+    SV-3 gemeldet.
 
-  Schritt 4 SIMUSE: vpn_sessions Check + On-Demand Janitor.
-    Wird beim Session-Start-Signal geprueft (AWG Controller),
-    NICHT beim Handshake selbst.
-    AUSNAHME: Fall A (Roaming) — kein neuer Session-Start,
-    kein SimUse-Check. Detail → BASE-070.
+  Schritt 5 SPERRE: fuer die Zulassung keine. Den Mutex
+    WG_ACTIVITY_START nimmt der Controller nur fuer die Meldung des
+    Beginns (BASE-040_050 B1); ist er belegt, wird die Meldung
+    verschoben - der Verkehr ist davon unberuehrt.
 
-  Schritt 5 GUARD: vpn_session_locks Acquire.
-    Wird beim echten neuen Session-Start (Fall B/C) durch den
-    AWG Session Controller ausgefuehrt. NICHT beim Handshake.
+  Schritt 6 ZUSAGE: Der Peer ist eingetragen.
 
-  Schritt 6 ACCEPT: Session-Start-Signal an BASE-070.
-    truth_source = AWG_CONTROLLER.
+  DATENBANK NICHT ERREICHBAR BEIM EINTRAGEN: Es wird nichts eingetragen
+  (vpn-policy-apply endet mit TEMPFAIL ohne Kernel-Aenderung).
 
-================================================================================
-3) FAIL-CLOSED FUER WIREGUARD (Hybrid-Loesung, Marco 2026-04-18)
-================================================================================
-
-  WireGuard hat keinen RADIUS der in Echtzeit DENY antworten kann.
-  Fail-Closed wird daher ANDERS erreicht als bei L2TP/IPsec —
-  verschiedene Systeme brauchen verschiedene Best-Practice-Wege
-  zum gleichen Ergebnis.
-
-  PRINZIP: Peers werden bei Stoerung NICHT aus der Config entfernt.
-  Stattdessen wird der WireGuard-DIENST gestoppt.
-
-  DB-DOWN BEI PEER-ADD:
-    Wenn die DB nicht erreichbar ist und SYSTEM versucht einen
-    Peer hinzuzufuegen → Peer wird NICHT hinzugefuegt. Fail-Closed.
-
-  DB-DOWN BEI LAUFENDEM BETRIEB (Grace-Periode):
-    Phase 1 — Grace (0..wg_failclosed_grace_seconds, Default 300s):
-      Bestehende Peers bleiben in der Config (Kernel-State intakt).
-      Neue Peers koennen nicht hinzugefuegt werden (DB nicht lesbar).
-      AWG Session Controller kann vpn_sessions nicht schreiben →
-      Session-Detektion ist degraded. Timer zaehlt DB-Fehler.
-    Phase 2 — Dienst-Stop (nach Ablauf von wg_failclosed_grace_seconds):
-      WireGuard-Dienst wird GESTOPPT (systemctl stop).
-      ALLE WG-Sessions sterben. Kein Config-Churn, kein Peer-Remove.
-      Dienst ist down → keine neuen Handshakes moeglich.
-    Phase 3 — Recovery:
-      DB ist wieder stabil → WireGuard-Dienst wird neu gestartet.
-      Peers sind noch in der Config → Clients reconnecten automatisch.
-      Session-Detektion laeuft normal.
-
-  BEGRUENDUNG HYBRID-ANSATZ:
-    Kein Config-Churn: Ständiges Peer-Add/Remove bei DB-Flapping
-    waere fragil und fehleranfaellig.
-    Grace-Periode: Kurze DB-Ausfaelle (MariaDB Restart, 5 Sekunden)
-    toeten nicht sofort 50+ WG-Sessions.
-    Fail-Closed am Ende: Nach Grace-Periode ist der Dienst DOWN.
-    Keine ungeprüften Verbindungen moeglich.
-
-  TIMER-/HEALTH-CHECK-MECHANISMUS (MUST, Marco-Entscheidung):
-    BASE-040_TUNNEL_WIREGUARD MUSS einen DB-Health-Check
-    implementieren der:
-    a) DB-Erreichbarkeit periodisch prueft
-    b) DB-Fehler zaehlt und Grace-Periode startet
-       (wg_failclosed_grace_seconds, Settings-Key, Default 300s,
-       BASE-090)
-    c) WG-Dienst stoppt wenn Grace-Periode ablaeuft
-    d) WG-Dienst startet wenn DB wieder stabil ist
-    Realisierung: systemd-Timer, Health-Check-Service oder
-    integriert in den AWG Session Controller.
-    Dies ist eine PFLICHT-ANFORDERUNG aus BASE-020, nicht optional.
-
-  DISABLED CONNECTION MIT AKTIVEM PEER:
-    Wenn op_status auf DISABLED wechselt (T-04/T-07) waehrend
-    der Peer in der Config steht → Reconcile/Policy-Apply
-    entfernt den Peer (Hard-Cut = Peer-Remove). Detail → BASE-040.
-    HINWEIS: Das ist KEIN Widerspruch zum "kein Peer-Remove bei
-    DB-Down" — DISABLE ist eine aktive DB-gestuetzte Entscheidung,
-    nicht ein DB-Ausfall.
+  SPERRUNG BEI EINGETRAGENEM PEER: Wechselt op_status nach DISABLED
+  (T-04, T-07 u. a.), entfernt vpn-policy-apply den Peer (Hard-Cut =
+  Peer entfernen; BASE-040). Das widerspricht nicht dem Einfrieren in
+  der Stoerung (Abschnitt 3): Die Sperrung ist eine Entscheidung MIT
+  Datenbank, kein Ausfall.
 
 ================================================================================
-4) WG-KEY-ROTATION WAEHREND AKTIVER SESSION
-   (Marco + Claude + ChatGPT konvergiert, 2026-04-18)
+3) FAIL-CLOSED FUER WIREGUARD: KULANZZEIT (Betreiberentscheidung vom
+   2026-04-18; Mechanik BASE-040_060)
 ================================================================================
 
-  ENTSCHEIDUNG: Key-Rotation erzwingt eine NEUE SESSION-GRENZE.
-  Keine In-Place-Rotation innerhalb einer offenen Session.
-  Keine parallelen Peers (alter + neuer Key gleichzeitig).
+  WireGuard kann einen Handshake nicht zurueckweisen. Fail-Closed wird
+  deshalb auf Dienstebene hergestellt:
+    - Bei Datenbankstoerung bleiben die Peers zunaechst eingetragen.
+    - Es wird nichts hinzugefuegt, entfernt oder umgepolict.
+    - Dauert die Stoerung KUMULIERT laenger als
+      wg_failclosed_grace_seconds, wird awg0 gestoppt
+      (awg-quick@awg0): Alle WireGuard-Verbindungen enden.
+    - Nach stabiler Rueckkehr der Datenbank wird awg0 gestartet und aus
+      SQL neu abgeglichen; die Clients verbinden sich von selbst neu.
+  Stop und Start betreffen nur WireGuard; L2TP arbeitet unveraendert
+  (BASE-005_080 Abschnitt 8). Die Pruefung der Datenbank und den
+  Automaten fuehrt der Controller (BASE-040_050 C5; BASE-040_060
+  Abschnitte 2 und 3). Diese Kulanzzeit ist die einzige benannte
+  Ausnahme vom sofortigen Fail-Closed (BASE-020_020 Abschnitt 4).
+
+  VERTRAG (Klauseln WG-GRACE-01..05; Wortlaut der v1.0 im Changelog
+  v2.1.3, hier nachgezogen und an D004 angepasst):
+  WG-GRACE-01  VERBRAUCH GEHT NICHT VERLOREN. Die Zaehler des Kernels
+               laufen weiter; vor einem Stop legt der Controller einen
+               Schnappschuss im Spool ab
+               (/var/lib/vpn-accounting/wg-snapshot/); nach der Rueckkehr
+               bucht ein Buchungslauf alles nach, Schnappschuesse zuerst
+               (D004 P-02; BASE-040_060 Abschnitt 5). ERSETZT den
+               RAM-Puffer der v1.0 und den Key
+               wg_grace_accounting_buffer_max (entfallen, D004 P-01,
+               P-02).
+  WG-GRACE-02  KEIN POLICY-WECHSEL WAEHREND DER STOERUNG. Das Peer-Set
+               ist eingefroren; vpn-policy-apply endet ohne Datenbank
+               mit TEMPFAIL ohne Kernel-Aenderung (kein "Apply aus
+               Zwischenspeicher"). Aktionen im Panel scheitern mit
+               eindeutiger Meldung und werden NICHT vorgemerkt.
+               Zeitgesteuerte Entscheidungen (Ablauf, Quota, Fristen)
+               werden nach der Rueckkehr aus SQL neu bewertet.
+  WG-GRACE-03  RUECKSETZEN NUR NACH STABILITAET. Die Stoerzeit summiert
+               sich ueber kurze Erholungen; zurueckgesetzt wird sie erst
+               nach wg_grace_reset_stable_seconds am Stueck stabiler
+               Datenbank. Gestartet wird awg0 nach einem Stop erst nach
+               wg_recovery_min_stable_seconds Stabilitaet. Das schliesst
+               das Umgehen durch eine flatternde Datenbank.
+  WG-GRACE-04  WARNUNG IN DREI STUFEN, OHNE DATENBANK: Stufe 1 nach
+               wg_grace_warn_seconds, Stufe 2 nach
+               wg_grace_alert_seconds, Stufe 3 beim Stop; Entwarnung bei
+               Rueckkehr. Der Weg haengt nicht an der Datenbank
+               (BASE-040_060 Abschnitt 6).
+  WG-GRACE-05  STOP VON HAND JEDERZEIT. "systemctl stop awg-quick@awg0"
+               ist jederzeit zulaessig und braucht keine Datenbank (der
+               Weg dorthin: SSH ueber den Notzugang rtmgmt0, BASE-020_020
+               Abschnitt 4). Ein so gestopptes Interface startet der
+               Controller nicht selbst wieder (INTERFACE_DOWN_EXTERN);
+               der Wiederanlauf ist eine bewusste Handlung der
+               Verwaltung. Der Stop ist keine Policy-Aktion und
+               widerspricht WG-GRACE-02 nicht.
+
+  KEYS (Heimat BASE-090_060; Vorschlag | Grenzen):
+    wg_failclosed_grace_seconds     300 | 60..900
+    wg_grace_warn_seconds            30 | 10..899
+    wg_grace_alert_seconds          240 | 11..899
+    wg_grace_reset_stable_seconds   600 | 120..3600
+    wg_recovery_min_stable_seconds   30 | 10..600
+  Reihenfolge: warn < alert < failclosed (BASE-090 WK-d, WK-e).
+
+  RESTRISIKO UND SEINE BEWERTUNG (BF-0061, Anteil BASE-020):
+    Ein Peer KANN waehrend der Kulanzzeit:
+      - weiter Verkehr fuehren, im zuletzt hergestellten Policy-Zustand
+        (voll oder eingeschraenkt) und ohne Rueckfrage handshaken;
+      - weiter verbrauchen; gezaehlt wird lueckenlos (WG-GRACE-01),
+        durchgesetzt wird eine erschoepfte Quota erst nach der
+        Rueckkehr (BASE-070_050 Abschnitt 8).
+    Ein Peer KANN NICHT:
+      - neu zugelassen werden (kein Eintragen ohne Datenbank);
+      - seinen Policy-Zustand wechseln, weder lockerer noch strenger;
+      - einen zweiten Endpunkt erhalten;
+      - die Kulanzzeit verlaengern: Sie summiert sich (WG-GRACE-03).
+    Was ihm in dieser Zeit HAETTE entzogen werden sollen: eine
+    Entscheidung, die ohne Datenbank nicht getroffen werden kann
+    (Sperrung durch die Verwaltung, faellige Frist, erschoepfte Quota),
+    oder eine kurz vor dem Ausfall festgeschriebene Sperrung, deren
+    Herstellung noch aussteht (der Auftrag bleibt im Auftragsbuch und
+    wirkt nach der Rueckkehr). OBERGRENZE: wg_failclosed_grace_seconds
+    (Vorschlag 300 s, hoechstens 900 s). SOFORTMITTEL: Stop von Hand
+    (WG-GRACE-05).
+    BEWERTUNG DES HAUPTARCHITEKTEN (zur unabhaengigen Pruefung
+    vorgelegt): Die Ausnahme ist benannt (Abschnitt 3 und BASE-020_020
+    Abschnitt 4), begrenzt, gemeldet und jederzeit von Hand beendbar.
+    Gedeckt ist sie von der Betreiberentscheidung vom 2026-04-18 (fuenf
+    Minuten Kulanz, dann Dienst-Stop) fuer den Vorschlag von 300 s.
+    Werte ueber 300 s erweitern das Fenster ueber das Entschiedene
+    hinaus; die Obergrenze 900 s stammt aus BASE-090, nicht aus der
+    Betreiberentscheidung. Ob sie dort bleibt, ist eine Frage an den
+    Betreiber (Abschnitt 9 des INDEX, OPEN-AAA-01).
+
+  ERFUELLUNG (Zuordnung zur Mechanik): BASE-040_060 Abschnitt 8.
+
+================================================================================
+4) WIREGUARD-SCHLUESSELWECHSEL BEI AKTIVER NUTZUNG
+   (Betreiber, Hauptarchitekt und Zweitmeinung, 2026-04-18)
+================================================================================
+
+  ENTSCHEIDUNG: Ein Schluesselwechsel erzwingt eine NEUE EPISODENGRENZE.
+  Kein Wechsel innerhalb einer laufenden Episode, keine zwei Peers
+  (alter und neuer Schluessel) zugleich.
 
   BEGRUENDUNG:
-  a) runtime_ref = wg_public_key muss pro Session stabil bleiben.
-     In-Place-Key-Wechsel wuerde die Session-Identitaet mutieren.
-  b) SimUse=1 wird durch parallele Peers (alter + neuer Key)
-     mehrdeutig — ist das dieselbe Connection oder zwei?
-  c) Session-Truth, Forensik und Debug bleiben sauber wenn
-     eine Session genau einen stabilen Key hat.
+  a) runtime_ref = wg_public_key bleibt je Episode stabil (S-4).
+  b) Zwei Peers einer Connection machten SimUse=1 mehrdeutig.
+  c) Wahrheit, Forensik und Fehlersuche bleiben eindeutig, wenn eine
+     Episode genau einen Schluessel hat.
 
-  ABLAUF BEI KEY-ROTATION:
-
-  FALL A — Keine aktive Session:
-    Key kann direkt rotiert werden.
-    Alter Peer entfernen, neuer Peer provisionieren.
-    Kein Session-Folgeschritt noetig.
-
-  FALL B — Aktive Session vorhanden:
-    1. Alter Peer wird entfernt (wg set peer remove)
-    2. Bestehende Session wird sauber beendet:
-       vpn_sessions.closed_at = NOW()
-       close_reason = AUTH_KEY_ROTATED
-    3. vpn_session_locks fuer diese connection_id freigeben
-    4. Neuer Peer wird mit neuem Key provisioniert
-    5. Client bekommt neue Config (passwortgeschuetzte ZIP, Email)
-    6. Naechster gueltiger Handshake unter neuem Key =
-       neuer Session-Start-Kandidat (durchlaeuft Pruefkette §3)
-
-  NICHT ERLAUBT:
-  - In-Place-Key-Wechsel in derselben offenen Session
-  - Grace-Overlap mit zwei Keys gleichzeitig gueltig
-  - Stille Key-Rotation ohne Session-Schnitt
-
-  EXECUTION: Die konkreten Peer-Remove/Add-Kommandos und der
-  Profilversand gehoeren in BASE-040_TUNNEL_WIREGUARD.
-  Die Session-Close-Semantik gehoert in BASE-070_SESSION_CORE.
-  BASE-020 definiert hier nur den VERTRAG.
+  ABLAUF (Mechanik BASE-040_040 Abschnitt 5.2, K1 bis K7):
+    - Sperre der Connection (BASE-070_030 Abschnitt 5).
+    - Neues Schluesselpaar und neuer PresharedKey.
+    - EINE Transaktion ueber die Schreibprozedur "WireGuard-
+      Zugangsdaten wechseln" von BASE-010 (H-7 bei WireGuard;
+      BASE-010_070 Abschnitt 3b; ANF-ID-08 b) mit dem Ereignis
+      KEY_ROTATED und einem Auftrag an vpn-policy-apply.
+    - vpn-policy-apply entfernt den alten Peer (Hard-Cut, Grund
+      AUTH_KEY_ROTATED) und traegt den neuen ueber die Gate-Sequenz ein.
+      Das Ende der laufenden Episode meldet der Controller nach SV-2 mit
+      dem Grund AUTH_KEY_ROTATED (BASE-070_020 Abschnitt 6).
+    - Der Client erhaelt das neue Profil (BASE-110); der naechste
+      Handshake mit dem neuen Schluessel beginnt eine neue Episode.
+  NICHT ERLAUBT: Wechsel in derselben Episode, Ueberlappung zweier
+  gueltiger Schluessel, stiller Wechsel ohne Episodengrenze.
+  [v1.0 schloss die Episode ueber vpn_sessions.closed_at - ersetzt.]
 
 ================================================================================
 5) WAS BASE-020 FUER WIREGUARD NICHT DEFINIERT
 ================================================================================
 
-  Die folgenden Aspekte gehoeren NICHT in BASE-020:
+  - Kommandos fuer Peers und Interface, Rendern von awg0 -> BASE-040
+  - Controller, Zyklus, Erkennung der Nutzung -> BASE-040, BASE-070
+  - AllowedIPs, Profile, Zustellung -> BASE-040, BASE-110
+  - Endpunktwechsel und Episoden -> BASE-040, BASE-070
+  - Sperrvertrag und Mutex -> BASE-070
+  - Gate connect_pending und Siegel -> BASE-050, BASE-080
 
-  - wg set / wg show / wg-quick Kommandos → BASE-040
-  - AWG Session Controller Polling-Logik → BASE-040 / BASE-070
-  - AllowedIPs Konfiguration → BASE-040
-  - Config-Render / Profilversand → BASE-040
-  - Endpoint-Update / Roaming-Semantik → BASE-040 / BASE-070
-  - vpn_sessions INSERT/UPDATE/DELETE → BASE-070
-  - vpn_session_locks TTL / Janitor → BASE-070
-  - Connect-Gate (connect_pending) → BASE-050 / BASE-080
+================================================================================
+6) DNS-AUSGABE AN WIREGUARD-CLIENTS (Dualstack-Vertrag WG-01..05;
+   nachgezogen aus dem Changelog v1.7)
+================================================================================
 
-  BASE-020 sagt NUR: "WireGuard muss diesen Vertrag erfuellen."
-  WIE es den Vertrag erfuellt, sagen BASE-040 und BASE-070.
+  WG-01  Das Profil nennt GENAU zwei DNS-Adressen: SERVICE_DNS IPv4
+         10.77.0.1 und IPv6 fd77:0:0:0::1, gleichrangig (kein Primaer
+         und Sekundaer).
+  WG-02  Kein dritter Eintrag, kein Ausweich-DNS, nie SERVICE_RESOLVER
+         (Unbound), nie ein externer Resolver.
+  WG-03  Die Werte stammen aus der Registry BASE-005_030 Abschnitt 1,
+         nicht aus Daten der Connection (keine Ableitung aus fixed_ip).
+  WG-04  Es gilt die Plattform-Invariante PF-19; das L2TP-Gegenstueck ist
+         LT-41 (nur IPv4, nur eine Adresse).
+  WG-05  Das Rendern gehoert BASE-040 (BASE-040_040 PR-02); die
+         Umleitung von Port 53 (DNAT53) bleibt daneben bestehen.
+  Diese Regeln sind Vertragsdetails dieses Abschnitts, keine eigenen
+  Invarianten.
+
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
+================================================================================

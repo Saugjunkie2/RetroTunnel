@@ -1,158 +1,257 @@
 ================================================================================
-BASE-020 — ACCEPTANCE TESTS
+BASE-020 - ABNAHMETESTS
 ================================================================================
 DATEI: BASE-020_095_TESTS.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Messbare Tests fuer alle Invarianten in BASE-020.
-  Jeder Test referenziert die getestete Invariante.
+  Messbare Abnahmekriterien fuer alle Invarianten dieses Moduls. Jeder
+  Test nennt in eckigen Klammern die Invariante(n), die er prueft. Die
+  Tests sind KONZEPT: Sie beschreiben, was eine Umsetzung nachweisen
+  muss; keiner ist ausgefuehrt. Wo ein Test auf ein Nachbarmodul angewiesen
+  ist (Daemon, Controller, Bereinigung), ist das genannt.
+  T-AAA-02 und T-AAA-06 behalten ihr Thema aus v1.0 (Verweise aus den
+  Herkunftsnachweisen); die uebrigen sind in v1.1 neu geordnet. Wo ein
+  Test einen Nachweis des Phasenplans traegt, steht "(Proof fuer
+  RT-PHx-PROOF-nn)" (BF-0056).
 
 ================================================================================
-1) ADMISSION-VERTRAG TESTS (tunnelneutral)
+1) ADMISSION (tunnelneutral)
 ================================================================================
 
-  T-AAA-01  DISABLED Connection Login → REJECT. [AAA-02]
-  T-AAA-02  DB-Down → neuer Login-Versuch → REJECT (kein Haengen,
-            schnelle Antwort). [AAA-03]
-  T-AAA-03  SimUse: Zweiter Login mit gleicher vpn_connection_id
-            waehrend aktive Session → REJECT. [AAA-04]
-  T-AAA-04  Stale Session + On-Demand Janitor: Ghost-Session wird
-            geschlossen, danach Login erlaubt. [AAA-05]
-  T-AAA-05  ACCEPT ohne nachfolgendes vpn_sessions INSERT →
-            Systemfehler detektiert (Guard laeuft ab, Alert). [AAA-06]
-  T-AAA-06  DB-Down → kein Fail2ban-Ban auf den Versuch. Backend-
-            Fehler hat eigenen Reason-Code. [AAA-07]
+  T-AAA-01  DISABLED: Anmeldung mit richtigem und mit falschem Kennwort
+            -> beide R_ACCOUNT_DISABLED; MSCHAPv2 wird nicht ausgefuehrt
+            (Debug-Ausgabe des Dienstes). [AAA-01, AAA-02]
+  T-AAA-02  Datenbank gestoppt: Anmeldung -> R_AUTH_BACKEND_SQL_DOWN in
+            hoechstens 5 s, kein Haengen. Datenbank wieder da: die
+            naechste Anmeldung gelingt ohne Eingriff. [AAA-03, AAA-39]
+  T-AAA-03  Lebende Sitzung: zweiter Versuch mit denselben Zugangsdaten
+            -> R_SIMUSE_ACTIVE; die bestehende Sitzung bleibt unberuehrt
+            (Zaehler laufen weiter). [AAA-04]
+  T-AAA-04  Geisterzeile: radacct offen, keine Laufzeitsitzung,
+            Mindestalter erreicht -> die Sonde antwortet NOT_LIVE,
+            vpn-sessiond schliesst die Zeile ('Janitor-Ghost'), der
+            Versuch erhaelt die Zusage. [AAA-05]
+  T-AAA-05  Nach einer Zusage: Das Konto radius schreibt weder
+            log_runtime_activity noch vpn_l2tp_acct_state noch
+            Hinweisfelder (Rechtepruefung und Abfrageprotokoll). Den
+            Beginn meldet der L2TP-Abgleich nach SV-1 mit session_token
+            "l2tp:" + acctuniqueid und client_ipv4 = framedipaddress der
+            Zeile (BASE-070, BASE-030). [AAA-06]
+  T-AAA-06  Datenbank gestoppt, zehn Versuche derselben Quelladresse:
+            alle R_AUTH_BACKEND_SQL_DOWN, keiner als Fehlversuch
+            klassifiziert (Journal), keine Sperre (MOD-005, sobald
+            vorhanden). [AAA-07]
+  T-AAA-07  Gute Anmeldung: Access-Accept mit Framed-IP-Address =
+            fixed_ip und Class (mindestens 24 Hex-Zeichen); ausser den
+            Werten von MSCHAPv2 kein weiteres Attribut (Mitschnitt auf
+            127.0.0.1). [AAA-09, AAA-12, AAA-35] (Proof fuer
+            RT-PH1-PROOF-01)
+  T-AAA-08  Falsches Kennwort -> R_AUTH_CREDENTIALS_INVALID. [AAA-11]
+            (Proof fuer RT-PH1-PROOF-01)
+  T-AAA-09  Als Konto radius: SELECT auf wg_connection_auth,
+            web_customers, eine Tabelle settings_* und policy_*
+            scheitert; SELECT von subaccount_password_enc und
+            claim_token_hash scheitert; INSERT in radcheck scheitert.
+            [AAA-10]
+  T-AAA-10  Accounting-Start mit Class = Halter: Die radacct-Zeile ist
+            geschrieben, DANACH ist die Sperre entfernt (Reihenfolge im
+            Abfrageprotokoll). [AAA-13]
+  T-AAA-11  Zusage ohne folgenden Accounting-Start: Ein weiterer Versuch
+            in der TTL -> R_SIMUSE_GUARD_BUSY; nach Ablauf der TTL
+            (Vorschlag 20 s) die Zusage. [AAA-14]
+  T-AAA-12  Schlussriegel (mit BASE-030): vpn-sessiond gestoppt (Sonde
+            UNKNOWN) und Accounting gestoert (keine radacct-Zeile der
+            lebenden Sitzung) -> der zweite Versuch erhaelt die Zusage
+            des AAA-Dienstes, accel-ppp weist die zweite Sitzung ab
+            (single-session=deny); die erste bleibt. [AAA-04, AAA-23]
+  T-AAA-13  Sonde nicht verfuegbar (Programm fehlt): mit offener
+            radacct-Zeile -> R_SIMUSE_ACTIVE; ohne -> Zusage. [AAA-05,
+            AAA-23]
+  T-AAA-14  Testumgebung: EXECUTE an der Routine "Zulassung versuchen"
+            entzogen -> R_AUTH_BACKEND_SQL_FAIL, nie eine Zusage.
+            [AAA-03]
+  T-AAA-15  Als Konto radius: SELECT, INSERT und DELETE an
+            vpn_session_locks scheitern; EXECUTE der zwei Routinen
+            gelingt; keine andere Routine ist ausfuehrbar. [AAA-08,
+            AAA-10]
 
 ================================================================================
-2) L2TP/IPSEC RADIUS TESTS
+2) L2TP/IPSEC (FreeRADIUS)
 ================================================================================
 
-  T-AAA-07  Korrekter Login: subaccount_login + Passwort →
-            Access-Accept + Framed-IP-Address = fixed_ip. [AAA-09, AAA-12]
-
-  T-AAA-08  Falsches Passwort → Access-Reject. [AAA-11]
-  T-AAA-09  RADIUS-User SQL-Query auf wg_connection_auth → Denied
-            (DB-Level GRANT Enforcement). [AAA-10]
-  T-AAA-10  Acct-Start empfangen → vpn_session_locks Row geloescht +
-            vpn_sessions INSERT erstellt. [AAA-13, AAA-06]
-  T-AAA-11  Acct-Start fehlt (Timeout) → Guard laeuft nach TTL ab.
-            Naechster Login nicht dauerhaft blockiert. [AAA-14]
-  T-AAA-12  radpostauth enthaelt Eintrag fuer ACCEPT und REJECT.
-            Keine Secrets (NT-Hash, Passwort) im Log. [AAA-15]
-  T-AAA-13  WIREGUARD-Connection per RADIUS-Login-Versuch (falls
-            technisch moeglich) → REJECT. [AAA-16]
-  T-AAA-14  direct-read: Auth-Daten kommen aus
-            vpn_connection_l2tp_ipsec_auth, NICHT aus radcheck.
-            Credential-Rotation in SoT → sofort wirksam ohne
-            Sync-Delay. [AAA-09]
-  T-AAA-15  Reply-Attribute: Framed-IP-Address stimmt mit
-            vpn_connections.fixed_ip ueberein (exakt). [AAA-12]
-  T-AAA-16  DB-Down Recovery: DB wieder erreichbar → naechster
-            Login funktioniert sofort. [AAA-03]
-
-================================================================================
-3) WIREGUARD ADMISSION TESTS
-================================================================================
-
-  T-AAA-17  WIREGUARD-Connection hat keinen RADIUS-Eintrag in
-            radacct (niemals). [AAA-17, AAA-22]
-  T-AAA-18  DISABLED WIREGUARD-Connection: Peer nicht in WG-Config
-            (oder entfernt nach DISABLE). [AAA-18, AAA-02]
-  T-AAA-19  WG Roaming (Endpoint-Update): Bestehende Session bleibt,
-            KEIN SimUse-REJECT, KEIN neuer Session-Start. [AAA-20]
+  T-AAA-16  Zeile in radcheck (als Verwaltung, nur Testumgebung) mit
+            einem anderen Kennwort: Entscheidung unveraendert; die
+            Abfragen der Gruppentabellen sind leer konfiguriert.
+            [AAA-09, AAA-28]
+  T-AAA-17  Anfrage mit PAP, mit CHAP und mit MS-CHAP v1 ->
+            R_AUTH_CREDENTIALS_INVALID. [AAA-11]
+  T-AAA-18  Accounting-Start ohne Class und mit fremdem Class: Die
+            Sperre bleibt bis zum Ablauf ihrer TTL. [AAA-13, AAA-14]
+  T-AAA-19  Accounting-Start waehrend einer Datenbankstoerung: Die
+            Meldung liegt im Puffer, es gibt keinen Aufruf der Freigabe;
+            auch das Nachspielen ruft sie nicht; die Sperre endet durch
+            ihre TTL. [AAA-13, AAA-37]
+  T-AAA-20  radpostauth: je Versuch genau eine Zeile; pass = ''; ein
+            formwidriger Name steht als '-'; bei ACCEPT reply IS NULL;
+            callingstationid gesetzt. [AAA-15, AAA-31]
+  T-AAA-21  Die Abfrage nach der Anmeldung nennt pass nicht
+            (Durchsicht); eine Testabfrage, die pass nennt, scheitert am
+            Spaltenrecht. [AAA-15, AAA-10]
+  T-AAA-22  Testumgebung: Auth-Zeile zu einer WIREGUARD-Connection ->
+            R_AUTH_TUNNEL_TYPE_MISMATCH. [AAA-16]
+  T-AAA-23  Kennwortwechsel (BASE-010 KW-1 bis KW-5): Der naechste
+            Versuch mit dem neuen Kennwort gelingt sofort, mit dem alten
+            nicht; kein Abgleichsjob, radcheck unveraendert leer.
+            [AAA-09]
 
 ================================================================================
-4) ACCOUNTING-ABGRENZUNG TESTS
+3) WIREGUARD
 ================================================================================
 
-  T-AAA-20  L2TP Session: Eintrag in vpn_sessions UND radacct.
-            vpn_sessions.closed_at ist SoT, nicht radacct.stop_time.
-            [AAA-21, AAA-24]
-  T-AAA-21  WG Session: Eintrag in vpn_sessions, KEIN Eintrag
-            in radacct. [AAA-22]
-  T-AAA-22  Code-Review: Kein Consumer prueft radacct.stop_time
-            fuer SimUse-Entscheidungen. [AAA-23]
-
-================================================================================
-5) CROSS-FILE / INTEGRATION TESTS
-================================================================================
-
-  T-AAA-23  Guard tunnelneutral: L2TP Login erwirbt Lock.
-            WG Session-Start (Fall B/C) erwirbt Lock.
-            Gleicher Mechanismus, andere Triggerstelle. [AAA-08]
-  T-AAA-24  Credential-Rotation in vpn_connection_l2tp_ipsec_auth:
-            Aenderung ist SOFORT wirksam beim naechsten RADIUS-Login.
-            Kein Sync-Delay, kein radcheck-Update noetig. [AAA-09]
-  T-AAA-25  Full Integration: L2TP Login → ACCEPT → Acct-Start →
-            vpn_sessions INSERT → vpn_session_locks Release →
-            Policy-Apply → Connect-Gate Release → Full Tunnel.
-            Gesamte Kette ohne Fehler. [AAA-01..AAA-06]
-  T-AAA-26  Full Integration: WG Handshake → AWG Controller
-            detektiert → vpn_sessions INSERT → Lock Acquire+Release
-            → Policy-Apply → Connect-Gate Release → Full Tunnel.
-            [AAA-01, AAA-06, AAA-17..AAA-19]
-  T-AAA-27  Owner-Grenze: RADIUS-Code/Config enthaelt KEINE
-            WireGuard-spezifische Logik. Kein wg_public_key Lookup,
-            kein awg0 Interface-Check. [AAA-17, AAA-26]
-  T-AAA-28  Owner/Runner: vpn_session_locks INSERT durch RADIUS
-            ist technischer Write (radius DB-User), aber kein
-            fachlicher Ownership-Anspruch. BASE-070 definiert TTL,
-            Cleanup, Janitor. [AAA-25]
-  T-AAA-29  FreeRADIUS-Nebenpfade: radgroupcheck, radgroupreply,
-            usergroup, huntgroups sind leer/deaktiviert. Kein
-            FreeRADIUS Simultaneous-Use Check-Attribut gesetzt.
-            Config-Review Nachweis. [AAA-28]
-  T-AAA-30  WG Hybrid-Fail-Closed: DB-Down simulieren,
-            wg_failclosed_grace_seconds (Default 300s) abwarten
-            → WireGuard-Dienst wird gestoppt. Alle WG-
-            Sessions sterben. DB-Recovery → Dienst-Neustart →
-            Peers reconnecten. [AAA-29]
-  T-AAA-31  WG Grace-Periode: Kurzer DB-Flap (< Grace-Periode)
-            → WireGuard laeuft weiter, bestehende Sessions bleiben.
-            Timer wird zurueckgesetzt bei DB-Recovery. [AAA-29]
-  T-AAA-32  Session-Signal Vollstaendigkeit: vpn_sessions INSERT
-            enthaelt ALLE Pflichtfelder: vpn_connection_id,
-            tunnel_type, client_ipv4, client_ipv6, truth_source,
-            session_token, runtime_ref, source_event_at.
-            WG: client_ipv6 MUSS gesetzt sein (Dual-Stack).
-            L2TP: client_ipv6 darf NULL sein. [AAA-06]
-  T-AAA-33  Keine FreeRADIUS-Businesslogik in unlang:
-            Config-Review zeigt dass Entscheidungslogik (Status-
-            Check, SimUse, Guard) in SQL/Script lebt, nicht
-            in unlang-Bloecken. [AAA-27]
-  T-AAA-34  WG-Key-Rotation ohne aktive Session: Alter Peer
-            entfernt, neuer Peer provisioniert. Kein Session-
-            Folgeschritt. Naechster Handshake = neuer Session-
-            Start. [AAA-30]
-  T-AAA-35  WG-Key-Rotation MIT aktiver Session: Alter Peer
-            entfernt → Session geschlossen (close_reason =
-            AUTH_KEY_ROTATED) → Lock freigegeben → neuer Peer
-            provisioniert → naechster Handshake = neuer Session-
-            Start-Kandidat. Kein paralleler alter+neuer Peer.
+  T-AAA-24  WireGuard-Handshake: kein Paket auf 127.0.0.1:1812/1813,
+            keine radacct-Zeile. [AAA-17, AAA-22]
+  T-AAA-25  DISABLED-Connection: Peer wird entfernt bzw. nie
+            eingetragen; Datenbank gestoppt: vpn-policy-apply endet mit
+            TEMPFAIL, am Kernel aendert sich nichts. [AAA-18]
+  T-AAA-26  Handshake nach Inaktivitaet: genau eine Meldung nach SV-1
+            durch den Controller; kein Statuswechsel, keine
+            Zugangsentscheidung (BASE-040). [AAA-19]
+  T-AAA-27  Endpunktwechsel eines aktiven Peers: Meldung nach SV-3,
+            keine neue Episode, keine Ablehnung. [AAA-20]
+  T-AAA-28  Kulanzzeit (mit BASE-040): Datenbank gestoppt -> Warnung
+            nach 30 s und 240 s, awg0 gestoppt nach 300 s; bis dahin
+            keine Peer- und keine Policy-Aenderung, eine Aktion im Panel
+            scheitert mit Meldung. Datenbank wieder da -> Start nach
+            30 s Stabilitaet, Abgleich aus SQL. [AAA-29]
+  T-AAA-29  Flattern: 200 s Stoerung, 100 s Erholung, 200 s Stoerung ->
+            Stop bei kumuliert 300 s; zurueckgesetzt wird erst nach
+            600 s am Stueck stabiler Datenbank. [AAA-29]
+  T-AAA-30  "systemctl stop awg-quick@awg0" von Hand (SSH ueber
+            rtmgmt0, Datenbank gestoppt): kein selbsttaetiger Start,
+            Zustand INTERFACE_DOWN_EXTERN. [AAA-29, AAA-41]
+  T-AAA-31  Schluesselwechsel bei aktiver Episode: Ende mit
+            AUTH_KEY_ROTATED; zu keinem Zeitpunkt zwei Peers der
+            Connection; die neue Episode beginnt erst mit dem neuen
+            Schluessel; in SQL schreibt allein die SP von BASE-010.
             [AAA-30]
 
 ================================================================================
-6) REPLY-CODE-ALLOWLIST TESTS
+4) ACCOUNTING
 ================================================================================
 
-  T-AAA-36  Reply-Code-Allowlist Compliance:
-            (a) Stichprobe radpostauth.reply ueber 24h Produktivbetrieb.
-                JEDE non-NULL Reply-Message MUSS exakt einem
-                Code-String aus BASE-020_070 §2 entsprechen.
-                Keine Freitext-Messages, keine unregistrierten Codes.
-                SQL-Pruefung:
-                  SELECT DISTINCT reply FROM radpostauth
-                  WHERE reply IS NOT NULL AND reply != ''
-                Erwartet: ausschliesslich Strings aus BASE-020_070 §2.
-            (b) Code-Review: Jeder Reject-Pfad in BASE-020_030 §2/§6
-                endet mit einem in BASE-020_070 §2 registrierten
-                Code-String (1:1, kein Praefix/Suffix).
-            (c) ACCEPT-Antworten haben radpostauth.reply IS NULL
-                (oder leer). Pruefung:
-                  SELECT COUNT(*) FROM radpostauth
-                  WHERE authdate > NOW() - INTERVAL 1 DAY
-                  AND reply NOT IN (<BASE-020_070 Codes>)
-                  AND reply IS NOT NULL
-                Erwartet: 0.
-            [AAA-31]
+  T-AAA-32  Schema und Konfiguration enthalten keine Tabelle
+            vpn_sessions und keine Abfrage darauf. [AAA-21]
+  T-AAA-33  Offene radacct-Zeile mit der Adresse der Connection, aber
+            anderem Namen -> R_SIMUSE_ACTIVE. [AAA-23]
+  T-AAA-34  Datenbank haengt (Zeilensperre auf radacct): Die
+            Abrechnungsmeldung wird erst beantwortet, nachdem sie im
+            Puffer festgeschrieben ist. [AAA-24]
+  T-AAA-35  Puffer ueber der weichen Grenze: Interim-Meldungen werden
+            beantwortet, nicht abgelegt (ACCT_BUFFER_INTERIM_DROPPED);
+            an der harten Grenze bleiben Start und Stop unbeantwortet
+            (ACCT_BUFFER_FULL); beides gezaehlt und gemeldet. [AAA-24,
+            AAA-37]
+
+================================================================================
+5) OWNER-GRENZEN UND ABLAUFSPRACHE
+================================================================================
+
+  T-AAA-36  Durchsicht: Die Rueckgaben der Routine werden nach der
+            Tabelle in BASE-020_030 Abschnitt 3 abgebildet; der Dienst
+            ruft nur die zwei Routinen und vpn-session-check. [AAA-25]
+  T-AAA-37  Durchsicht: BASE-020_040 enthaelt keine Kommandos und keine
+            Realisierung, nur Vertrag und Verweise auf BASE-040.
+            [AAA-26]
+  T-AAA-38  Durchsicht der Ablaufsprache: keine Zeitvergleiche, keine
+            Zaehler, keine Zustandsvariablen; nur Schrittfolge und
+            Abbildung nach Tabelle. [AAA-27]
+  T-AAA-39  Konfiguration: Gruppenabfragen leer, huntgroups aus,
+            Simultaneous-Use-Abfragen leer, checkrad und radutmp nicht
+            geladen, Abfragen zu Accounting-On/-Off leer, keine Clients
+            aus der Datenbank. [AAA-28]
+
+================================================================================
+6) ABLEHNUNGSGRUENDE
+================================================================================
+
+  T-AAA-40  Stichprobe ueber 24 h:
+              SELECT DISTINCT reply FROM radpostauth
+               WHERE reply IS NOT NULL
+            -> ausschliesslich Codes aus BASE-020_070 Abschnitt 2. Eine
+            leere Zeichenkette ist ein Verstoss (bei ACCEPT steht NULL;
+            BF-0124 Fund 21). [AAA-31]
+  T-AAA-41  Durchsicht: Jeder Ablehnungsweg in BASE-020_030 endet mit
+            einem gelisteten Code ohne Zusatz; SCHEMA_MISMATCH und
+            DATA_INVALID stehen nur im Journal. [AAA-31]
+  T-AAA-42  Je Code ein Versuch: Nur R_AUTH_UNKNOWN_IDENTITY und
+            R_AUTH_CREDENTIALS_INVALID werden als Fehlversuch
+            klassifiziert. [AAA-07]
+
+================================================================================
+7) NEUE INVARIANTEN (v1.1)
+================================================================================
+
+  T-AAA-43  Namen "VPN_" + 16 Zeichen, " vpn_..." (Leerzeichen vorn),
+            "vpn_..." mit Zeilenende, "DOMAIN\vpn_...", 21 Zeichen ->
+            R_AUTH_UNKNOWN_IDENTITY, im Abfrageprotokoll keine Abfrage.
+            [AAA-32]
+  T-AAA-44  Kennwortwechsel (KW-3) zwischen Anmeldelesung und P5
+            (Testhaken) -> R_SIMUSE_GUARD_BUSY (GEAENDERT); nie eine
+            Zusage mit altem Hash und neuem Stand. [AAA-33]
+  T-AAA-45  Wechsel nach DISABLED zwischen Anmeldelesung und P5 ->
+            R_SIMUSE_GUARD_BUSY. [AAA-33]
+  T-AAA-46  log_schema_migrations mit einer Zeile RUNNING: Anmeldung ->
+            R_AUTH_BACKEND_SQL_FAIL, im Journal SCHEMA_MISMATCH, keine
+            Zeile in radpostauth; eine Abrechnungsmeldung landet im
+            Puffer. [AAA-34]
+  T-AAA-47  Start von freeradius.service bei ungleichem Stand:
+            ExecStartPre scheitert, die Unit startet nicht, Meldung
+            SCHEMA_MISMATCH. [AAA-34]
+  T-AAA-48  1000 Zusagen: 1000 verschiedene Halter mit mindestens 96 Bit;
+            Suche nach jedem in Journal, radpostauth, radacct.class und
+            Puffer findet keinen. [AAA-35]
+  T-AAA-49  Stop mit 200 MB, danach verspaetete Interim-Meldung mit
+            100 MB -> der Zaehler bleibt 200 MB. Eine Sitzung ueber
+            5 GiB (Gigawords) -> der Zaehler stimmt auf das Byte.
+            [AAA-36] (Proof fuer RT-PH7-PROOF-01)
+  T-AAA-50  Interim ohne Zeile legt sie an; Interim nach Stop oeffnet die
+            Zeile nicht; eine echte Stop-Meldung nach dem Schliessen
+            durch die Bereinigung ersetzt Abschluss und Ursache. [AAA-36]
+            (Proof fuer RT-PH7-PROOF-01, RT-PH7-PROOF-02)
+  T-AAA-51  Datenbank weg: Start, Interim und Stop einer Sitzung im
+            Puffer. Datenbank zurueck: Eine neue Meldung einer anderen
+            Sitzung geht durch den Puffer, solange er nicht leer ist;
+            nachgespielt wird in Eingangsreihenfolge; die Zeitspalten
+            tragen die Annahmezeit. [AAA-37] (Proof fuer RT-PH7-PROOF-01)
+  T-AAA-52  Puffer: kein Class, kein Kennwort; Verzeichnis und
+            Abrechnungskennungen sind ohne Datenbank als root lesbar; ein
+            Eintrag aelter als 72 h wird verworfen und gemeldet
+            (ACCT_BUFFER_AGED_OUT). [AAA-37, AAA-35]
+  T-AAA-53  Je Verbindung des Dienstes: time_zone '+00:00',
+            transaction_isolation READ-COMMITTED, strenger sql_mode,
+            Zeichensatz utf8mb4 (Abfrage der Sitzungswerte). [AAA-38]
+  T-AAA-54  Testdoppel der Sonde schlaeft 10 s -> Antwort in hoechstens
+            5 s, Sonde als UNKNOWN gewertet. Zeilensperre auf der
+            Auth-Zeile gehalten -> Antwort in hoechstens 5 s mit
+            Backend-Grund. [AAA-39]
+  T-AAA-55  ss -lunp: freeradius nur auf 127.0.0.1:1812 und 1813; eine
+            Anfrage von einer anderen Adresse oder mit falschem Secret
+            wird verworfen; Rechte von clients.conf und der Zugangsdatei
+            nach dem Plattform-Contract. [AAA-40]
+  T-AAA-56  freeradius und mariadb gestoppt: SSH ueber rtmgmt0 gelingt;
+            die Konfiguration kennt keine lokalen Notfall-Konten (Modul
+            files aus). [AAA-41]
+  T-AAA-57  Als Konto radius scheitert DELETE an radacct und
+            radpostauth; der Aufbewahrungslauf loescht radpostauth nach
+            30 Tagen, eine offene radacct-Zeile und eine Zeile ohne
+            finalized_at nie. [AAA-42]
+
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
+================================================================================

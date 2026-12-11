@@ -1,200 +1,198 @@
 ================================================================================
-BASE-020 — ADMISSION VERTRAG (Gemeinsamer Zugangsvertrag)
+BASE-020 - ADMISSION-VERTRAG (gemeinsamer Zugangsvertrag)
 ================================================================================
 DATEI: BASE-020_020_ADMISSION_VERTRAG.txt
-STATUS: ACTIVE
+VERSION: v1.1
+DATUM: 2026-12-11
+STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-020_INDEX
+        Abschnitt 6)
 
 ZWECK:
-  Definiert den gemeinsamen Vertrag den jeder Zugangsweg erfuellen
-  muss. Dieser Vertrag ist tunnelneutral — die Realisierung ist
-  tunnelspezifisch (BASE-020_030 fuer L2TP, BASE-040 fuer WG).
+  Der Vertrag, den jeder Zugangsweg erfuellt. Er ist tunnelneutral; die
+  Realisierung ist tunnelspezifisch (BASE-020_030 fuer L2TP, BASE-040
+  fuer WireGuard mit der Bindung in BASE-020_040).
 
 ================================================================================
-1) EINGABEN FUER EINE ZUGANGSENTSCHEIDUNG
+1) EINGABEN EINER ZUGANGSENTSCHEIDUNG
 ================================================================================
 
-  Jeder Zugangsweg muss dem System diese Informationen liefern:
+  IDENTITAET: Welche Connection ist betroffen?
+    L2TP_IPSEC: der gesendete Anmeldename. Er wird VOR jeder Suche gegen
+                das feste Format vpn_[a-z2-7]{16} geprueft (BASE-010
+                AS-05; BASE-070 ANF-SC-16 a): nicht gekuerzt, nicht
+                umgewandelt, Zeichen fuer Zeichen. Dann die Suche nach
+                subaccount_login, byteweise (BASE-000 KO-2).
+    WIREGUARD:  der Public Key des Peers im SOLL-Abbild des Controllers
+                (wg_connection_auth, BASE-010_030 Abschnitt 2).
 
-  IDENTITAET: Welche vpn_connection ist betroffen?
-    L2TP_IPSEC: subaccount_login → Lookup vpn_connection_id
-    WIREGUARD:  wg_public_key → Lookup vpn_connection_id
+  NACHWEIS: Ist der Client wirklich diese Connection?
+    L2TP_IPSEC: MSCHAPv2 gegen den NT-Hash (BASE-020_030 Abschnitt 2).
+    WIREGUARD:  der kryptographische Handshake; er gelingt nur mit dem
+                Schluessel eines eingetragenen Peers.
 
-  CREDENTIAL-NACHWEIS: Ist der Client wirklich dieser Peer?
-    L2TP_IPSEC: MSCHAPv2 Passwort-Verifikation gegen NT-Hash
-    WIREGUARD:  Kryptographischer Handshake (PublicKey-Match)
+  ZULASSUNGSSTAND: op_status, revoked_at, fixed_ip und der Stand der
+  Zugangsdaten (credential_version) der Connection - fuer L2TP aus EINER
+  Lesung zusammen mit dem NT-Hash (BASE-070 ANF-SC-04 a).
 
-  KONTEXT: Zusaetzliche Informationen fuer die Entscheidung
-    Quell-IP (Calling-Station-Id / Endpoint)
-    Zeitpunkt
-    Tunnel-Typ
+  KONTEXT (protokolliert, nicht entscheidend): Gegenstelle
+  (Calling-Station-Id), Zeitpunkt, Tunneltyp. Es gibt keine Regel nach
+  Herkunft oder Uhrzeit; Sperren nach Fehlversuchen fuehrt MOD-005.
+
+  Der Status des Kunden wirkt allein ueber op_status der Connection
+  (Kaskade, BASE-010_010 C-2). Der AAA-Dienst liest keine Tabelle web_*
+  (BASE-000_010 Abschnitt 2.2).
 
 ================================================================================
 2) ENTSCHEIDUNGSKLASSEN
 ================================================================================
 
-  Das System kennt drei Zugangs-Ergebnisse:
+  ACCEPT (Zusage):
+    Connection ACTIVE      -> voller Tunnel nach Policy
+    Connection RESTRICTED  -> eingeschraenkt (Walled Garden) nach Policy
+    Die Zusage oeffnet kein Netz (BASE-020_010 Abschnitt 2, ZUSAGE).
 
-  ACCEPT (Zugang gewaehrt):
-    Connection ist ACTIVE → Full Tunnel (Internet)
-    Connection ist RESTRICTED → Walled Garden (nur SERVICE_NET)
-    In beiden Faellen: Session-Start wird signalisiert.
+  REJECT (Ablehnung) mit genau einem Grund aus BASE-020_070:
+    unbekannte Identitaet, falscher Tunneltyp, DISABLED, Nachweis
+    falsch, SimUse (aktiv oder voruebergehend belegt), Datenbank nicht
+    erreichbar, nicht lesbar oder im falschen Schema-Stand.
 
-  REJECT (Zugang verweigert):
-    Connection ist DISABLED → kein Tunnel
-    Credential-Fehler → kein Tunnel
-    SimUse-Verletzung → kein Tunnel
-    DB nicht erreichbar → kein Tunnel (Fail-Closed)
-
-  Die Unterscheidung ACCEPT-Full vs ACCEPT-Restricted ist NICHT
-  Teil der Admission-Entscheidung. Admission entscheidet nur
-  ACCEPT vs REJECT. Die Policy (Full/Restricted/QoS) wird durch
-  BASE-080_POLICY_APPLY_CORE nach Session-Start durchgesetzt.
+  Full und Restricted unterscheidet NICHT die Zulassung, sondern die
+  Policy (BASE-080). Fuer L2TP setzt vpn-policy-apply die Mitgliedschaft
+  in restricted_v4 VOR der Freigabe im Freigabe-Set (BASE-080_030
+  Schritte B2 bis B5); bis dahin ist die Sitzung gesperrt.
 
 ================================================================================
-3) PRUEFKETTE (kanonische Reihenfolge, tunnelneutral)
+3) PRUEFKETTE (kanonische Reihenfolge)
 ================================================================================
 
-  Die folgende Pruefkette gilt fuer jeden NEUEN SESSION-KANDIDATEN.
-  Die Realisierung ist tunnelspezifisch, die LOGIK ist identisch.
+  Die Kette gilt fuer jeden ZUGANGSVERSUCH (BASE-020_010 Abschnitt 2).
+  Ein WireGuard-Handshake ist keiner; ein Endpunktwechsel eines aktiven
+  Peers (Fall A) ebenfalls nicht (BASE-040_050 Abschnitt 3; SV-3).
 
-  WICHTIG: Nicht jeder Handshake ist ein neuer Session-Kandidat.
-  WireGuard Fall A (Roaming/Endpoint-Update) durchlaeuft diese
-  Kette NICHT — es ist kein neuer Zugangsversuch sondern ein
-  Update einer bestehenden Session. Detail → BASE-070.
+  Schritt  Inhalt                 L2TP_IPSEC            WIREGUARD
+  -------- ---------------------- --------------------- ---------------------
+  1        Identitaet             Format, dann Lesung   Public Key im SOLL
+                                  (_030 A1 bis A4)
+  2        Status                 op_status (_030 A6)   vor dem Peer-Add
+                                                        und je Zyklus (C3)
+  3        Nachweis               MSCHAPv2 (_030 A7)    Handshake (implizit)
+  4        SimUse: Wahrheit       Sonde und radacct     ein Endpunkt je Peer
+                                  (_030 P1 bis P3)      (Kernel; DEC-SC-06)
+  5        SimUse: Sperre und     L2TP_ADMISSION mit    entfaellt fuer den
+           Nachpruefung           Halter (_030 P4, P5)  Zugang (Mutex nur
+                                                        fuer die Meldung des
+                                                        Beginns, B1)
+  6        Zusage                 Access-Accept mit     Peer eingetragen
+                                  fixed_ip und Class    (Gate-Sequenz,
+                                  (_030 P6)             BASE-040_030)
 
-  Fuer L2TP_IPSEC: Jeder RADIUS Access-Request ist ein Session-Kandidat.
-  Fuer WIREGUARD: Nur Fall B/C (neuer Peer, neuer Session-Start).
-
-  Schritt 1: IDENTITAET AUFLOESEN
-    Input → vpn_connection_id
-    Wenn nicht aufloesbar → REJECT (unbekannte Identitaet)
-
-  Schritt 2: STATUS PRUEFEN
-    op_status der Connection pruefen (vpn_connections)
-    DISABLED → REJECT (sofort, kein Credential-Check noetig)
-    ACTIVE oder RESTRICTED → weiter zu Schritt 3
-
-  Schritt 3: CREDENTIAL VERIFIZIEREN
-    L2TP_IPSEC: MSCHAPv2 gegen subaccount_nt_hash
-    WIREGUARD:  Implizit durch Handshake (Peer war in Config)
-    Bei Credential-Fehler → REJECT
-
-  Schritt 4: SIMUSE PRUEFEN (inkl. On-Demand Janitor)
-    4a) On-Demand Janitor: Stale/Ghost-Session fuer diese
-        vpn_connection_id pruefen und ggf. schliessen (§6).
-        MUSS vor der eigentlichen SimUse-Pruefung laufen.
-    4b) SimUse-Check: Offene Session in vpn_sessions fuer
-        diese vpn_connection_id?
-    Wenn ja (nach Janitor) → REJECT (SimUse=1, kein Takeover)
-    AUSNAHME WIREGUARD: Fall A (Roaming/Endpoint-Update einer
-    bestehenden Session) ist KEIN neuer Session-Start und wird
-    NICHT als SimUse-Verletzung behandelt. Detail → BASE-070.
-
-  Schritt 5: GUARD ERWERBEN
-    vpn_session_locks: Lock fuer vpn_connection_id erwerben
-    Wenn Lock bereits gehalten (nicht expired) → REJECT
-    Bei Erfolg → weiter zu Schritt 6
-    Owner des Guard-Mechanismus: BASE-070_SESSION_CORE
-
-  Schritt 6: ACCEPT
-    Zugang gewaehrt. Session-Start-Signal an BASE-070.
-    Connect-Gate wird aktiviert (BASE-080).
-    Policy-Apply wird getriggert.
-    Guard wird bei Session-Start (vpn_sessions INSERT) released.
+  NACH DER ZUSAGE (nicht Teil der Zulassung):
+    - L2TP: Accounting-Start bringt den Halter zurueck; der AAA-Dienst
+      schreibt die radacct-Zeile und gibt DANACH die Sperre frei
+      (BASE-020_030 Abschnitt 4).
+    - Der Beginn der Episode wird nach SV-1 gemeldet, sobald die
+      Laufzeit die Nutzung zeigt (BASE-070_020 Abschnitte 3 und 4). Er
+      ist der Nachfolger der frueheren Pflicht "INSERT in vpn_sessions".
+      Fuer L2TP meldet ihn der L2TP-Abgleich (BASE-070_020 Abschnitt 7,
+      Runner BASE-030) aus der radacct-Zeile, fuer WireGuard der
+      Controller (BASE-040_050 Fall C). Der AAA-Dienst meldet nichts.
+    - Netzfreigabe durch vpn-policy-apply: L2TP ueber das Freigabe-Set
+      allowed_l2tp_v4 (BASE-050 DEC-FW-08; BASE-080 DEC-PA-07), WireGuard
+      ueber das Gate vor dem Peer-Add (BASE-040 DEC-WT-01).
 
 ================================================================================
-4) FAIL-CLOSED VERTRAG (MUST, R-02)
+4) FAIL-CLOSED-VERTRAG (MUST)
 ================================================================================
 
-  FAIL-CLOSED gilt fuer ALLE Zugangsversuche beider Tunnel-Typen.
-  Kein Client erhaelt Zugang wenn eine Pruefung nicht durchfuehrbar ist.
+  Kein Zugang, wenn eine Pruefung nicht durchfuehrbar ist:
+    Datenbank nicht erreichbar                 -> REJECT
+    Schema-Stand ungleich dem Soll oder        -> REJECT
+      unbestimmt (BASE-000 SS-5)
+    Auth-Zeile oder Connection nicht lesbar    -> REJECT
+    Status nicht auswertbar                    -> REJECT
+    Sperre nicht erwerbbar (Stoerung)          -> REJECT
+    Zeitlimit eines Schrittes ueberschritten   -> REJECT
+    unbekannter Fehler                         -> REJECT
+  Einzige Abschwaechung ohne Datenbank: Die Sonde darf UNKNOWN liefern;
+  dann entscheidet der Anmeldepfad streng nach radacct (P3, P5), und der
+  Schlussriegel im Daemon deckt den Rest (BASE-070 DEC-SC-08).
 
-  DB nicht erreichbar → REJECT (R-02, R-04)
-  Auth-Tabelle nicht lesbar → REJECT
-  vpn_connection nicht gefunden → REJECT
-  Status-Feld nicht evaluierbar → REJECT
-  Session-Lock nicht pruefbar → REJECT
-  Unbekannter Fehler → REJECT
+  Es gibt KEINEN Notfall-Zugang ueber den AAA-Dienst und KEINEN Weg
+  "Zusage ohne Datenbank".
 
-  Es gibt KEINE Break-Glass-Accounts ueber AAA.
-  Es gibt KEINEN Fallback auf "Accept without DB".
-  Recovery bei DB-Down erfolgt out-of-band (SSH/Console).
+  VERWALTUNGSZUGANG BEI STOERUNG (BF-0011; ersetzt "Recovery
+  out-of-band (SSH/Console)" der v1.0): Der Betreiber erreicht den
+  Server ohne AAA-Dienst, ohne Datenbank und ohne das AWG-Modul ueber
+  den Notzugang rtmgmt0 - ein eigenes Interface mit dem WireGuard des
+  Kernels, eigenem UDP-Port, wenigen festen Peers aus einer root-Datei
+  und dem einzigen Ziel SERVICE_SSH (BASE-050 DEC-FW-16, BASE-050_040
+  Abschnitt 6). Er ist kein Client-Endpunkt (kein Accounting, kein
+  Pool, keine Weiterleitung) und steht auch im Notfall-Riegel zur
+  Verfuegung. Letzte Ebene ist die Konsole des Hosters mit dem lokalen
+  Konto rt-console (BASE-005). Beide Wege liegen ausserhalb dieses
+  Moduls; dieser Vertrag verlangt nur, dass die Wiederherstellung nicht
+  vom AAA-Dienst abhaengt.
 
-  TUNNELSPEZIFISCHE FAIL-CLOSED-SEMANTIK:
-  L2TP_IPSEC: RADIUS antwortet mit Access-Reject. Kein Haengen.
-              Bestehende Tunnel laufen weiter (Kernel-State intakt).
-              Neue Logins werden abgewiesen. Recovery: DB kommt
-              wieder → naechster Login funktioniert.
-  WIREGUARD:  Hybrid-Loesung (Marco-Entscheidung 2026-04-18):
-              Peers werden bei Stoerung NICHT aus der Config entfernt.
-              Stattdessen: Timer startet bei DB-Stoerung.
-              Grace-Periode: wg_failclosed_grace_seconds
-              (Settings-Key, Default 300s = 5 min, BASE-090).
-              Wenn DB nach Grace-Periode immer noch nicht stabil
-              → WireGuard-Dienst wird GESTOPPT (alle WG-Sessions
-              sterben). Bei DB-Recovery → Dienst wird neu gestartet,
-              Peers sind noch in der Config, Clients reconnecten.
-              Verschiedene Systeme, verschiedene Wege, gleiches Ziel:
-              Fail-Closed. Detail → BASE-040.
-
-================================================================================
-5) SESSION-SIGNAL-VERTRAG (Uebergabe an BASE-070)
-================================================================================
-
-  Nach ACCEPT muss der Zugangsweg ein Session-Start-Signal an
-  BASE-070_SESSION_CORE liefern. Dieses Signal enthaelt:
-
-  PFLICHT-FELDER:
-    vpn_connection_id    (INT, FK → vpn_connections.id)
-    tunnel_type          (ENUM: L2TP_IPSEC | WIREGUARD)
-    client_ipv4          (VARCHAR, zugewiesene VPN-IPv4)
-    client_ipv6          (VARCHAR, zugewiesene VPN-IPv6, NULL wenn
-                          nur IPv4 zugewiesen — bei WIREGUARD immer
-                          gesetzt weil WG definitiv Dual-Stack ist)
-    truth_source         (VARCHAR: RADIUS_ACCT | AWG_CONTROLLER)
-    session_token        (VARCHAR, eindeutiger Sitzungsschluessel)
-    runtime_ref          (VARCHAR, Laufzeit-Referenz fuer Janitor/Kill:
-                          L2TP_IPSEC = pppX Interface-Name,
-                          WIREGUARD = wg_public_key)
-    source_event_at      (TIMESTAMP, tatsaechlicher Zeitpunkt des
-                          Quell-Events: Acct-Start bzw. Handshake.
-                          NICHT identisch mit NOW() beim INSERT —
-                          kann bei verzoegerter Verarbeitung abweichen.
-                          Wichtig fuer Forensik und Zeitrelationen.)
-
-  TUNNELSPEZIFISCHE SIGNAL-QUELLEN:
-    L2TP_IPSEC: RADIUS Accounting-Start (Acct-Start Paket)
-                → truth_source = RADIUS_ACCT
-                → session_token = Acct-Session-Id
-    WIREGUARD:  AWG Session Controller detektiert neuen Handshake
-                → truth_source = AWG_CONTROLLER
-                → session_token = generiert (vpn_connection_id + timestamp)
-
-  TIMING:
-    L2TP_IPSEC: Signal kommt NACH Credential-Verifikation und
-                Guard-Erwerb, typisch innerhalb von Sekunden.
-    WIREGUARD:  Signal kommt NACH Handshake-Detektion durch den
-                Controller (Polling-basiert, Intervall aus Settings).
+  TUNNELSPEZIFISCHE SEMANTIK:
+  L2TP_IPSEC: Access-Reject mit Backend-Grund, ohne Haengen: Jeder
+              Schritt hat ein Zeitlimit, die Antwort kommt innerhalb des
+              Antwortbudgets (BASE-020_030 Abschnitt 6). Bestehende
+              Sitzungen laufen weiter (Kernel-Zustand intakt; accel-ppp
+              acct-timeout = 0, LT-39); ihre Abrechnungsmeldungen nimmt
+              der AAA-Dienst in den Puffer (BASE-020_050 Abschnitt 4).
+              Neue Anmeldungen werden abgewiesen, bis die Datenbank
+              wieder lesbar ist; dann gelingt die naechste ohne weiteres
+              Zutun.
+  WIREGUARD:  Kulanzzeit (Grace) nach der Betreiberentscheidung vom
+              2026-04-18: Bestehende Peers bleiben zunaechst
+              eingetragen; es wird nichts hinzugefuegt, entfernt oder
+              umgepolict. Dauert die Stoerung kumuliert laenger als
+              wg_failclosed_grace_seconds (Vorschlag 300, Grenzen
+              60..900), wird awg0 gestoppt (awg-quick@awg0). Diese
+              Kulanzzeit ist die EINZIGE benannte Ausnahme vom
+              sofortigen Fail-Closed; ihr Vertrag WG-GRACE-01..05 und
+              das akzeptierte Restrisiko stehen in BASE-020_040
+              Abschnitt 3, die Mechanik in BASE-040_060.
 
 ================================================================================
-6) ON-DEMAND JANITOR VOR SIMUSE (aus Altkonzept B169)
+5) WAS DER AAA-DIENST FUER DEN SIGNALVERTRAG LIEFERT
 ================================================================================
 
-  VOR der SimUse-Pruefung (Schritt 4) MUSS ein On-Demand Janitor
-  fuer die betroffene vpn_connection_id ausgefuehrt werden.
+  Der Signalvertrag mit seinen acht Pflichtfeldern gehoert BASE-070
+  (BASE-070_020 Abschnitt 3). Fuer L2TP stammen die Felder aus der
+  radacct-Zeile, die dieser Dienst schreibt:
+    client_ipv4      radacct.framedipaddress (= fixed_ip, AAA-12)
+    session_token    "l2tp:" + radacct.acctuniqueid
+    source_event_at  Beginn acctstarttime, Ende acctstoptime (Zeit der
+                     ANNAHME der Meldung, auch nach dem Puffer; P-h)
+  Daraus folgen die Pflichten an die Zeile: acctuniqueid eindeutig und
+  aus der Meldung wiederherstellbar (S-1), Zeiten in Weltzeit (VR-1),
+  framedipaddress aus der Meldung des Daemons (BASE-020_050 Abschnitt
+  2). Die Hinweisfelder und Ereignisse schreibt allein der DB-User
+  system (W-2); radius schreibt keines.
 
-  Zweck: Stale/Ghost-Sessions erkennen und schliessen, damit
-  SimUse=1 nicht durch Leichen blockiert wird.
+  Die fruehere Fassung dieses Abschnitts (Session-Start-Signal mit den
+  Feldern einer Zeile in vpn_sessions, Erzeugung durch den
+  Anmeldepfad) ist ersetzt (D004-E02; BASE-070_020 Abschnitt 3).
 
-  Ablauf (kanonisch, aus B169/D012):
-  a) Pruefen: Offene Session in vpn_sessions fuer diese connection_id?
-  b) Wenn ja: Runtime-Validierung (ist die Session wirklich aktiv?)
-     - L2TP_IPSEC: PPP-Interface + PID existiert? (VALID-Check)
-     - WIREGUARD: Peer in WG-Config + last_handshake aktuell?
-  c) Wenn Runtime-Validierung negativ → Ghost: Session schliessen
-  d) Wenn Runtime-Validierung positiv → echte aktive Session: REJECT
+================================================================================
+6) ON-DEMAND-PRUEFUNG VOR SIMUSE (Nachfolger von B169)
+================================================================================
 
-  On-Demand Janitor ist RATE-LIMITED und CACHE-FAEHIG (B169).
-  Owner der Janitor-Mechanik: BASE-070_SESSION_CORE.
-  BASE-020 definiert hier nur den Vertrag: "Vor SimUse-Check
-  muss ein On-Demand-Cleanup moeglich sein."
+  Vor der Pruefung auf eine bestehende Nutzung MUSS der Anmeldepfad die
+  Laufzeit fragen (Sonde, P1). Zweck: Eine verwaiste Abrechnungszeile
+  (Geisterzeile) blockiert die Anmeldung nicht, wenn die Laufzeit sie
+  als tot ausweist und die Bereinigungsregeln das Schliessen erlauben
+  (BASE-070_040 Abschnitt 3, O3, G-Regeln). Die Sonde ist begrenzt und
+  zwischengespeichert (O1); geschlossen wird vom Dienst vpn-sessiond als
+  DB-User system, nie vom AAA-Dienst.
+
+  Der fruehere "On-Demand-Janitor" ueber offene Zeilen in vpn_sessions
+  ist ersetzt. AAA-05 bleibt sinngemaess: keine SimUse-Ablehnung ohne
+  vorherige Sonde.
+
+================================================================================
+CHANGELOG
+================================================================================
+Siehe 03_CHANGELOG.txt (zentrale Projekthistorie).
+================================================================================

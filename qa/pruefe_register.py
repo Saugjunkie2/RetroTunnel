@@ -94,7 +94,7 @@ ALT_PAKETE = {**{f"M0-{i:02d}": "DONE" for i in range(1, 8)}, **{f"M1-{i:02d}": 
 # Module, die vor dem Auftrag geschrieben wurden und (noch) nicht unter der maschinellen Modulpruefung stehen.
 # BASE-000 steht seit seinem Nachzug (Block M2-000, 2026-12-05) in MODULPRUEFUNG.yaml und gehoert nicht mehr dazu:
 # Faellt es dort heraus, meldet pruefe_module das.
-ALT_MODULE = {"BASE-020", "BASE-030"}  # BASE-000 seit 2026-12-05, BASE-005 und BASE-010 seit 2026-12-11 unter der Modulpruefung
+ALT_MODULE = {"BASE-030"}  # BASE-000 seit 2026-12-05, BASE-005, BASE-010 und BASE-020 seit 2026-12-11 unter der Modulpruefung
 # Welches Modul die Kennungen eines Praefix DEFINIERT (nur dort wird gezaehlt).
 EIGNER = {"SQL": "BASE-000", "T-SQL": "BASE-000", "PF": "BASE-005", "T-PF": "BASE-005", "INV": "BASE-010",
           "AAA": "BASE-020", "T-AAA": "BASE-020", "LT": "BASE-030", "T-LT": "BASE-030",

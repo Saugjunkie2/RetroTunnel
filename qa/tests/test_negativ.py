@@ -1347,6 +1347,13 @@ class Haertung(DateiHelfer):
         self.schreibe("governance/register/MODULPRUEFUNG.yaml", cfg)
         self.erwarte_fehler("MODUL BASE-005: base/BASE-005_PLATFORM_CORE hat Moduldateien, steht aber nicht in")
 
+    def test_nachgezogenes_aaa_modul_aus_der_modulpruefung_entfernt(self):
+        # BASE-020 steht seit dem Nachzug (2026-12-11) unter der Modulpruefung und nicht mehr in ALT_MODULE.
+        cfg = self.lade("governance/register/MODULPRUEFUNG.yaml")
+        cfg["module"] = [m for m in cfg["module"] if m["modul"] != "BASE-020"]
+        self.schreibe("governance/register/MODULPRUEFUNG.yaml", cfg)
+        self.erwarte_fehler("MODUL BASE-020: base/BASE-020_AAA_CORE hat Moduldateien, steht aber nicht in")
+
     def test_mehrere_testpraefixe_je_praefix_lueckenlos(self):
         # BASE-010 fuehrt seine Tests in Kategorien mit eigenem Praefix (test_praefix als Liste, seit 2026-12-11):
         # Die Nummerierung gilt je Praefix.
