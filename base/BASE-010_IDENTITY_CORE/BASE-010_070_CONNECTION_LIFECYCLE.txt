@@ -2,7 +2,7 @@
 BASE-010 - CONNECTION LIFECYCLE (Zwei-Ebenen-Modell)
 ================================================================================
 DATEI: BASE-010_070_CONNECTION_LIFECYCLE.txt
-VERSION: v1.3
+VERSION: v1.4
 DATUM: 2026-12-11
 STATUS: IN ARBEIT (Entwurf in der Modulpruefung; BASE-010_INDEX
         Abschnitt 6)
@@ -68,8 +68,12 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
     AM-1  Isolation READ COMMITTED, Sitzungszeitzone '+00:00'
           (BASE-000_010 VR-1, VR-2; BASE-100_040 BP-0; BASE-070_070
           U-6). "jetzt" ist die Zeit der Datenbank in der Transaktion.
-          Wartezeit auf eine Zeilensperre 10 s (SET SESSION
-          innodb_lock_wait_timeout = 10; Annahme E-ID-06).
+          WARTEZEIT je Versuch hoechstens 10 s INSGESAMT, gleich wie
+          viele Sperren er nimmt: Vor jeder sperrenden Anweisung setzt
+          der Ablauf innodb_lock_wait_timeout auf die Restzeit des
+          Versuchs (aufgerundet, mindestens 1 s; Annahme E-ID-06); ist
+          sie aufgebraucht, bricht er den Versuch ab (AM-5). [v1.3: 10 s
+          je Sperre; F-G015-02.]
     AM-2  SPERREN IN FESTER REIHENFOLGE: Pools (in der Reihenfolge
           BASE-070_060 V-2), dann die Zeile des Kunden, dann
           Connection-Zeilen aufsteigend nach id (BASE-100_040 BZ-3;
@@ -103,8 +107,10 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
           Grundwechsel ohne Widerruf, nicht beim Claim ohne
           Statuswechsel, nicht bei Hinweisfeldern und nicht bei der
           Loeschung nach Quarantaene (BASE-080 ANF-PA-01 a).
-    AM-5  WIEDERHOLEN: Bricht die Datenbank die Transaktion wegen
-          Verklemmung oder Wartezeit ab, wird der Ablauf als Ganzes
+    AM-5  WIEDERHOLEN: Meldet die Datenbank eine Verklemmung (sie rollt
+          die Transaktion zurueck) oder eine abgelaufene Wartezeit (sie
+          rollt nur die Anweisung zurueck, E-ID-06), rollt der Ablauf die
+          Transaktion selbst zurueck; der Ablauf wird als Ganzes
           hoechstens dreimal versucht, dann endet er mit 75 (TEMPFAIL;
           BASE-000_010 VR-2); jeder Ablauf ist dafuer wiederholbar gebaut
           (ist der Zielzustand erreicht, endet er ohne Aenderung und ohne
@@ -358,10 +364,14 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
     - EINE Transaktion fuer den Kunden und ALLE seine NICHT widerrufenen
       Connections (D002 7.4). Widerrufene behalten Rolle und Adresse bis
       zur Loeschung - ihre Quarantaene laeuft im alten Pool (INV-102).
-    - Sperren: Quell- und Zielpool, dann Kundenzeile, dann Connections
-      (AM-2; BASE-070_060 RW0).
+    - Sperren: Quell- und Zielpool, dann Kundenzeile - verlaesst ein
+      ADMIN die Rolle: statt ihrer die Zeilen aller ADMIN (KA; Rolle
+      vorab gelesen, nach dem Sperren verglichen) -, dann Connections
+      (AM-2; BASE-070_060 RW0; ANF-ID-03 h).
     - Pruefungen VOR jeder Aenderung: Freimenge des Zielpools (RW1),
-      BA mit Vorhaben ROLE_CHANGE und Zielrolle (D002 7.6; ANF-PA-01 m).
+      BA mit Vorhaben ROLE_CHANGE und Zielrolle (D002 7.6; ANF-PA-01 m);
+      bei einem ADMIN, der die Rolle verlaesst, SELF_ACTION vor
+      LAST_ADMIN aus --actor (INV-110; BASE-010_010 Abschnitt 4).
     - Weg von USER: Buchungskern (MOD-010_030 RW-1; ANF-PO-02 d,
       ANF-PL-02 d).
     - Kunde: C-5 (access_role, role_changed_at; Ereignis ROLE_CHANGE in
@@ -429,8 +439,10 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
   Zustand, den sie nennt; sonst endet sie ohne Aenderung mit
   ACTION_NOT_ALLOWED und dem Grund (Zustand, Rolle, Kunde, widerrufen).
   An einer widerrufenen Connection ist keine Handlung zulaessig ausser
-  dem Nachtragen der Frist (FN) und der Loeschung (LO); H-9 endet dort
-  ohne Aenderung und ohne Fehler (schon erreicht). INV-111
+  dem Nachtragen der Frist (FN) und der Loeschung (LO); H-9 und T-10
+  enden dort ohne Aenderung und ohne Fehler (schon erreicht). Der
+  Tombstone ist ein Uebergang und ueberschreibt auch eine widerrufene
+  Connection (INV-84 b). INV-111
 
   H-1  PAUSE setzen/aufheben (USER fuer eigene Connections): Tatsache
        customer_paused_at; Kern in der Transaktion. Nur an ACTIVE oder
@@ -486,6 +498,33 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
        der Allokator in die Quarantaene ein, W4), schreibt SLOT_CHANGE
        und bei WireGuard profile_due_since (AS-10); der Ablauf schreibt
        den Auftrag mit dem Ende-Grund CONNECTION_ADDRESS_REPAIR.
+
+  SCHREIBPROZEDUREN FUER FREMDE ABLAEUFE (neu in v1.4; F-G015-03). Der
+  fremde Ablauf haelt AM-1 bis AM-6 selbst ein (ANF-ID-08 b, ANF-ID-05
+  c); jeder Aufruf mit dem Konto system.
+  SP "WireGuard-Zugangsdaten wechseln" (H-7 WireGuard)
+       AUFRUFER: der Ablauf der Rotation von BASE-040 in K4
+       (BASE-040_040 Abschnitt 5.2), nachdem er die Connection-Zeile
+       gesperrt hat. PARAMETER: vpn_connection_id, wg_public_key,
+       wg_preshared_key_enc (Chiffrat aus K2, mit dieser id in der
+       AAD). VORBEDINGUNG: Die Connection ist nicht widerrufen (sie hat
+       eine Auth-Zeile); sonst ACTION_NOT_ALLOWED - K4 rollt zurueck,
+       gibt die Sperre KEY_ROTATION frei und endet ohne Aenderung mit
+       ACTION_NOT_ALLOWED; die Datei aus
+       K3 raeumt die Aufraeumregel nach 15 min (ANF-ID-08 c). SCHREIBT
+       wg_public_key, wg_preshared_key_enc, rotated_at := jetzt,
+       profile_due_since := jetzt (AS-10) und KEY_ROTATED (INV-46,
+       INV-76).
+  SP "Vermerk loeschen" (Zustellung eines Profils)
+       AUFRUFER: der Zustellweg von BASE-110 nach der Zustellung.
+       PARAMETER: vpn_connection_id und der Wert von profile_due_since,
+       den der Zustellweg vor dem Ausstellen gelesen hat
+       (Vergleichswert). WIRKUNG: profile_due_since := NULL nur, wenn
+       der gespeicherte Wert dem Vergleichswert gleicht; sonst endet
+       sie ohne Aenderung - ein neuer Vermerk steht und wird erneut
+       zugestellt (AS-10). Kein Ereignis: ein Hinweisfeld, die
+       Zustellung protokolliert BASE-110 (Ausnahme von INV-94 und
+       BASE-010_060 LL-2).
 
 ================================================================================
 4) ANLAGE (atomar; Marco-Entscheidung 2026-04-17)
@@ -668,8 +707,9 @@ ZUSTAENDIGKEIT: Dieses Modul legt fest, WAS ein Uebergang schreibt und
   WR-3  Der Widerruf ist ENDGUELTIG: kein Restore-Fenster mehr (INV-19),
         keine Wiederherstellung, keine Auth-Zeile (AS-01). Die Zeile
         haelt nur noch die Adresse. Keine Handlung und kein Uebergang
-        aendert eine widerrufene Connection ausser FN und LO (INV-111;
-        Abschnitt 3b).
+        aendert eine widerrufene Connection ausser FN, LO und dem
+        Tombstone, der Grund, Widerruf und Quarantaene neu setzt (INV-84
+        b; INV-111; Abschnitt 3b).
   WR-4  [Neu in v1.1: Auch LR-01 bis LR-03 loeschen die Auth-Zeile -
         bisher nur der Tombstone. Eine widerrufene Connection kommt nie
         zurueck; ihre Zugangsdaten haben keinen Zweck mehr.]
