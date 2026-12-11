@@ -2,10 +2,10 @@
 BASE-030 - MTU, MSS-CLAMPING UND NAT-TRAVERSAL
 ================================================================================
 DATEI: BASE-030_060_MTU_MSS_NAT_T.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
-        BASE-030_INDEX Abschnitt 6)
+STATUS: IN ARBEIT (Block M2-030, Runde 1 eingearbeitet; Entwurf in der
+        Modulpruefung; BASE-030_INDEX Abschnitt 6)
 
 ZWECK:
   Begruendet die MTU des PPP-Links, die Lage des MSS-Clamping und das
@@ -13,45 +13,83 @@ ZWECK:
   hier steht, was der L2TP-Pfad von ihnen braucht.
 
   NEU IN v1.1: MSS-Clamping und "L2TP nur ueber IPsec" sind in BASE-050
-  festgelegt (FW-34, FW-14; Herkunft RT_BASE-030_060); Abschnitt 5 nennt
-  den Fall mehrerer Clients hinter derselben oeffentlichen Adresse jetzt
-  auch fuer Carrier-NAT und DS-Lite (offener Punkt OP-LT-01).
+  festgelegt (FW-34, FW-14; Herkunft RT_BASE-030_060).
+  NEU IN v1.2 (Runde 1, BF-0158): Die Overhead-Rechnung ist berichtigt
+  und um Zugaenge mit kleinerer MTU erweitert; MTU/MRU 1360 und MSS 1320
+  statt 1400 und 1360 (Abschnitte 1 bis 3; F-G019-09). Mehrere Clients
+  hinter derselben oeffentlichen Adresse: Die Folge ist eine
+  Fehlzustellung von Kundenverkehr, nicht nur eine Stoerung; der Standard
+  ist fail-closed - je oeffentlicher Adresse hoechstens ein IPsec-Client
+  zugleich (Abschnitt 5; F-G019-02).
 
 ================================================================================
 1) OVERHEAD-RECHNUNG (L2TP/IPsec mit NAT-T, Transport-Mode)
 ================================================================================
 
-  Ausgehend von 1500 Byte MTU am WAN:
+  Ein PPP-Paket mit m Byte Nutzlast (das IP-Paket des Clients) wird so
+  verpackt, von aussen nach innen:
 
     Schicht                          Bytes
-    -------------------------------- --------
+    -------------------------------- ----------------------------------
     aeusserer IPv4-Kopf              20
     UDP fuer NAT-T (Port 4500)       8
     ESP-Kopf (SPI, Folgenummer)      8
-    ESP-IV (3DES 8, AES 16)          8 bis 16
-    L2TP-Datenkopf                   8
-    PPP-Kopf                         4
-    ESP-Fuellung, Laenge, Typ        2 bis 17
+    ESP-IV                           8 (3DES) bzw. 16 (AES-CBC)
+    - verschluesselt ab hier -
+    UDP-Kopf des L2TP (Port 1701)    8
+    L2TP-Datenkopf                   8 (mit Laengenfeld, ohne
+                                     Folgenummern; Annahme E-LT-23)
+    PPP-Kopf (Adresse, Steuerung,    4
+    Protokoll)
+    Nutzlast                         m
+    ESP-Fuellung                     0 bis Blockgroesse - 1
+    ESP-Laenge und Typ               2
+    - Ende der Verschluesselung -
     ESP-Pruefwert (HMAC-SHA1-96)     12
-    SUMME im unguenstigsten Fall     etwa 93 (AES mit NAT-T)
 
-  Sichere PPP-MTU: 1500 - 93 = etwa 1407; gewaehlt: MTU/MRU 1400.
-  Hinter einem Zugang mit MTU 1492 (PPPoE): 1492 - 93 = etwa 1399; im
-  unguenstigsten Fall (AES, volle Fuellung) ist ein volles Paket dort um
-  ein Byte zu gross. Ob es dann fragmentiert oder verworfen wird, haengt
-  vom Weg ab. AUSWEICHWEG, wenn das im Betrieb auftritt: MTU/MRU 1380 und
-  MSS 1340 fuer alle (feste Konfiguration; Entscheidung nach Messung).
-  Mit 3DES (IV 8 Byte) bleibt auch dieser Fall unter der Grenze.
+  Der verschluesselte Teil (m + 22 Byte) wird auf die Blockgroesse
+  aufgefuellt (3DES 8, AES 16). Groesse des aeusseren Pakets:
+    3DES   44 + aufgerundet_8(m + 22) + 12
+    AES    52 + aufgerundet_16(m + 22) + 12
+  BERICHTIGT (F-G019-09): v1.0 und v1.1 rechneten ohne den UDP-Kopf des
+  L2TP und mit der groessten Fuellung ("etwa 93"). Das Ergebnis 1400
+  hielt bei 1500 und 1492 trotzdem (1488 Byte mit AES); die Aussage "bei
+  1492 um ein Byte zu gross" war falsch. Nicht gerechnet waren Zugaenge
+  mit kleinerer MTU.
+
+  AEUSSERES PAKET JE WERT (3DES / AES) UND ZUGANG:
+
+    m       Paket (Byte)    1500         1492         1460 (DS-Lite)
+    ------- --------------- ------------ ------------ ----------------
+    1400    1480 / 1488     passt        passt        zu gross
+    1380    1464 / 1472     passt        passt        zu gross
+    1360    1440 / 1456     passt        passt        passt
+
+  Groesstes m je Zugang: 1500: 1418 (3DES) / 1402 (AES); 1492: 1410 /
+  1402; 1460: 1378 / 1370. Mobilfunk: je Anbieter verschieden, haeufig
+  1500 am IPv4-Zugang, teils weniger; nicht bekannt.
+
+  ENTSCHEIDUNG (Hauptarchitekt, BM-0019): MTU/MRU 1360 fuer alle (feste
+  Konfiguration; LT-27). GRUND: DS-Lite ist bei Kabelanschluessen
+  verbreitet, und ein fragmentiertes aeusseres Paket wird hinter
+  Carrier-NAT haeufig verworfen. 1360 passt bei 1460 mit beiden
+  Verfahren und laesst Raum fuer einen um bis zu 10 Byte (AES) bzw.
+  18 Byte (3DES) laengeren L2TP-Kopf. KOSTEN: knapp 3 % weniger Nutzlast
+  je vollem Paket als mit 1400. NICHT ZUGESICHERT: Zugaenge unter 1460
+  (manche Mobilfunknetze). Ob ein zu grosses aeusseres Paket dort
+  fragmentiert oder verworfen wird, haengt vom Weg ab. AUSWEICHWEG nach
+  Messung (T-LT-24): ein kleinerer fester Wert fuer alle nach der Formel
+  oben, mit der MSS in BASE-050 (Abschnitt 3).
 
 ================================================================================
 2) MTU/MRU IN ACCEL-PPP
 ================================================================================
 
-  [ppp]  mtu=1400, mru=1400, min-mtu=1280
-  [l2tp] ppp-max-mtu=1400 (harte Obergrenze; selbst mtu=1500 in [ppp]
-         wuerde auf 1400 begrenzt)
+  [ppp]  mtu=1360, mru=1360, min-mtu=1280
+  [l2tp] ppp-max-mtu=1360 (harte Obergrenze; selbst mtu=1500 in [ppp]
+         wuerde auf 1360 begrenzt)
   (BASE-030_010 Abschnitt 3; LT-27.) Der Client verhandelt die MTU per
-  LCP; XP bietet keine Einstellung dafuer.
+  LCP; XP bietet keine Einstellung dafuer. v1.1: 1400.
 
   accel-ppp klemmt die MSS NICHT selbst; das geschieht in der Firewall
   (Abschnitt 3).
@@ -69,9 +107,10 @@ ZWECK:
     Seiten laden langsam oder gar nicht).
   - BEIDE RICHTUNGEN: SYN in den Tunnel (oifname "ppp*") und aus dem
     Tunnel (iifname "ppp*").
-  - WERT: 1360 = MTU 1400 - IPv4-Kopf 20 - TCP-Kopf 20. Ein fester Wert
-    ist robuster als die Ermittlung aus der Pfad-MTU, weil viele Zugaenge
-    ICMP "Fragmentation Needed" filtern.
+  - WERT: 1320 = MTU 1360 - IPv4-Kopf 20 - TCP-Kopf 20 (v1.1: 1360 zu
+    MTU 1400). BASE-050 fuehrt heute 1360; den neuen Wert fordert
+    ANF-LT-14. Ein fester Wert ist robuster als die Ermittlung aus der
+    Pfad-MTU, weil viele Zugaenge ICMP "Fragmentation Needed" filtern.
 
 ================================================================================
 4) NAT-TRAVERSAL
@@ -92,39 +131,63 @@ ZWECK:
   FIREWALL (BASE-050): UDP 500, UDP 4500 und ESP am WAN zugelassen
   (FW-13); UDP 1701 NUR mit IPsec-Kontext (meta ipsec exists; FW-14,
   LT-29). Ohne diese Bedingung koennte ein Angreifer L2TP ohne
-  Verschluesselung an accel-ppp senden.
+  Verschluesselung an accel-ppp senden. Dazu die Grenze je Quelladresse
+  fuer UDP 4500 (Abschnitt 5; ANF-LT-11).
 
 ================================================================================
 5) XP HINTER NAT; MEHRERE CLIENTS HINTER EINER ADRESSE
 ================================================================================
 
-  REGISTRY-FIX: XP sendet ohne den Schluessel
-  AssumeUDPEncapsulationContextOnSendRule = 2 kein ESP in UDP, wenn es
-  selbst hinter NAT sitzt (Fehler 789 oder 809). Einzelheiten:
-  BASE-030_070 Abschnitt 3 (LT-30).
+  REGISTRY-FIX: noetig, wenn der Server hinter NAT steht; sonst
+  empfohlen (BASE-030_070 Abschnitt 3; LT-30, neu gefasst in v1.2).
 
   MEHRERE CLIENTS HINTER DERSELBEN OEFFENTLICHEN ADRESSE (LT-37):
-  Im Transport-Mode traegt das entschluesselte L2TP-Paket die
+  SACHLAGE: Im Transport-Mode traegt das entschluesselte L2TP-Paket die
   oeffentliche Adresse des NAT als Quelle; zwei Clients hinter derselben
   Adresse senden beide von <Adresse>:1701. Ihre SAs haben damit dieselben
-  Selektoren, und der Kernel kann ausgehende Pakete nicht sicher der
-  richtigen SA zuordnen; auch accel-ppp sieht zwei Tunnel von derselben
-  Gegenstelle. Folge: Verbindungen koennen sich gegenseitig stoeren oder
-  abbrechen.
-  Das betrifft nicht nur zwei Rechner im selben Haushalt, sondern auch
-  Kunden verschiedener Haushalte hinter dem Carrier-NAT ihres Anbieters
-  (Mobilfunk, DS-Lite) - dort teilen sich viele Anschluesse eine
-  oeffentliche IPv4-Adresse.
-  BEWERTUNG v1: best-effort, NICHT zugesichert. Ein Client je
-  oeffentlicher Adresse ist der zugesicherte Fall.
-  LOESUNGSWEG (offener Punkt OP-LT-01; vor der Inbetriebnahme zu klaeren,
-  ob er gebraucht wird): Markierung je SA in strongSwan (mark_in und
-  mark_out je CHILD_SA eindeutig) und Rueckuebertragung der Markierung
-  auf die ausgehenden L2TP-Pakete ueber den Verbindungszustand in nftables
-  (Gegenstueck zum connmark-Plugin, das iptables voraussetzt), dazu die
-  Pruefung, ob accel-ppp zwei Tunnel von derselben Gegenstelle traegt.
-  Betrifft BASE-050 (Regeln) und dieses Modul (swanctl); Laborpruefung
-  T-LT-39.
+  Selektoren. Fuer ausgehende Pakete an <Adresse>:1701 waehlt der Kernel
+  EINE SA (Annahme E-LT-24).
+  FOLGE (berichtigt in v1.2, F-G019-02): Pakete fuer Client A werden
+  unter der SA von Client B verschluesselt, vom NAT dem Geraet B
+  zugestellt und dort entschluesselt - PPP-Rahmen mit den Nutzdaten von A
+  erreichen B. Hinter Carrier-NAT (Mobilfunk, DS-Lite) sind A und B
+  verschiedene Kunden. Das bricht die Trennung der Kunden (T-LT-38) ohne
+  jeden Angreifer. v1.1 nannte als Folge nur "stoeren oder abbrechen" und
+  als Loesungsweg eine Markierung je SA mit Rueckuebertragung ueber den
+  Verbindungszustand in nftables. Der traegt nicht: Beide Clients teilen
+  dieselbe Verbindung (UDP <Adresse>:1701 zu WAN:1701), der
+  Verbindungszustand kann sie nicht unterscheiden. ENTFALLEN.
+  ENTSCHEIDUNG (Hauptarchitekt, BM-0019; fail-closed): Je oeffentlicher
+  IPv4-Adresse ist hoechstens EIN L2TP/IPsec-Client zugleich verbunden.
+  Ein zweiter Aufbau von derselben Adresse wird abgewiesen, solange der
+  erste besteht; der erste bleibt unberuehrt.
+  MECHANISMUS (Anforderung ANF-LT-11 an BASE-050): Am WAN zaehlt das
+  Regelwerk je Quelladresse die Eintraege im Verbindungszustand fuer
+  UDP mit Zielport 4500; ab dem zweiten gleichzeitigen Eintrag derselben
+  Quelladresse wird ein neuer verworfen. Hinter NAT laeuft jeder Client
+  nach der Erkennung ueber UDP 4500; den Quellport waehlt das NAT je
+  Client verschieden, die Eintraege unterscheiden sich, die Zaehlung
+  erfasst sie getrennt. Der zweite Client scheitert im Main Mode beim
+  Wechsel auf UDP 4500, BEVOR eine SA entsteht: Es entsteht nie ein
+  Zustand mit zwei SAs gleicher Selektoren. Ohne NAT hat jeder Client
+  eine eigene oeffentliche Adresse; ESP laeuft dann direkt (Protokoll 50)
+  und wird nicht gezaehlt.
+  KOSTEN (benannt):
+  - Ein zweites Geraet im selben Haushalt und ein zweiter Kunde hinter
+    demselben Carrier-NAT koennen nicht zugleich ueber L2TP verbinden;
+    fuer sie bleibt WireGuard (BASE-040). Anleitung und Panel nennen die
+    Grenze (BASE-030_070 Abschnitt 5).
+  - Wechselt das NAT den Quellport eines verbundenen Clients, besteht der
+    alte Eintrag fort, bis er im Verbindungszustand ablaeuft; bis dahin
+    wird der neue Aufbau abgewiesen, und der Client wiederholt
+    (Verzoegerung hoechstens das Zeitlimit des Eintrags; Annahme
+    E-LT-25, Wert in BASE-050).
+  - Wer den PSK kennt und hinter demselben Carrier-NAT sitzt, kann einen
+    Kunden durch einen eigenen Aufbau vom L2TP-Zugang fernhalten.
+    Verfuegbarkeit, keine Vertraulichkeit.
+  OFFEN (OP-LT-01, Betreiber): ob ein Weg fuer mehrere Clients je Adresse
+  gesucht wird. Fuer XP im Transport-Mode ist keiner bekannt; er muesste
+  die SA je L2TP-Tunnel waehlen. Bis zur Entscheidung gilt die Grenze.
 
 ================================================================================
 6) PANEL-CONSUMABILITY (R-17)
@@ -133,8 +196,9 @@ ZWECK:
   - MTU/MRU: feste Werte aus der Konfiguration (Anzeige).
   - MSS-Clamping aktiv ja/nein: aus dem Regelwerk (BASE-050).
   - NAT je SA erkannt (aus den SA-Daten, BASE-030_020 Abschnitt 7).
-  - Hinweis: mehrere L2TP-Clients hinter einer oeffentlichen Adresse
-    sind nicht zugesichert (Abschnitt 5).
+  - Hinweis: je oeffentlicher Adresse ein L2TP-Client zugleich
+    (Abschnitt 5); Zahl der abgewiesenen zweiten Aufbauten aus dem
+    Zaehler der Regel (BASE-050).
 
 ================================================================================
 CHANGELOG

@@ -2,10 +2,10 @@
 BASE-030 - LAUFZEIT-ADAPTER UND L2TP-ABGLEICH (RUNNER)
 ================================================================================
 DATEI: BASE-030_050_LAUFZEIT_ADAPTER_UND_ABGLEICH.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
-        BASE-030_INDEX Abschnitt 6)
+STATUS: IN ARBEIT (Block M2-030, Runde 1 eingearbeitet; Entwurf in der
+        Modulpruefung; BASE-030_INDEX Abschnitt 6)
 
 ZWECK:
   BASE-030 ist Runner fuer zwei Vertraege von BASE-070: den L2TP-Adapter
@@ -23,6 +23,15 @@ ZWECK:
   drei Keys der Korrelation, Boot-Janitor - ist ENTFALLEN (D004;
   BASE-070 DEC-SC-05).
 
+  NEU IN v1.2 (Runde 1, BF-0158): Grenze des Schutzes der
+  Verwaltungsschnittstelle (1.1; F-G019-01); Spaltenfolge, Zustandswerte,
+  Name vor der Zusage, gefilterte Lesung und Begrenzung der Verbindungen
+  (1.2, 1.5; F-G019-07, -08); Rueckfall ueber die Adresse nur bei einer
+  Sitzung, "gesichert gestoppt" ueber die Cgroup (1.3, 1.4); Folgen einer
+  gescheiterten Lesung (1.6); Entscheidungsregel und Nachrunde des
+  Abgleichs (2.1; F-G019-05, -06); Zusage und aeussere Grenze (2.2);
+  Pufferauskunft ueber ein Werkzeug von BASE-020 (2.4; F-G019-18).
+
 ================================================================================
 1) LAUFZEIT-ADAPTER (vpn-l2tp-adapter)
 ================================================================================
@@ -36,28 +45,54 @@ ZWECK:
   vpn-l2tp-sync und die Hooks (BASE-030_040 U5, R4).
 
   1.1 VERBINDUNG UND KENNWORT (AD-5; LT-46)
-    Der Adapter liest das Kennwort aus /etc/accel-ppp.conf (Abschnitt
-    [cli], root:root 0600), oeffnet die TCP-Verbindung selbst und sendet
-    es als Erstes; danach den Befehl. Das Kennwort steht in keinem
-    Argument, keiner Umgebungsvariable und keinem Protokoll; accel-cmd
-    mit -P benutzt RetroTunnel nicht. Antworten erscheinen nur beim
-    Aufrufer, nicht im Journal (sie enthalten Anmeldenamen). Die
-    Firewall laesst lokale Verbindungen zu Port 2001 nur von root zu
-    (ANF-LT-04). Annahme zum Protokoll der Schnittstelle: E-LT-15.
+    Der Adapter liest das Kennwort aus /etc/retrotunnel/l2tp/accel-ppp.conf
+    (Abschnitt [cli], root:root 0600; Ort neu in v1.2, BASE-030_010
+    Abschnitt 7), oeffnet die TCP-Verbindung selbst und sendet es als
+    Erstes; danach den Befehl. Das Kennwort steht in keinem Argument,
+    keiner Umgebungsvariable und keinem Protokoll; accel-cmd mit -P
+    benutzt RetroTunnel nicht. Antworten erscheinen nur beim Aufrufer,
+    nicht im Journal (sie enthalten Anmeldenamen). Die Firewall laesst
+    lokale Verbindungen zu Port 2001 nur von root zu (ANF-LT-04). Annahme
+    zum Protokoll der Schnittstelle: E-LT-15.
+    GRENZE DES SCHUTZES (neu in v1.2; F-G019-01): Kennwort, Befehle und
+    Antworten gehen im Klartext ueber TCP auf lo. Die Regel nach
+    Benutzerkennung wirkt am Ausgangshaken auf normale Verbindungen; ein
+    Prozess mit CAP_NET_RAW (Rohsockets, AF_PACKET) kann lo dagegen
+    mitlesen und Segmente einspeisen. Der Schutz gilt deshalb nur, solange
+    kein Prozess ausser root diese Faehigkeit hat (Annahme E-LT-17). Die
+    Plattform gibt sie heute AdGuardHome (BASE-005_070, BASE-005_050);
+    ANF-LT-10 a verlangt, dass sie entfaellt (Befund BF-0159). Dasselbe
+    gilt fuer die RADIUS-Austausche zwischen accel-ppp und dem AAA-Dienst
+    auf 127.0.0.1:1812/1813: Wer sie mitliest, erhaelt die Nachweise von
+    MS-CHAP v2 aller Anmeldungen (BASE-030_030 Abschnitt 2a; Nahtstelle zu
+    BASE-020 und BASE-005). Einen Socket als Ausweg bietet accel-ppp nicht
+    (E-LT-15).
 
   1.2 list()
-    Befehl: "show sessions" mit den Spalten sid, ifname, username, ip,
-    state, uptime-raw (Annahme E-LT-10). Lesezeit t_s = monotone Uhr
-    beim Senden. Je Zeile:
-      Sitzungskennung    sid: 16 Zeichen [0-9a-f] (Acct-Session-Id;
+    Befehl: "show sessions" mit den Spalten sid, ifname, ip, state,
+    uptime-raw, username - der Anmeldename als LETZTE Spalte (neu in
+    v1.2): Alles nach dem fuenften Trenner gehoert zu ihm; so bleibt die
+    Zeile eindeutig zerlegbar, auch wenn ein Name Leer- oder Trennzeichen
+    enthielte (Annahme E-LT-10). Lesezeit t_s = monotone Uhr beim Senden.
+    Je Zeile:
+      Sitzungskennung    sid: 16 Zeichen [0-9a-f], klein (sid-case=lower,
+                         BASE-030_010 Abschnitt 3; Acct-Session-Id;
                          Gegenstueck zu radacct.acctsessionid; AD-6)
-      Kennung            username: leer (Anmeldung laeuft noch) oder
-                         vpn_[a-z2-7]{16}
       Laufzeit-Referenz  ifname: leer oder ppp[0-9]{1,5}
       Tunneladresse      ip: leer oder IPv4
-      Zustand            state: starting (Aufbau), active (aktiv),
-                         finishing (Abbau)
+      Zustand            state: Aufbau, aktiv oder Abbau; in der Fassung
+                         nach Lesung Dritter "start", "active", "finish"
+                         (Annahme E-LT-10; die Abbildung legt der Bau
+                         fest, OP-LT-03). Jeder andere Wert: FEHLER
       Beginn             t_s minus uptime-raw (Sekunden)
+      Kennung            username: leer (Anmeldung laeuft noch) oder
+                         vpn_[a-z2-7]{16}
+    GEFILTERTE LESUNG (neu in v1.2; F-G019-08): Die Hooks fragen nur nach
+    ihrer eigenen Sitzung - mit dem Zusatz "match ifname <Name>" (U5)
+    bzw. "match sid <Kennung>" (R4); die Werte haben feste Formate und
+    werden vor dem Senden geprueft. Die Antwort wird wie eine volle
+    Lesung zerlegt. Bietet die Fassung keinen Filter, liest der Adapter
+    voll und waehlt selbst aus (Annahme E-LT-21).
     Dazu die INSTANZKENNUNG des Daemons (AD-7): die InvocationID von
     accel-ppp.service (systemd vergibt sie bei jedem Start neu; sie ist
     nicht aus einer Uhrzeit abgeleitet). Sie wird vor und nach dem
@@ -67,9 +102,20 @@ ZWECK:
     sechs Felder zerlegen lassen und jedes Feld sein Format erfuellen;
     Namen werden nie gekuerzt, umgewandelt oder getrimmt. Eine einzige
     abweichende Zeile, eine fehlende Spalte, eine leere Antwort ohne
-    Kopfzeile, ein Zeitlimit (5 s) oder eine abgelehnte Verbindung:
-    Ergebnis FEHLER fuer die ganze Lesung (Meldung
-    L2TP_ADAPTER_PARSE_ERROR bzw. L2TP_ADAPTER_UNREACHABLE).
+    Kopfzeile, ein Zeitlimit oder eine abgelehnte Verbindung: Ergebnis
+    FEHLER fuer die ganze Lesung (Meldung L2TP_ADAPTER_PARSE_ERROR bzw.
+    L2TP_ADAPTER_UNREACHABLE). Folgen: 1.6.
+    NAME VOR DER ZUSAGE (neu in v1.2; Annahme E-LT-22): accel-ppp fuehrt
+    den Anmeldenamen erst nach der Zusage des AAA-Dienstes; vorher ist das
+    Feld leer. Zeigte die Fassung den gesendeten Namen schon im Aufbau,
+    koennte jeder Kenner des PSK mit einem formwidrigen Namen jede Lesung
+    zum FEHLER machen. AUSWEICHWEG: Eine Zeile im Zustand Aufbau ohne
+    Adresse, die sich zerlegen laesst, deren Name aber nicht das feste
+    Format hat, kann keinem Anmeldenamen byteweise gleichen und keine
+    Tunneladresse tragen; der Adapter fuehrt sie als FREMD IM AUFBAU (fuer
+    keine Connection zugehoerig, Zaehler L2TP_ADAPTER_FOREIGN_ROW) statt
+    FEHLER. Fuer eine Zeile mit Adresse oder im Zustand aktiv oder Abbau
+    gilt das nie; sie bleibt bei einem Formfehler FEHLER.
 
   1.3 probe(c [, sid])
     Merkmale der Connection c: Anmeldename UND Tunneladresse (fixed_ip);
@@ -81,8 +127,10 @@ ZWECK:
       LIVE        eine zugehoerige Sitzung ist aktiv gelistet
       NOT_LIVE    die Lesung gelang und zeigt keine zugehoerige Sitzung,
                   gleich in welchem Zustand - ODER der Daemon laeuft
-                  gesichert nicht: Unit "inactive" bzw. "failed" UND kein
-                  Prozess accel-pppd (AD-2)
+                  gesichert nicht: Unit "inactive" bzw. "failed" UND die
+                  Cgroup der Unit enthaelt keinen Prozess (Prozessliste
+                  der Cgroup von accel-ppp.service, nicht die Suche nach
+                  einem Prozessnamen; neu in v1.2) (AD-2)
       TRANSITION  nur zugehoerige Sitzungen im Auf- oder Abbau
       UNKNOWN     Lesung FEHLER; Unit im Uebergang (activating,
                   deactivating, reloading); jeder andere Zweifel (AD-1)
@@ -91,15 +139,23 @@ ZWECK:
 
   1.4 kill(c [, sid])
     Beendet hart ("terminate sid <sid> hard") genau die Sitzung sid bzw.
-    jede zugehoerige Sitzung einzeln ueber ihre Kennung; nennt eine
-    Lesung keine Kennung, ueber die Tunneladresse ("terminate ip <ip>
-    hard"). NIE ueber den Namen allein (BASE-070_040: ein Beenden ueber
-    den Namen traefe nur eine Sitzung und keine abweichende Schreibweise).
+    jede zugehoerige Sitzung einzeln ueber ihre Kennung. Nennt eine
+    Lesung keine Kennung (AD-6), beendet er ueber die Tunneladresse
+    ("terminate ip <ip> hard") - nur, wenn genau EINE gelistete Sitzung
+    diese Adresse traegt (neu in v1.2; F-G019-07). Tragen sie mehrere,
+    beendet er keine und meldet FAILED: Der Rueckfall traefe sonst auch
+    die aelteste, die BASE-070_020 L7 (MEHRFACH) gerade schuetzt. NIE
+    ueber den Namen allein (BASE-070_040: ein Beenden ueber den Namen
+    traefe nur eine Sitzung und keine abweichende Schreibweise).
     Danach liest der Adapter erneut, bis keine der Sitzungen mehr
     gelistet ist, hoechstens vpn_hardcut_kill_timeout_seconds (AD-4):
       KILLED      danach keine solche Sitzung mehr gelistet
       NOT_FOUND   schon die erste Lesung zeigte keine solche Sitzung
       FAILED      sonst, oder die Lesung scheiterte
+    Eine Sitzung im Abbau bleibt gelistet, bis ihr ip-down endet
+    (BASE-030_040 Abschnitt 8); ANF-LT-12 a schlaegt vor, sie ohne
+    Schnittstelle als beendet zu werten. Bis BASE-070 entscheidet, gilt
+    AD-4 wie oben.
     accel-ppp sendet danach Accounting-Stop (Annahme: wie bei jedem
     Ende; BASE-070_040). Den Ende-Vermerk schreibt der Aufrufer vor dem
     kill() (BASE-030_040 Abschnitt 6), nicht der Adapter.
@@ -108,12 +164,22 @@ ZWECK:
     AD-1  Zweifel -> FEHLER bzw. UNKNOWN (1.2, 1.3).
     AD-2  NOT_LIVE nur aus einer gelungenen Lesung oder bei gesichert
           nicht laufendem Daemon; byteweiser Vergleich (1.3).
-    AD-3  Zeitlimit je Operation: list/probe 5 s; kill hoechstens
-          vpn_hardcut_kill_timeout_seconds zuzueglich 5 s; keine
-          Nebenwirkung ausser dem Beenden in kill().
+    AD-3  Zeitlimit je Operation: list/probe 5 s oder die kleinere
+          Grenze, die der Aufrufer mitgibt (die Sonde: 1 bis 2 s,
+          BASE-070_070 vpn_cleanup_timeout_seconds); kill hoechstens
+          vpn_hardcut_kill_timeout_seconds zuzueglich 5 s. Eine
+          aufgegebene Lesung schliesst die Verbindung sofort. Hoechstens
+          8 Verbindungen zur Schnittstelle zugleich (Zaehlsperre aus acht
+          Dateien unter /run/retrotunnel/l2tp/adapter/, angelegt von
+          tmpfiles.d; der Adapter oeffnet sie nur lesend - flock braucht
+          kein Schreibrecht -, so kommt jeder Aufrufer ohne weiteren
+          schreibbaren Pfad aus); wer keine freie erhaelt, wartet bis zu
+          seiner Grenze und meldet dann FEHLER (neu in v1.2; F-G019-08).
+          Keine Nebenwirkung ausser dem Beenden in kill().
     AD-4  Bestaetigung durch erneute Lesung (1.4).
     AD-5  Kennwort nur in der Datei und auf der Verbindung; Port nur fuer
-          root (1.1).
+          root (1.1) - wirksam gegen Prozesse ohne CAP_NET_RAW (Annahme
+          E-LT-17; ANF-LT-10 a).
     AD-6  Jede Zeile traegt die Sitzungskennung (sid); fehlt die Spalte
           in einer Fassung, sagt der Adapter das in jeder Antwort, und es
           gilt der Rueckfall von BASE-070_020 Schritt L4
@@ -122,6 +188,25 @@ ZWECK:
   AUSGABE fuer Aufrufer ausserhalb der Bibliothek: eine Zeile JSON je
   Lesung (Lesezeit, Instanzkennung, Sitzungen bzw. Fall und Grund);
   Ergebnis 0 bei Erfolg, 3 bei FEHLER oder UNKNOWN.
+
+  1.6 FOLGEN EINER GESCHEITERTEN LESUNG (neu in v1.2; F-G019-07)
+    Die Strenge ist gewollt (AD-1, AD-2): lieber keine Aussage als eine
+    falsche. Was eine Lesung mit Ergebnis FEHLER bewirkt:
+      Verbraucher          Folge                         Schutz bleibt
+      -------------------- ----------------------------- ---------------
+      Sonde (BASE-070 P1)  UNKNOWN: Anmeldung nur nach    fail-closed
+                           den strengen Regeln (radacct)
+      Abgleich (L1)        Lauf ohne Wirkung: nichts      Buchung folgt
+                           gebucht, geschlossen, beendet  spaeter
+      kill() (Hard-Cut)    FAILED; die Freigabe ist dann  Default-Deny
+                           schon entzogen (BASE-070 K)
+      Hooks (U5, R4)       ohne SID weiter; Spiegel       J3 raeumt
+                           bleibt stehen
+    DAUERHAFTER FEHLER: Jede gescheiterte Lesung zaehlt (Abschnitt 5)
+    und meldet L2TP_ADAPTER_PARSE_ERROR bzw. L2TP_ADAPTER_UNREACHABLE.
+    Der Abgleich setzt dann die Marke des letzten fehlerfreien Laufs (L9)
+    nicht; ihr Alter zeigt BASE-070 an (BASE-070_070). Die Buchung holt
+    der erste gelungene Lauf nach (kumulative Zaehler, BASE-070_050).
 
 ================================================================================
 2) L2TP-ABGLEICH vpn-l2tp-sync (RUNNER; ANF-SC-03 c)
@@ -137,25 +222,56 @@ ZWECK:
                           10 s (feste Konfiguration; BASE-005_070 "Raster
                           10 s*").
     vpn-l2tp-sync.service Type=oneshot, root; ExecStart vpn-l2tp-sync.
-    Jeder Lauf im Raster entscheidet selbst:
-      VOLLER LAUF         wenn seit der Marke l2tp_sync_last_run_at
-                          mindestens vpn_runtime_activity_check_interval_
-                          seconds (Vorschlag 30 s) vergangen sind: L0 bis
-                          L9 und zum Schluss die Nachrunde der Merker
-      NUR NACHRUNDE       sonst: die hinterlegten Merker (BASE-030_040
-                          Abschnitt 7) als Laeufe fuer je eine Connection
-                          (L1, L2, L4, L5 fuer sie; ohne Marke, ohne
-                          Beenden)
-    So bearbeitet das Raster einen Anstoss der Hooks binnen 10 s, und der
-    volle Abgleich laeuft im Takt des Keys.
+    Jeder Lauf im Raster entscheidet selbst (neu gefasst in v1.2;
+    F-G019-05):
+      VOLLER LAUF         wenn (a) keine Marke l2tp_sync_last_run_at
+                          vorliegt, (b) die Marke in der Zukunft liegt
+                          (Uhr zurueckgestellt; BASE-070_070 U-1: faellig)
+                          oder (c) die Marke aelter ist als
+                          vpn_runtime_activity_check_interval_seconds
+                          (Vorschlag 30 s) weniger 5 s - ein halbes Raster
+                          Toleranz gegen den Versatz des Starts im Raster.
+                          Dann L0 bis L9 und zum Schluss die Nachrunde.
+      NUR NACHRUNDE       sonst.
+    TAKT: Der volle Lauf folgt dem Key auf das Raster gerundet; der
+    Abstand zweier voller Laeufe liegt zwischen Key - 5 s und Key + 5 s,
+    zuzueglich der Dauer eines laufenden Laufs. Die Regeln von BASE-070,
+    die mit dem Takt rechnen (K-b, K-i, "zwei Takte" in G-8 a), nehmen
+    Key + 10 s als Obergrenze (ANF-LT-13 a). v1.1 verlangte "seit der
+    Marke mindestens der Key": Weil die Marke nach dem Rasterpunkt
+    gesetzt wird, lief der volle Lauf so bei einem Key, der ein
+    Vielfaches des Rasters ist, erst ein Raster spaeter, und eine Marke
+    in der Zukunft liess ihn ruhen.
+    NACHRUNDE (neu gefasst in v1.2; F-G019-06): Der Lauf UEBERNIMMT die
+    hinterlegten Merker (BASE-030_040 Abschnitt 7) durch Umbenennen nach
+    sync-request/.in-arbeit/ (atomar; aelteste zuerst, hoechstens 64 je
+    Lauf), liest die Laufzeit EINMAL (L1) und fuehrt fuer jede
+    uebernommene Connection L2, L4 und L5 aus - ohne Marke, ohne Beenden.
+    Danach entfernt er die uebernommenen Merker. Ein Merker, den ein Hook
+    waehrend der Nachrunde schreibt, ist eine neue Datei und bleibt fuer
+    die naechste. Uebernommene Merker eines abgebrochenen Laufs bearbeitet
+    der naechste Lauf zuerst. Mehr als 64 Merker: der Rest im naechsten
+    Raster; die Zeitgrenze des Laufs (2.2) gilt auch hier.
 
   2.2 EINZEL-LOCK UND ZEITGRENZE
     Einzel-Lock /run/retrotunnel/session/l2tp-sync.lock (flock, ohne
     Warten). Haelt ihn ein frueherer Lauf, endet der neue sofort; die
-    Merker bleiben fuer das naechste Raster. Zeitgrenze eines Laufs:
-    25 s, ueberwacht vom Werkzeug (danach keine neuen Schritte; ein
-    Abbruch wird vom naechsten Lauf fortgesetzt, BASE-070_020
-    EIGENSCHAFTEN); aeussere Grenze der Unit TimeoutStartSec=60 s (H-5).
+    Merker bleiben fuer das naechste Raster. ZUSAGE (berichtigt in v1.2;
+    F-G019-06): Ein Merker wird im naechsten Raster bearbeitet, in dem
+    kein frueherer Lauf mehr laeuft - hoechstens 10 s nach dem Schreiben
+    zuzueglich des Rests eines laufenden Laufs (v1.1: "binnen 10 s").
+    ZEITGRENZE eines Laufs: 25 s fuer neue Schritte, ueberwacht vom
+    Werkzeug; danach beginnt er keinen Schritt und keine Beendigung mehr,
+    und der naechste Lauf setzt fort (BASE-070_020 EIGENSCHAFTEN). Ein
+    kill(), das vor der Grenze begann, laeuft zu Ende: hoechstens
+    vpn_hardcut_kill_timeout_seconds (Obergrenze 60 s) + 5 s (AD-3).
+    AEUSSERE GRENZE der Unit, aus diesen Obergrenzen hergeleitet wie UP-5
+    fuer die Hooks: TimeoutStartSec = 25 + 60 + 5 + 10 s Reserve = 100 s
+    (H-5; v1.1: 60 s). So beendet die Unit einen Lauf nie mitten in einer
+    Beendigung, solange die Keys in ihren Grenzen liegen. Bricht ein Lauf
+    dennoch zwischen Grund-Hinweis und kill() ab (Absturz), nimmt der
+    naechste den Hinweis zurueck, wenn die Sitzung kein Kandidat mehr ist
+    (ANF-LT-13 c).
 
   2.3 DATENBANK
     KONTO system (ANF-SQL-10 c; BASE-000_010 Abschnitt 2.4): Zugang aus
@@ -168,15 +284,25 @@ ZWECK:
     Ist die Datenbank nicht erreichbar, endet der Lauf ohne Wirkung
     (BASE-070_020 Abschnitt 7); er beendet dann auch keine Sitzung.
 
-  2.4 PUFFERAUSKUNFT (L1; BASE-020_050 P-g)
-    Das Werkzeug liest als root das Verzeichnis des L2TP-Puffers
-    (/var/lib/vpn-accounting/l2tp-acct-buffer/ samt beiseite/ und der
-    Zustandsdatei des Pufferlesers), entnimmt die Abrechnungskennungen
-    der noch nicht nachgespielten Eintraege und legt sie unter
-    /run/retrotunnel/session/buffer-index ab (0600). Halter und andere
-    Inhalte der Eintraege liest und schreibt es nicht. Lesefehler:
-    Auskunft "nicht verfuegbar" - es gilt der Rueckfall von G-8 a
-    ("solange der Puffer nicht leer ist").
+  2.4 PUFFERAUSKUNFT (L1; BASE-020_050 P-g; neu gefasst in v1.2,
+      F-G019-18)
+    EIGENTUM: Die Auskunft liefert BASE-020 - der Pufferleser kennt das
+    Format seiner Eintraege -, BASE-030 baut nur die Ablage. ANF-LT-15 a:
+    BASE-020 stellt ein Werkzeug bereit (Vorschlag: vpn-acct-buffer
+    --index), das je noch nicht nachgespieltem Eintrag (hinter der Stelle
+    und in beiseite/) eine vollstaendige Zeile "<Acct-Session-Id>
+    <acctuniqueid>" ausgibt - ohne Halter, ohne andere Inhalte - und einen
+    Eintrag, den der Schreiber noch anhaengt, auslaesst.
+    KENNUNG: Beide Kennungen stehen in der Ablage. BASE-070 ordnet die
+    radacct-Zeile ueber acctuniqueid zu und die gelistete Sitzung ueber
+    die Sitzungskennung (Acct-Session-Id = sid); G-8 a spricht von
+    Sitzungskennungen, P-g von acctuniqueid (ANF-LT-15 b gleicht an).
+    ABLAGE: vpn-l2tp-sync ruft das Werkzeug mit seiner Zeitgrenze und
+    schreibt /run/retrotunnel/session/buffer-index atomar (temporaere
+    Datei, Umbenennen; 0600). Fehler, Zeitgrenze oder ein noch fehlendes
+    Werkzeug: Auskunft "nicht verfuegbar" - es gilt der Rueckfall von
+    G-8 a ("solange der Puffer nicht leer ist"). v1.1 entnahm die
+    Kennungen selbst und hing so am inneren Format von BASE-020.
 
   2.5 GEDAECHTNIS UND MARKEN (ANF-SC-03 c)
     Marken l2tp_sync_last_run_at (L0), l2tp_sync_last_radacctid (L2),
@@ -191,6 +317,7 @@ ZWECK:
 
   2.6 WAS DER RUNNER UMSETZT (Anforderung ANF-SC-03 c im Einzelnen)
     Merker bei belegtem Lock          BASE-030_040 Abschnitt 7; 2.1
+    Uebernahme der Merker, Nachrunde  2.1 (eine Lesung, hoechstens 64)
     Reihenfolge je Connection         BASE-070_020 L5 (unveraendert)
     Frist fuer haengende Sitzungen    L6a mit observed/ (2.5)
     EINE Mengenbremse samt            L7a mit kill-window (2.5); beendet

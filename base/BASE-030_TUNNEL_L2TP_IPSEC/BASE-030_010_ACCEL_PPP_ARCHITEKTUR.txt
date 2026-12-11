@@ -2,10 +2,10 @@
 BASE-030 - ACCEL-PPP ARCHITEKTUR UND KONFIGURATION
 ================================================================================
 DATEI: BASE-030_010_ACCEL_PPP_ARCHITEKTUR.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
-        BASE-030_INDEX Abschnitt 6)
+STATUS: IN ARBEIT (Block M2-030, Runde 1 eingearbeitet; Entwurf in der
+        Modulpruefung; BASE-030_INDEX Abschnitt 6)
 
 ZWECK:
   Legt den L2TP/PPP-Daemon fest: warum accel-ppp, wie er gebaut und
@@ -22,6 +22,17 @@ ZWECK:
   Verwaltungsschnittstelle nur lokal mit Kennwort (AD-5); die radattr-
   Datei entfaellt; die systemd-Einbindung folgt der Startfolge der
   Plattform (Requires= und After= auf nftables.service, ANF-PF-02 a).
+
+  NEU IN v1.2 (Runde 1, BF-0158): MTU/MRU 1360 (F-G019-09); sid-case
+  ausdruecklich klein (F-G019-07); gemeinsamer Pool der Hooks
+  (fork-limit; F-G019-03); Grenze des Schutzes der
+  Verwaltungsschnittstelle (F-G019-01); Protokolle auch ohne oeffentliche
+  Adressen (F-G019-14); die Konfiguration liegt in einem eigenen Ordner
+  /etc/retrotunnel/l2tp/, das Rendern raeumt Reste auf und sichert den
+  Ordner (Abschnitt 7; F-G019-16); Wirkung des Renderns auf laufende
+  Sitzungen und Wertefolge (F-G019-17); die Unit traegt die Haertung des
+  Plattform-Contracts (Abschnitt 8; F-G019-15). Die Echo-Werte stehen in
+  [ppp], nicht wie in v1.0 in [l2tp] (Abschnitt 4).
 
 ================================================================================
 1) WARUM ACCEL-PPP
@@ -80,13 +91,13 @@ ZWECK:
   chap-secrets (keine lokalen Zugangsdaten, SQL-first).
 
 ================================================================================
-3) KONFIGURATION /etc/accel-ppp.conf (KOPIERFAEHIG)
+3) KONFIGURATION /etc/retrotunnel/l2tp/accel-ppp.conf (KOPIERFAEHIG)
 ================================================================================
 
   Der folgende Block ist kopierfaehig: Kommentare stehen hinter "#" auf
   eigenen Zeilen; Erklaerungen folgen in Abschnitt 4. Platzhalter in
   spitzen Klammern sind Secrets (BASE-005_060 B-5, C-1) und stehen nur
-  in der Datei (root:root 0600, BASE-005_040).
+  in der Datei (root:root 0600, Ordner root:root 0700; Abschnitt 7).
 
     [modules]
     log_file
@@ -104,6 +115,7 @@ ZWECK:
     single-session=deny
     check-ip=1
     sid-source=urandom
+    sid-case=lower
     max-sessions=1200
     max-starting=64
 
@@ -114,13 +126,13 @@ ZWECK:
     [l2tp]
     bind=0.0.0.0
     verbose=0
-    ppp-max-mtu=1400
+    ppp-max-mtu=1360
 
     [ppp]
     verbose=0
     min-mtu=1280
-    mtu=1400
-    mru=1400
+    mtu=1360
+    mru=1360
     ipv4=require
     ipv6=deny
     mppe=deny
@@ -216,6 +228,11 @@ ZWECK:
                         Abgleich verlaesst sich darauf nicht allein: Eine
                         Kennung zaehlt nur zusammen mit Name oder Adresse
                         (BASE-070_020 Schritt L4).
+    sid-case=lower      Die Kennung in Kleinbuchstaben (neu in v1.2;
+                        F-G019-07): Der Adapter erwartet 16 Zeichen
+                        [0-9a-f] (BASE-030_050 Abschnitt 1.2). Klein ist
+                        auch der Grundwert; kennt die Fassung die Option
+                        nicht, entfaellt die Zeile (Annahme E-LT-10).
     max-sessions=1200   OBERGRENZE DER L2TP-SITZUNGEN (ANF-PF-02 d): die
                         Auslegung der Plattform (BASE-005_020 Abschnitt
                         8). Darueber weist accel-ppp neue Sitzungen ab
@@ -232,8 +249,10 @@ ZWECK:
   [log] (ANF-AAA-04 g)
     level=2             Fehler und Warnungen. Hoehere Stufen nennen je
                         Sitzung Einzelheiten der Anmeldung; der gesendete
-                        Anmeldename soll nicht roh im Protokoll stehen.
-                        Feste Konfiguration.
+                        Anmeldename soll nicht roh im Protokoll stehen,
+                        ebenso keine oeffentliche Adresse eines Clients
+                        (neu in v1.2; F-G019-14; Grundsatz von BASE-070
+                        DEC-SC-20). Feste Konfiguration.
     log-fail-file       NICHT GESETZT (AUSWEICHWEG aus ANF-AAA-04 g): Das
                         Fehlerprotokoll hielte Versuche mit beliebigem
                         Namen fest. Fehlversuche stehen allein in
@@ -242,8 +261,9 @@ ZWECK:
                         A1 und Abschnitt 8 i).
     Keine Protokolle je Sitzung oder Benutzer (per-session, per-user-dir)
     und kein log-debug. Die Dateien unter /var/log/accel-ppp/ rotiert die
-    Plattform (BASE-005_040). Ob kein roher Name erscheint, zeigt
-    T-LT-56 (Annahme E-LT-14).
+    Plattform (BASE-005_040). Ob weder ein roher Name noch eine
+    oeffentliche Adresse erscheint, zeigt T-LT-56 (Annahme E-LT-14).
+    AUSWEICHWEG: Stufe 1 bzw. nur das Journal (E-LT-14).
 
   [l2tp]
     bind=0.0.0.0        MUSS 0.0.0.0 sein (LT-03), nicht SERVICE_GW_PPP:
@@ -251,12 +271,12 @@ ZWECK:
                         WAN-Adresse als Ziel (Transport-Mode, Selector
                         dynamic[udp/1701]). Nackte L2TP-Pakete verwirft
                         die Firewall (meta ipsec exists, BASE-050; LT-29).
-    ppp-max-mtu=1400    Obergrenze der verhandelten PPP-MTU (LT-27;
-                        BASE-030_060).
+    ppp-max-mtu=1360    Obergrenze der verhandelten PPP-MTU (LT-27;
+                        BASE-030_060 Abschnitt 1; v1.1: 1400).
     verbose=0           keine Protokollzeilen je Paket.
 
   [ppp]
-    mtu, mru, min-mtu   1400, 1400, 1280 (LT-27; BASE-030_060).
+    mtu, mru, min-mtu   1360, 1360, 1280 (LT-27; BASE-030_060; v1.1: 1400).
     ipv4=require,       L2TP/IPsec ist nur IPv4 (LT-17; A-06, NA-05).
     ipv6=deny
     mppe=deny, ccp=0    IPsec verschluesselt bereits; MPPE und Kompression
@@ -268,6 +288,10 @@ ZWECK:
                         ein anpassendes Verfahren und wertet
                         lcp-echo-failure nicht mehr aus; das feste
                         Verfahren ist vorhersagbar. Feste Konfiguration.
+                        BERICHTIGUNG (vermerkt in v1.2): v1.0 fuehrte die
+                        zwei Werte unter [l2tp]; accel-ppp liest sie in
+                        [ppp]. v1.1 setzte sie dorthin, ohne es zu
+                        sagen.
     unit-cache=0        JE SITZUNG EINE NEUE SCHNITTSTELLE (ANF-FW-02 a,
                         ANF-PA-04 f; LT-16): accel-ppp haelt keine
                         Schnittstellen nach dem Ende vor und verwendet
@@ -371,10 +395,13 @@ ZWECK:
                         die drei Hooks (BASE-030_040; Pfade BASE-005_040
                         Abschnitt 3).
     fork-limit=64       Hoechstens 64 Hook-Prozesse gleichzeitig; weitere
-                        warten in der Reihe von accel-ppp. Der Wert
-                        entspricht dem Budget "Hooks von vpn-policy-apply
-                        64" der Datenbank (BASE-005_020 Abschnitt 8): Jeder
-                        Hook ruft vpn-policy-apply mit einer Verbindung.
+                        warten in der Reihe von accel-ppp. Die Grenze gilt
+                        fuer ip-pre-up, ip-up und ip-down ZUSAMMEN
+                        (Annahme E-LT-19; Folgen im Stau: BASE-030_040
+                        Abschnitt 8). Der Wert entspricht dem Budget
+                        "Hooks von vpn-policy-apply 64" der Datenbank
+                        (BASE-005_020 Abschnitt 8): Jeder Hook ruft
+                        vpn-policy-apply mit einer Verbindung.
                         v1.0: 8 und "Kandidat fuer Settings-Key". Feste
                         Konfiguration (Abschnitt 6).
     radattr-prefix      NICHT GESETZT. v1.0 schrieb je Sitzung eine Datei
@@ -398,7 +425,11 @@ ZWECK:
                         Verbindungen zu Port 2001 nur von root an
                         (ANF-LT-04): Kein unprivilegierter Dienst - auch
                         nicht der AAA-Dienst - kann die Schnittstelle
-                        bedienen.
+                        ueber eine normale Verbindung bedienen. GRENZE
+                        (neu in v1.2; F-G019-01): Gegen einen Prozess mit
+                        CAP_NET_RAW, der lo mitliest, hilft das nicht;
+                        der Schutz setzt E-LT-17 voraus (BASE-030_050
+                        Abschnitt 1.1; ANF-LT-10 a).
 
 ================================================================================
 5) ADRESSEN: KEIN EIGENER VORRAT
@@ -447,9 +478,9 @@ ZWECK:
     lcp-echo-interval/-failure   FEST (30, 3)     Verhalten der Clients
                                                   und der Karenz von
                                                   BASE-070 haengen daran
-    mtu, mru, min-mtu,           FEST (1400,      Overhead-Rechnung
-    ppp-max-mtu                  1400, 1280,      (BASE-030_060)
-                                 1400)
+    mtu, mru, min-mtu,           FEST (1360,      Overhead-Rechnung
+    ppp-max-mtu                  1360, 1280,      (BASE-030_060
+                                 1360)            Abschnitt 1)
     timeout, max-try             FEST (12, 2)     Vertrag mit BASE-020
                                                   (ANF-AAA-04 a)
     acct-delay-start,            FEST (0, 0)      LT-25, LT-39
@@ -471,6 +502,15 @@ ZWECK:
   und aktiviert ist). Den Weg legt dieses Modul fest (ANF-ST-08,
   OPEN-ST-01):
 
+  ORT DER DATEI (neu in v1.2; F-G019-16): /etc/retrotunnel/l2tp/
+  accel-ppp.conf in einem eigenen Ordner (root:root 0700), der nur sie
+  und ihre temporaere Datei enthaelt. vpn-l2tp-render darf allein dort
+  schreiben (ReadWritePaths; BASE-030_INDEX Abschnitt 5 i). v1.1 legte
+  sie nach /etc/accel-ppp.conf; das Umbenennen im selben Verzeichnis
+  machte fuer das Werkzeug ganz /etc schreibbar. Den neuen Ort tragen
+  die Registries von BASE-005 und die Nennung in BASE-020 nach
+  (ANF-LT-05 h).
+
   WERKZEUG vpn-l2tp-render (/usr/local/bin, root; BASE-030_INDEX
   Abschnitt 5):
     RN1  Sperre /run/retrotunnel/l2tp/render.lock nehmen (flock, warten
@@ -478,18 +518,25 @@ ZWECK:
     RN2  Den wirksamen Wert ueber den Aufloeser lesen (vpn-settings-get,
         BASE-090_030). Liefert er keinen Wert (Datenbank nicht
         erreichbar): Ende ohne Wirkung; die Datei bleibt, wie sie ist.
-    RN3  /etc/accel-ppp.conf lesen und GENAU EINE Zeile
+    RN3  Die Datei lesen und GENAU EINE Zeile
         "acct-interim-interval=<Zahl>" im Abschnitt [radius] finden.
         Keine oder mehrere: Ende ohne Wirkung, Meldung
         L2TP_RENDER_FAILED.
     RN4  Gleicht der Wert: Ende (nichts zu tun).
-    RN5  Neue Fassung schreiben, in der sich NUR diese Zeile aendert: in
-        eine temporaere Datei im selben Verzeichnis (root:root 0600),
-        fsync, Umbenennen ueber /etc/accel-ppp.conf. Alle anderen Bytes,
-        auch die Secrets, bleiben unveraendert.
+    RN5  Neue Fassung schreiben, in der sich NUR diese Zeile aendert
+        (neu gefasst in v1.2): Eine temporaere Datei mit dem festen Namen
+        .accel-ppp.conf.neu im selben Ordner, die ein abgebrochener Lauf
+        hinterliess, wird zuerst entfernt (sie kann ein altes Geheimnis
+        enthalten). Dann die temporaere Datei neu anlegen (root:root 0600,
+        exklusiv), schreiben, fsync, ueber accel-ppp.conf umbenennen,
+        fsync des Ordners. Alle anderen Bytes, auch die Secrets, bleiben
+        unveraendert.
     RN6  Aktivieren: "systemctl reload accel-ppp.service" (Signal zum
         Neulesen; Abschnitt 8). Meldung L2TP_RENDER_APPLIED mit altem
-        und neuem Wert.
+        und neuem Wert. WERTEFOLGE (neu in v1.2): status-render.json
+        fuehrt zu jedem Neulesen Zeitpunkt (Betriebszeit und Uhrzeit)
+        und neuen Wert, mindestens die letzten 16 Wechsel; daran erkennt
+        BASE-070, welcher Abstand fuer eine Sitzung gilt (ANF-LT-07 c).
   MODUS --check: RN1 bis RN4 ohne Schreiben; Abweichung = Meldung
     L2TP_RENDER_DRIFT.
   AUSLOESER: der Zeitgeber vpn-l2tp-render.timer (Start PLATTFORM, beim
@@ -500,16 +547,25 @@ ZWECK:
     Aenderung des Keys wirkt damit spaetestens nach 300 s.
   WIRKUNG IN accel-ppp: Der neue Abstand gilt fuer Sitzungen, die nach
     dem Neulesen beginnen; laufende Sitzungen behalten ihren Abstand bis
-    zu ihrem Ende (Annahme E-LT-07). Soll ein kuerzerer Abstand sofort
-    fuer alle gelten, ist ein Neustart von accel-ppp in einem
-    Wartungsfenster noetig; er beendet alle Sitzungen.
+    zu ihrem Ende (Annahme E-LT-07) - oft Wochen. Soll ein kuerzerer
+    Abstand sofort fuer alle gelten, ist ein Neustart von accel-ppp in
+    einem Wartungsfenster noetig; er beendet alle Sitzungen.
+    FOLGEN (neu in v1.2; F-G019-17): Die Wirkung liegt zwischen RENDER
+    und RESTART - sofort fuer neue, nie fuer laufende Sitzungen. Wird der
+    Abstand verkuerzt und die Schwelle von K-b (BASE-070_070) danach
+    gerechnet, meldeten alte Sitzungen L2TP_ACCT_STALLED, bis sie enden;
+    und die Quota kann bei alten Sitzungen um einen laengeren Abstand
+    ueberzogen werden, als der neue Wert erwarten laesst (BASE-090_060
+    *14). ANF-LT-07 b und c: Der Katalog nennt die Wirkung "nur neue
+    Sitzungen", und BASE-070 rechnet K-b je Sitzung mit dem Abstand, der
+    bei ihrem Beginn galt (Wertefolge in RN6).
   AUSWEICHWEG zu E-LT-07: Beendet das Neulesen Sitzungen oder wirkt es
     nicht, aktiviert vpn-l2tp-render nicht selbst (nur RN1 bis RN5, dann
     L2TP_RENDER_PENDING), und der Wert wirkt mit dem naechsten Neustart;
     die Wirkung im Katalog ist dann RESTART (ANF-LT-07).
-  GLEICHZEITIGE AENDERUNG: Wer /etc/accel-ppp.conf sonst aendert
-    (Rotation von B-5 und C-1, BASE-005_060), nimmt dieselbe Sperre
-    (ANF-LT-05).
+  GLEICHZEITIGE AENDERUNG: Wer die Datei sonst aendert (Rotation von B-5
+    und C-1, BASE-005_060), nimmt dieselbe Sperre und dieselbe
+    Schreibweise wie RN5 (ANF-LT-05 f).
 
 ================================================================================
 8) SYSTEMD-EINBINDUNG
@@ -527,16 +583,32 @@ ZWECK:
 
     [Service]
     Type=simple
-    ExecStart=/usr/sbin/accel-pppd -c /etc/accel-ppp.conf
+    ExecStart=/usr/sbin/accel-pppd -c /etc/retrotunnel/l2tp/accel-ppp.conf
     ExecReload=/bin/kill -USR1 $MAINPID
     Restart=on-failure
     RestartSec=5
     TimeoutStopSec=30
     LimitNOFILE=65536
     TasksMax=4096
+    PrivateTmp=yes
+    ProtectHome=yes
+    NoNewPrivileges=yes
+    ProtectSystem=strict
+    ReadWritePaths=/run/vpn-sessions /run/retrotunnel/session
+    ReadWritePaths=/run/retrotunnel/l2tp /var/log/accel-ppp
+    CapabilityBoundingSet=CAP_NET_ADMIN
+    RestrictAddressFamilies=AF_INET AF_PPPOX AF_NETLINK AF_UNIX
 
     [Install]
     WantedBy=multi-user.target
+
+  HAERTUNG (neu in v1.2; F-G019-15): Die Zeilen ab PrivateTmp setzen H-1
+  bis H-4 des Plattform-Contracts um (BASE-030_INDEX Abschnitt 5 i):
+  H-1 vollstaendig, H-2 mit den Pfaden der Hooks, H-3 nur CAP_NET_ADMIN,
+  H-4 als begruendete Abweichung (L2TP von allen Adressen). Die Pfade
+  und Faehigkeiten, die vpn-policy-apply als Hook-Aufruf braucht, traegt
+  BASE-030 nach, sobald BASE-080 sie nennt (ANF-LT-09 a); weitere
+  Faehigkeiten nur nach Laborbefund (T-LT-71).
 
   STARTFOLGE (BASE-005_080 Abschnitt 3, Phase 3; Abschnitt 3a):
     - Requires= UND After= auf nftables.service (ANF-PF-02 a,

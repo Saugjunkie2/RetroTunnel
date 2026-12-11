@@ -1246,7 +1246,7 @@ class Haertung(DateiHelfer):
     def test_beschriebener_stand_neben_vermerk_seit_nachzug_gemeldet(self):
         # Seit 2026-12-11 sind alle Altmodule nachgezogen (zuletzt BASE-030 v1.1): Der fruehere beschriebene Stand
         # (hier T-LT-01..46) wird auch neben dem Vermerk BF-0010 am Bestand gemessen.
-        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("Tests T-LT-01..T-LT-72)", "Tests T-LT-01..T-LT-46)", 1))
+        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("Tests T-LT-01..T-LT-77)", "Tests T-LT-01..T-LT-46)", 1))
         self.erwarte_fehler("Zaehlbereich T-LT-01..46 stimmt nicht mit den Moduldateien ueberein")
 
     # --- STATUS.yaml --------------------------------------------------------------------------------------
@@ -1383,11 +1383,11 @@ class Haertung(DateiHelfer):
     # --- Nachpruefung vom 2026-11-15: E8, V1 bis V3 (F-NKO-001), F-NKO-018 und vier Meldungen ohne Test -----
 
     def test_zaehlangabe_altmodul_neben_vermerk_erfunden(self):          # E8
-        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("Invarianten LT-01..LT-55,", "Invarianten LT-01..LT-60,", 1))
+        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("Invarianten LT-01..LT-56,", "Invarianten LT-01..LT-60,", 1))
         self.erwarte_fehler("Zaehlbereich LT-01..60 stimmt nicht")
 
     def test_zaehlangabe_altmodul_bestand_falsch(self):                  # V1
-        self.datei("REVIEW_TRACKER.txt", lambda t: t.replace("(LT-01..LT-55)", "(LT-01..LT-54)", 1))
+        self.datei("REVIEW_TRACKER.txt", lambda t: t.replace("(LT-01..LT-56)", "(LT-01..LT-54)", 1))
         self.erwarte_fehler("Zaehlbereich LT-01..54 stimmt nicht")
 
     def test_zaehlangabe_fremdes_modul_neben_vermerk(self):              # V2
@@ -1395,7 +1395,7 @@ class Haertung(DateiHelfer):
         self.erwarte_fehler("Zaehlbereich SQL-01..12 stimmt nicht")
 
     def test_zaehlangabe_bestand_im_phasenplan_erfunden(self):           # V3
-        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("T-LT-01..T-LT-72", "T-LT-01..T-LT-70", 1))
+        self.datei("04_PHASE_PLAN.txt", lambda t: t.replace("T-LT-01..T-LT-77", "T-LT-01..T-LT-70", 1))
         self.erwarte_fehler("Zaehlbereich T-LT-01..70 stimmt nicht")
 
     def test_beschriebener_stand_mit_vermerk_nicht_mehr_geduldet(self):

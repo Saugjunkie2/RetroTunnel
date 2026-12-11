@@ -2,10 +2,10 @@
 BASE-030 - CLIENT-ANFORDERUNGEN (WINDOWS XP UND VISTA)
 ================================================================================
 DATEI: BASE-030_070_CLIENT_ANFORDERUNGEN.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
-        BASE-030_INDEX Abschnitt 6)
+STATUS: IN ARBEIT (Block M2-030, Runde 1 eingearbeitet; Entwurf in der
+        Modulpruefung; BASE-030_INDEX Abschnitt 6)
 
 ZWECK:
   Beschreibt, welche Clients den L2TP/IPsec-Pfad nutzen, wie sie
@@ -17,6 +17,11 @@ ZWECK:
   Restrisiko und Grenze "eine oeffentliche Adresse je Client" sind in der
   Anleitung genannt; der Verbindungsstatus kommt aus der Laufzeit, nicht
   aus vpn_sessions (entfallen).
+  NEU IN v1.2 (Runde 1, BF-0158): Der Registry-Fix ist nur noetig, wenn
+  der Server hinter NAT steht (Abschnitt 3; F-G019-10); je oeffentlicher
+  Adresse verbindet hoechstens ein L2TP-Client (Abschnitt 5; F-G019-02);
+  Dauer der Freigaben nach einem Neustart (Abschnitt 4; F-G019-03);
+  Volltunnel als Einstellung der Anleitung (Abschnitt 2; F-G019-12).
 
 ================================================================================
 1) UNTERSTUETZTE CLIENTS
@@ -46,7 +51,9 @@ ZWECK:
   - Eigenschaften -> Sicherheit -> IPsec-Einstellungen: "Vorinstallierten
     Schluessel verwenden" mit dem PSK (BASE-030_020 Abschnitt 5).
   - Eigenschaften -> Netzwerk: VPN-Typ "L2TP IPSec VPN"; IPv6 aus,
-    falls vorhanden.
+    falls vorhanden. Unter TCP/IP -> Erweitert bleibt "Standardgateway
+    fuer das Remotenetzwerk verwenden" gesetzt (Grundwert von XP): Der
+    gesamte Verkehr laeuft durch den Tunnel (Volltunnel, LT-56).
   - Eigenschaften -> Optionen: "Bei Verbindungsverlust erneut waehlen"
     einschalten (Abschnitt 5, Wahlwiederholung).
 
@@ -59,20 +66,33 @@ ZWECK:
   - PSK: der gemeinsame Schluessel aller L2TP-Clients.
 
 ================================================================================
-3) NAT-T REGISTRY-FIX (PFLICHT HINTER NAT)
+3) NAT-T REGISTRY-FIX (NOETIG, WENN DER SERVER HINTER NAT STEHT)
 ================================================================================
 
-  PROBLEM: XP sendet ohne Fix kein ESP in UDP, wenn es selbst hinter NAT
-  sitzt; der Aufbau scheitert (Fehler 789 oder 809). LT-30.
+  SACHLAGE (berichtigt in v1.2, F-G019-10): Der Wert steuert, ob XP (ab
+  SP2) und Vista NAT-T-SAs zu einem Server HINTER NAT aufbauen:
+  0 = nein (Grundwert), 1 = zu einem Server hinter NAT, 2 = auch wenn
+  Client und Server hinter NAT stehen (Microsoft-Hinweise KB 885407 und
+  926179; Annahme E-LT-26). Sitzt nur der Client hinter NAT und traegt
+  der Server seine oeffentliche Adresse selbst, baut XP NAT-T mit dem
+  Grundwert auf. v1.1 machte den Wert 2 fuer jeden Client hinter NAT zur
+  Pflicht und erwartete ohne ihn die Fehler 789 oder 809.
+  REGEL (LT-30): Steht der Server hinter NAT (etwa 1:1-NAT des Hosters),
+  ist der Fix PFLICHT. Traegt er die oeffentliche IPv4-Adresse am WAN
+  selbst, ist der Fix EMPFOHLEN: Er schadet nicht und haelt den Client
+  bereit, falls der Server spaeter hinter NAT umzieht. Welcher Fall gilt,
+  nennt die Netzbeschreibung der Plattform (ANF-LT-10 c); die Anleitung
+  sagt es dem Kunden. strongSwan zeigt je SA, ob die eigene Seite hinter
+  NAT steht (BASE-030_020 Abschnitt 7).
 
   FIX:
     Pfad: HKLM\SYSTEM\CurrentControlSet\Services\IPSec
     Name: AssumeUDPEncapsulationContextOnSendRule
     Typ:  DWORD (32 Bit)
     Wert: 2
-  Bedeutung: 0 = NAT-T aus (Grundwert), 1 = nur wenn der Server hinter
-  NAT steht, 2 = immer (Client und Server hinter NAT). Wert 2 ist die
-  einzige sichere Wahl. NEUSTART des Rechners noetig.
+  Bei Vista heisst der Pfad
+    HKLM\SYSTEM\CurrentControlSet\Services\PolicyAgent
+  (Name und Wert gleich). NEUSTART des Rechners noetig.
 
   REGISTRY-DATEI (.reg) zum Herunterladen:
     Windows Registry Editor Version 5.00
@@ -97,8 +117,12 @@ ZWECK:
    6. Zusage mit der festen Adresse der Connection (fixed_ip); IPCP.
    7. Gesperrt, bis vpn-policy-apply die Sitzung freigibt (BASE-030_040
       Abschnitt 2.1); danach Vollzugang ueber den Tunnel.
-  DAUER: typisch 3 bis 8 s (XP, DSL); die Freigabe folgt in der Regel
-  binnen einer Sekunde nach IPCP. Bei langsamem IKE wegen fehlender
+  DAUER: typisch 3 bis 8 s (XP, DSL); die Freigabe folgt im Einzelfall
+  binnen einer Sekunde nach IPCP. Nach einem Neustart von accel-ppp
+  waehlen bis 1.200 Clients zugleich neu; ihre Freigaben laufen
+  nacheinander unter dem Kernel-Lock von vpn-policy-apply, der letzte
+  Client wartet entsprechend laenger (Bemessung und Messpunkt:
+  BASE-030_040 Abschnitt 8; T-LT-45). Bei langsamem IKE wegen fehlender
   Zufallsquelle des Servers: Entropiequelle der Plattform pruefen
   (BASE-005).
 
@@ -123,11 +147,15 @@ ZWECK:
     der Nutzer von Hand neu. Den Verlust erkennt der Client ueber seine
     eigene Lebenspruefung (LCP); nach einem Neustart von accel-ppp sind
     alle Sitzungen beendet (LT-33).
-  - EINE OEFFENTLICHE ADRESSE JE CLIENT: Mehrere L2TP-Clients hinter
-    derselben oeffentlichen IPv4-Adresse (im Haushalt, aber auch hinter
-    dem Carrier-NAT eines Anbieters, etwa bei DS-Lite oder im Mobilfunk)
-    koennen sich stoeren; zugesichert ist nur ein Client je Adresse
-    (LT-37; BASE-030_060 Abschnitt 5).
+  - EIN L2TP-CLIENT JE OEFFENTLICHER ADRESSE (neu gefasst in v1.2):
+    Hinter derselben oeffentlichen IPv4-Adresse - im Haushalt, aber auch
+    hinter dem Carrier-NAT eines Anbieters, etwa bei DS-Lite oder im
+    Mobilfunk - verbindet zugleich nur EIN L2TP-Client; ein zweiter
+    Aufbau wird abgewiesen, solange der erste besteht (LT-37;
+    BASE-030_060 Abschnitt 5). Weitere Geraete nutzen WireGuard, wo es
+    geht. Nach einem Wechsel des Anschlusses oder einem Neustart des
+    Routers kann die Wiederverbindung bis zum Ablauf der alten Zuordnung
+    abgewiesen werden; der Client wiederholt.
   - SICHERHEIT: L2TP/IPsec ist der schwache Pfad; das Restrisiko aus
     gemeinsamem PSK und MS-CHAP v2 nennt die Anleitung offen
     (BASE-030_030 Abschnitt 2a).
@@ -137,7 +165,8 @@ ZWECK:
 ================================================================================
 
   - Anleitung fuer XP und Vista zum Herunterladen (Text oder PDF), mit
-    Servername, Registry-Fix, Option der Wahlwiederholung, Hinweis zum
+    Servername, Registry-Fix (Pflicht oder empfohlen nach Abschnitt 3),
+    Option der Wahlwiederholung, Volltunnel-Einstellung, Hinweis zum
     privaten DNS und den Grenzen aus Abschnitt 5.
   - Registry-Datei (.reg) zum Herunterladen.
   - PSK: Anzeige nach BASE-030_020 Abschnitt 5 (Leseweg, Protokoll; wer

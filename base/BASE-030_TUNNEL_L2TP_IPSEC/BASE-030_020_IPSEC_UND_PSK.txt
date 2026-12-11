@@ -2,10 +2,10 @@
 BASE-030 - IPSEC UND PSK-VERWALTUNG
 ================================================================================
 DATEI: BASE-030_020_IPSEC_UND_PSK.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
-        BASE-030_INDEX Abschnitt 6)
+STATUS: IN ARBEIT (Block M2-030, Runde 1 eingearbeitet; Entwurf in der
+        Modulpruefung; BASE-030_INDEX Abschnitt 6)
 
 ZWECK:
   Legt den IPsec-Teil fest: strongSwan im swanctl/vici-Modell, die
@@ -18,6 +18,12 @@ ZWECK:
   IKE-Verbindungen (ANF-FW-02 e); kein Legacy-Provider (BF-0124 Fund 26,
   BASE-030_030); Leseweg des PSK und Wechselablauf (BF-0124 Fund 27);
   systemd-Einbindung nach der Startfolge der Plattform (ANF-PF-02 a).
+  NEU IN v1.2 (Runde 1, BF-0158): Protokoll von charon ohne oeffentliche
+  Adressen im Regelbetrieb, Diagnosefenster (Abschnitt 4; F-G019-14);
+  Drop-in mit H-1 (Abschnitt 6; F-G019-15); kein PFS in Phase 2 benannt
+  (Abschnitt 3; F-G019-13); je oeffentlicher Adresse ein Client
+  (Abschnitt 4; F-G019-02); Erzeugung und Test der PSK-Staerke
+  (Abschnitt 5; F-G019-12).
 
 ================================================================================
 1) ARCHITEKTUR: STRONGSWAN ALS IPSEC-SCHICHT
@@ -124,7 +130,10 @@ ZWECK:
                       Tunnel). Die IKEv1-Identitaet leitet sich aus der
                       Adresse ab; eine id wuerde XP stoeren.
   mode = transport    Pflicht fuer L2TP (RFC 3193; LT-07).
-  esp_proposals       AES128/SHA1 vor 3DES/SHA1.
+  esp_proposals       AES128/SHA1 vor 3DES/SHA1, ohne DH-Gruppe: Phase 2
+                      ohne PFS. XP bietet PFS fuer L2TP nicht an (Annahme
+                      E-LT-27); was daraus folgt: BASE-030_030
+                      Abschnitt 2a (neu in v1.2).
   local_ts =          nur L2TP-Pakete werden geschuetzt (LT-08); ohne ihn
   dynamic[udp/1701]   weiss der Kernel nicht, was zu verschluesseln ist.
   remote_ts =         Quellport des Clients beliebig (NAT).
@@ -154,6 +163,13 @@ ZWECK:
             include strongswan.d/charon/*.conf
         }
     }
+    charon-systemd {
+        journal {
+            default = -1
+            dmn = 0
+            cfg = 0
+        }
+    }
 
   Plugin-Dateien unter /etc/strongswan.d/charon/ (je Datei ein Block):
 
@@ -179,6 +195,24 @@ ZWECK:
                       im Standard-Provider (Annahme E-LT-12; BASE-030_030
                       Abschnitt 3). AUSWEICHWEG: load_legacy = yes - nur
                       in strongSwan, nie systemweit.
+  journal             PROTOKOLL (neu in v1.2; F-G019-14): charon meldet
+                      ab Stufe 0 je Aufbau und Abbau die Gegenstelle mit
+                      oeffentlicher Adresse. Im Regelbetrieb schreibt er
+                      deshalb nur Start und Konfiguration (dmn, cfg auf
+                      0, alles andere aus): Keine oeffentliche Adresse
+                      eines Clients steht im Journal (Grundsatz von
+                      BASE-070 DEC-SC-20). ENTSCHEIDUNG (Hauptarchitekt,
+                      BM-0019): Datenschutz vor Diagnose im Regelbetrieb.
+                      DIAGNOSEFENSTER: Fuer eine Stoerung hebt die
+                      Verwaltung die Stufe befristet an - ein Auftrag des
+                      privilegierten Auftragswegs legt eine Datei
+                      /etc/strongswan.d/charon-systemd-diagnose.conf
+                      (Stufe 1) an, laesst die Einstellungen neu lesen
+                      ("swanctl --reload-settings"; Annahme E-LT-28) und
+                      entfernt sie nach hoechstens 60 Minuten wieder. In
+                      dieser Zeit stehen Adressen im Journal; deren
+                      Aufbewahrung nennt BASE-005 (ANF-LT-10 b). Jedes
+                      Fenster wird mit Akteur protokolliert (BASE-110).
 
   GRENZEN GEGEN HALBOFFENE VERBINDUNGEN (ANF-FW-02 e; LT-54):
     init_limit_half_open = 128
@@ -190,9 +224,9 @@ ZWECK:
                       Hoechstens 5 halboffene IKE-SAs je Adresse der
                       Gegenstelle (Grundwert von strongSwan; ausdruecklich
                       gesetzt). Eine einzelne Quelle kann die Grenze oben
-                      nicht allein fuellen. Clients hinter derselben
-                      oeffentlichen Adresse (CGNAT) zaehlen gemeinsam;
-                      5 gleichzeitige Aufbauten sind fuer sie reichlich.
+                      nicht allein fuellen. Hinter derselben oeffentlichen
+                      Adresse verbindet ohnehin nur ein Client zugleich
+                      (BASE-030_060 Abschnitt 5; neu in v1.2).
     ikesa_limit = 1300
                       Hoechstens 1.300 IKE-SAs insgesamt: die 1.200
                       L2TP-Sitzungen der Auslegung (BASE-030_010
@@ -221,9 +255,11 @@ ZWECK:
   AAA-Dienst, eigener Anmeldename je Connection). Was ein Kenner des PSK
   damit kann, steht offen in BASE-030_030 Abschnitt 2a.
 
-  STAERKE: 32 Byte aus dem Zufallsgenerator, Base64-kodiert (etwa 44
-  Zeichen). Erzeugt bei der Einrichtung; nie aus einem Kennwort
-  abgeleitet.
+  STAERKE: 32 Byte aus dem Zufallsgenerator des Kernels, Base64-kodiert
+  (44 Zeichen). Erzeugt bei der Einrichtung und bei jedem Wechsel durch
+  den Helfer ("vpn-l2tp-psk generate"); nie aus einem Kennwort abgeleitet
+  und nie von Hand gewaehlt. T-LT-75 prueft Laenge, Zeichenvorrat und
+  Herkunft (neu in v1.2; F-G019-12).
 
   WECHSEL (Rotation; BASE-005_060 Abschnitt 4: "theoretisch", erzwingt
   die Umstellung aller Clients):
@@ -276,6 +312,13 @@ ZWECK:
     Restart=on-failure
     RestartSec=5
     LimitNOFILE=65536
+    PrivateTmp=yes
+    ProtectHome=yes
+    NoNewPrivileges=yes
+
+  Die letzten drei Zeilen sind H-1 des Plattform-Contracts (neu in v1.2;
+  F-G019-15); H-2 bis H-4 sind begruendete Abweichungen (BASE-030_INDEX
+  Abschnitt 5 i).
 
   Start SYSTEMD, Phase 3 (BASE-005_080 Abschnitt 3 und 3a; ANF-PF-02 a,
   ANF-FW-02 c; LT-32): Ohne geladenes Regelwerk keine IPsec-Verbindung.

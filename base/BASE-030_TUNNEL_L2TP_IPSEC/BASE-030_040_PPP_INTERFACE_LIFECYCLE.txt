@@ -2,10 +2,10 @@
 BASE-030 - PPP-SCHNITTSTELLEN, HOOKS UND LAUFZEIT-SPIEGEL
 ================================================================================
 DATEI: BASE-030_040_PPP_INTERFACE_LIFECYCLE.txt
-VERSION: v1.1
+VERSION: v1.2
 DATUM: 2026-12-11
-STATUS: IN ARBEIT (Nachzug Block M2-030; Entwurf in der Modulpruefung;
-        BASE-030_INDEX Abschnitt 6)
+STATUS: IN ARBEIT (Block M2-030, Runde 1 eingearbeitet; Entwurf in der
+        Modulpruefung; BASE-030_INDEX Abschnitt 6)
 
 ZWECK:
   Legt fest, wie Schnittstellen entstehen und enden, was die drei Hooks
@@ -23,6 +23,14 @@ ZWECK:
   Index und Sitzungskennung, keine oeffentliche Gegenstelle (DEC-SC-20).
   Je Sitzung eine neue Schnittstelle (unit-cache aus). ip-pre-up ist die
   zweite Lage des Schlussriegels ueber die Tunneladresse.
+  NEU IN v1.2 (Runde 1, BF-0158): ip-up prueft den Index unter der Sperre
+  erneut (U3); ip-down fragt den Adapter VOR der Sperre, unter ihr laeuft
+  kein anderes Programm (5.3, 5.4; F-G019-04); die Aufsicht von
+  vpn-policy-apply repariert einen ausgefallenen Schritt U6 (5.5);
+  Merker werden vom Abgleich uebernommen statt geloescht (Abschnitt 7;
+  F-G019-06); Wartesemantik der Hooks, gemeinsamer Pool und Anlauf mit
+  1.200 Sitzungen sind bemessen und ihre Folgen benannt (Abschnitt 8;
+  F-G019-03).
 
 ================================================================================
 1) SCHNITTSTELLEN
@@ -37,16 +45,19 @@ ZWECK:
   unit-cache=0 (BASE-030_010 Abschnitt 4). Jede Sitzung erhaelt eine neu
   angelegte Schnittstelle mit neuem Index; nach dem Ende entfernt sie
   der Kernel. Der NAME pppN kann sofort an die naechste Sitzung gehen -
-  an eine andere Connection oder an die naechste Sitzung derselben
-  (Annahme E-LT-08). Deshalb verlaesst sich kein Teil dieses Moduls auf
-  den Namen allein: Der Index der Schnittstelle, die Sitzungskennung und
-  die Tunneladresse unterscheiden Sitzungen (Abschnitte 3 bis 5).
+  an eine andere Connection oder an die naechste Sitzung derselben. Den
+  INDEX vergibt der Kernel fortlaufend und nicht sofort wieder (Annahme
+  E-LT-08): Waehrend einer Sitzung bezeichnet ihr Index genau ihre
+  Schnittstelle. Deshalb verlaesst sich kein Teil dieses Moduls auf den
+  Namen allein: Der Index der Schnittstelle, die Sitzungskennung und die
+  Tunneladresse unterscheiden Sitzungen (Abschnitte 3 bis 5).
   Die Schnittstellen verwaltet accel-ppp; kein Werkzeug dieses Moduls
   legt eine an oder entfernt eine.
 
-  PARAMETER: MTU/MRU 1400 (BASE-030_060); lokale Adresse 10.77.0.10
-  (SERVICE_GW_PPP, gw-ip-address); Gegenstelle = Framed-IP-Address der
-  Zusage = fixed_ip (BASE-030_010 Abschnitt 5); kein IPv6 (LT-17).
+  PARAMETER: MTU/MRU 1360 (BASE-030_060; v1.1: 1400); lokale Adresse
+  10.77.0.10 (SERVICE_GW_PPP, gw-ip-address); Gegenstelle =
+  Framed-IP-Address der Zusage = fixed_ip (BASE-030_010 Abschnitt 5);
+  kein IPv6 (LT-17).
 
 ================================================================================
 2) VOR DEM VERKEHR: DEFAULT-DENY UND ip-pre-up
@@ -113,10 +124,14 @@ ZWECK:
         Ein verspaeteter ip-up trifft so nie die Sitzung einer anderen
         Connection.
     U3  SPIEGEL SCHREIBEN (Abschnitt 5): IFNAME, IFINDEX, LOGIN =
-        PEERNAME, ADDR = IPREMOTE, STARTED. Traegt ein vorhandener
-        Spiegel desselben Namens einen anderen Index, gehoert er einer
-        frueheren Schnittstelle und wird ersetzt; traegt er denselben,
-        bleiben seine Eintraege VPN_CONNECTION_ID und SID erhalten.
+        PEERNAME, ADDR = IPREMOTE, STARTED. Unter der Sperre prueft der
+        Hook zuerst erneut am Kernel, dass IFNAME noch den Index IFINDEX
+        und die Gegenstelle IPREMOTE traegt; sonst endete die Sitzung
+        zwischen U2 und U3, und er schreibt nichts (Ende wie in U2).
+        Traegt ein vorhandener Spiegel desselben Namens einen anderen
+        Index, gehoert er einer frueheren Schnittstelle und wird
+        ersetzt; traegt er denselben, bleiben seine Eintraege
+        VPN_CONNECTION_ID und SID erhalten.
     U4  vpn-policy-apply --l2tp-up IFNAME --login PEERNAME --addr IPREMOTE
         aufrufen (BASE-080_030 Abschnitt 6.3, Schritte SB1 bis SB5) - mit
         der aeusseren Zeitgrenze aus Abschnitt 8 (ANF-PA-04 c). Der Hook
@@ -124,14 +139,18 @@ ZWECK:
         seinem weiteren Ablauf nichts - die Folgen regelt vpn-policy-apply
         (DEC-PA-07). Gibt das Werkzeug eine Zeile aus Ziffern aus, ist das
         die vpn_connection_id der Sitzung (SB5).
-    U5  SITZUNGSKENNUNG: list() des Adapters (BASE-030_050 Abschnitt 1;
-        Zeitgrenze 5 s); gesucht ist die Sitzung mit Schnittstelle IFNAME,
-        Anmeldename PEERNAME und Adresse IPREMOTE im Zustand Aufbau oder
-        aktiv. Ihre Kennung ist SID. Fehler oder kein Treffer: ohne SID
-        weiter.
+    U5  SITZUNGSKENNUNG: list() des Adapters, eingeschraenkt auf die
+        Schnittstelle IFNAME (gefilterte Lesung; BASE-030_050 Abschnitt
+        1.2; Zeitgrenze 5 s); gesucht ist die Sitzung mit Schnittstelle
+        IFNAME, Anmeldename PEERNAME und Adresse IPREMOTE im Zustand
+        Aufbau oder aktiv. Ihre Kennung ist SID. Fehler oder kein
+        Treffer: ohne SID weiter.
     U6  SPIEGEL ERGAENZEN: VPN_CONNECTION_ID (aus U4) und SID (aus U5)
         eintragen - nur wenn der Spiegel noch den Index IFINDEX traegt
         (sonst gehoert er inzwischen einer anderen Schnittstelle).
+        Unterbleibt U6 (Sperre belegt, Zeitgrenze, Absturz), traegt die
+        Aufsicht von vpn-policy-apply die Werte mit dem Helfer nach
+        (Abschnitt 5.5; ANF-LT-09 b).
     U7  ANSTOSS des Abgleichs (Abschnitt 7). Ende.
 
   Der Hook liest kein SQL, schreibt kein Set, ruft kein nft, loescht kein
@@ -162,6 +181,12 @@ ZWECK:
   Daemons). Zusaetzliche Umgebung: CONNECT_TIME, BYTES_SENT, BYTES_RCVD;
   der Hook wertet sie nicht aus (die Schlusswerte liefert die
   Stop-Meldung, BASE-070_050).
+  WARTESEMANTIK (neu in v1.2; Annahme E-LT-18): accel-ppp wartet auf das
+  Ende von ip-down. Bis dahin bleibt die Sitzung im Zustand Abbau
+  gelistet; ihre Schnittstelle hat der Kernel dann schon entfernt. Die
+  Reihenfolge von Accounting-Stop und ip-down ist nicht zugesichert; kein
+  Schritt dieses Moduls haengt von ihr ab. Wie lange ip-down dauert und
+  was daraus folgt: Abschnitt 8.
 
   SCHRITTE (Reihenfolge verbindlich; LT-20):
     D1  ENDE-VERMERK als ERSTER Schritt (Abschnitt 6; BASE-070_040 Regel
@@ -240,15 +265,24 @@ ZWECK:
     Helfer aus 5.5, die Bereinigung J3), nimmt vorher die Sperre
     /run/vpn-sessions/.lock (flock, exklusiv, warten hoechstens 2 s;
     sonst unterbleibt der Schritt mit Journalzeile) und haelt sie nur fuer
-    Lesen, Pruefen und Schreiben. Geschrieben wird atomar: temporaere
-    Datei im selben Ordner, Umbenennen. Leser ohne Sperre sehen so immer
-    eine vollstaendige Datei. /run ist fluechtig: Nach einem Neustart
-    des Servers ist der Ordner leer (gewollt).
+    Lesen, Pruefen und Schreiben der Datei und fuer Lesungen am Kernel.
+    Unter der Sperre laeuft KEIN anderes Programm, auch nicht der Adapter
+    (neu in v1.2; F-G019-04): Sie wird so hoechstens Millisekunden
+    gehalten, und die 2 s der anderen Schreiber reichen auch bei 64
+    gleichzeitigen Hooks. Geschrieben wird atomar: temporaere Datei im
+    selben Ordner, Umbenennen. Leser ohne Sperre sehen so immer eine
+    vollstaendige Datei. /run ist fluechtig: Nach einem Neustart des
+    Servers ist der Ordner leer (gewollt).
 
   5.4 ENTFERNEN DURCH ip-down (ANF-PA-04 a)
     Der Name kann schon neu vergeben sein - an die Sitzung einer anderen
-    Connection oder an die naechste Sitzung derselben. ip-down entscheidet
-    unter der Sperre:
+    Connection oder an die naechste Sitzung derselben.
+    VOR DER SPERRE (neu in v1.2): ip-down liest den Spiegel unter IFNAME
+    ohne Sperre (atomar geschrieben). Traegt er eine SID, fragt der Hook
+    den Adapter nach genau dieser Sitzung (gefilterte Lesung,
+    BASE-030_050 Abschnitt 1.2; Zeitgrenze 5 s) und haelt das Ergebnis
+    mit der gelesenen SID und dem gelesenen Index fest.
+    UNTER DER SPERRE entscheidet ip-down:
       R1  Kein Spiegel unter IFNAME: nichts zu tun.
       R2  LOGIN oder ADDR des Spiegels weichen von PEERNAME bzw. IPREMOTE
           ab: Er gehoert einer anderen Connection. BLEIBT.
@@ -256,11 +290,12 @@ ZWECK:
           Spiegels: Die Sitzung, die ihn schrieb, hat keine Schnittstelle
           mehr - sie ist beendet. ENTFERNEN.
       R4  Sonst (die Schnittstelle mit diesem Index besteht noch): Traegt
-          der Spiegel eine SID, fragt der Hook den Adapter (list(),
-          Zeitgrenze 5 s). Ist die Sitzung SID nicht gelistet oder im
-          Abbau: ENTFERNEN. Ist sie im Aufbau oder aktiv gelistet - die
-          naechste Sitzung derselben Connection: BLEIBT. Ohne SID, bei
-          Fehler oder Zeitgrenze des Adapters: BLEIBT.
+          der Spiegel dieselbe SID und denselben Index wie vor der Sperre
+          gelesen und zeigte die Lesung des Adapters die Sitzung SID nicht
+          gelistet oder im Abbau: ENTFERNEN. Zeigte sie sie im Aufbau oder
+          aktiv - die naechste Sitzung derselben Connection: BLEIBT. Ohne
+          SID, bei geaendertem Spiegel, Fehler oder Zeitgrenze des
+          Adapters: BLEIBT.
     Wo der Hook nicht sicher entscheiden kann, bleibt der Spiegel stehen;
     den verwaisten raeumt die Bereinigung (BASE-070_040 J3; ANF-LT-03).
     Entfernt wird nie der Spiegel einer lebenden Sitzung: R3 und R4
@@ -272,8 +307,11 @@ ZWECK:
       --login <name> --connection <id> [--sid <sid>]
     Gibt vpn-policy-apply eine Sitzung frei, deren Spiegel die
     vpn_connection_id noch nicht traegt (BASE-080_030 Schritt SB5;
-    Aufsicht 6.5, Abgleich), traegt der Helfer sie nach. Unter der
-    Sperre:
+    Aufsicht 6.5, Abgleich), traegt der Helfer sie nach. REPARATUR FUER
+    U6 (neu in v1.2; ANF-LT-09 b): Die Aufsicht ruft den Helfer auch fuer
+    eine schon freigegebene Sitzung, deren Spiegel fehlt oder keine
+    VPN_CONNECTION_ID traegt; so findet der Hard-Cut ohne Datenbank
+    (BASE-070_040 K2) jede freigegebene Sitzung. Unter der Sperre:
       - Am Kernel muss die Schnittstelle <if> den Index <n> und die
         Gegenstelle <ipv4> tragen; sonst Ende ohne Wirkung (Ergebnis 0,
         Vermerk "nicht zutreffend").
@@ -317,11 +355,15 @@ ZWECK:
   UMSETZUNG (LT-52): Der Hook schreibt allein einen Merker
     /run/retrotunnel/session/sync-request/l2tp-<Anmeldename>
   (atomar; Inhalt: Betriebszeit des Systems; Ordner root 0700) und endet.
-  Er startet kein Werkzeug und ruft kein systemctl. Den Merker bearbeitet
-  vpn-l2tp-sync in seinem naechsten Raster (hoechstens 10 s;
-  BASE-030_050 Abschnitt 2) als Lauf fuer diese eine Connection: L1, L2,
-  L4 und L5 fuer sie, ohne Marke und ohne Beenden (BASE-070_020
-  Abschnitt 7).
+  Ein vorhandener Merker wird ersetzt. Er startet kein Werkzeug und ruft
+  kein systemctl. Den Merker UEBERNIMMT vpn-l2tp-sync durch Umbenennen
+  (BASE-030_050 Abschnitt 2.1; neu in v1.2, F-G019-06): Ein Merker, den
+  ein Hook danach schreibt, ist eine neue Datei und geht nicht verloren.
+  Bearbeitet wird er im naechsten Raster, in dem kein frueherer Lauf den
+  Einzel-Lock haelt - hoechstens 10 s nach dem Schreiben zuzueglich des
+  Rests eines laufenden Laufs (BASE-030_050 Abschnitt 2.2) - als Lauf
+  fuer diese eine Connection: L1, L2, L4 und L5 fuer sie, ohne Marke und
+  ohne Beenden (BASE-070_020 Abschnitt 7).
 
 ================================================================================
 8) ZEITGRENZEN, STAU UND REIHENFOLGE
@@ -341,7 +383,7 @@ ZWECK:
                          ein haengender Prozess den Kernel-Lock ohne Ende.
                          Der Regelfall endet viel frueher (Vorschlaege der
                          Keys: 30 + 10 + 10 + 10 s).
-    Adapter (U5, R4)     5 s.
+    Adapter (U5, R4)     5 s (gefilterte Lesung, ausserhalb der Sperre).
     Sperre des Spiegels  2 s (Abschnitt 5.3).
   Ein Hook ohne Aufruf von vpn-policy-apply (ip-pre-up) braucht
   Millisekunden.
@@ -354,6 +396,48 @@ ZWECK:
   ohne gelaufenen ip-up ist gesperrt (2.1) und wird von der Aufsicht
   freigegeben oder nach der Frist beendet (BASE-080_030 Abschnitt 6.5).
   max-starting=64 staffelt zusaetzlich die Aufbauten (BASE-030_010).
+
+  DAUER, GEMEINSAMER POOL UND ANLAUF (neu in v1.2; F-G019-03):
+  - DAUER VON ip-down: accel-ppp wartet auf ip-down (E-LT-18), die
+    Sitzung bleibt so lange im Abbau gelistet. Regelfall: Sekunden
+    (vpn-policy-apply --l2tp-down braucht den Kernel-Lock und eine
+    Lesung der Datenbank; mit den Vorschlaegen der Keys hoechstens
+    30 + 10 + 10 + 10 s); Obergrenze 480 s + 5 s.
+  - FOLGEN UND ANTWORTEN:
+    a) kill() bestaetigt nach AD-4 erst, wenn die Sitzung nicht mehr
+       gelistet ist; ein langer ip-down liesse den Hard-Cut mit FAILED
+       enden, obwohl der Link fort ist. ANF-LT-12 a: Eine im Abbau
+       gelistete Sitzung, deren Schnittstelle am Kernel nicht mehr
+       besteht, gilt fuer kill() als beendet.
+    b) L6a zaehlt einen Abbau, der laenger als
+       vpn_l2tp_transition_max_seconds (Vorschlag 120 s) anhaelt, als
+       HAENGEND; bei einer Massentrennung loeste das die Mengenbremse
+       aus. ANF-LT-12 b: Eine solche Sitzung ohne Schnittstelle zaehlt
+       erst nach der aeusseren Grenze von ip-down (485 s) als haengend
+       und ist vorher weder Kandidat noch Teil der Mengenbremse.
+    c) Die Sonde meldet fuer die Connection einer Sitzung im Abbau
+       TRANSITION, und single-session=deny sieht die alte Sitzung noch
+       (E-LT-03): Die Wiedereinwahl derselben Connection gelingt erst,
+       wenn ip-down endet - im Regelfall nach Sekunden. Gewollt
+       (fail-closed); die Anleitung nennt es nicht eigens.
+  - GEMEINSAMER POOL (Annahme E-LT-19): fork-limit gilt fuer alle drei
+    Hooks zusammen. Haengen 64 Hooks am Kernel-Lock (Wartezeit bis 60 s),
+    warten auch neue ip-pre-up und der Ende-Vermerk endender Sitzungen
+    (D1) in der Reihe; Neuanmeldungen stocken, max-starting laeuft voll.
+    Das ist ein Verlust an Verfuegbarkeit, kein Schutzverlust: Keine
+    Sitzung entsteht ohne Pruefung, keine wird ohne Freigabe frei. Die
+    Ursache ist immer ein langsamer vpn-policy-apply, den BASE-080 selbst
+    meldet; der Ende-Vermerk kommt spaeter, und G-8 b wartet entsprechend
+    kuerzer (die Karenz zaehlt ab dem Vermerk).
+  - ANLAUF MIT 1.200 SITZUNGEN: Nach einem Neustart von accel-ppp waehlen
+    bis 1.200 Clients neu (max-sessions). Jede Freigabe nimmt den
+    globalen Kernel-Lock; dauert eine Freigabe im Mittel d, folgt die
+    letzte nach etwa 1.200 x d, gestaffelt durch max-starting und
+    init_limit_half_open. ANNAHME E-LT-20: d hoechstens 50 ms, die
+    letzte Freigabe damit nach etwa 60 s. Gemessen wird das mit T-LT-45
+    (1.200 Aufbauten). Ist d groesser, warten die letzten Clients
+    entsprechend laenger gesperrt; die Aufsicht von vpn-policy-apply
+    gibt sie frei oder beendet sie nach BASE-080_030 Abschnitt 6.5.
 
   REIHENFOLGE: Hooks verschiedener Sitzungen laufen nebeneinander; ein
   ip-down der alten kann nach dem ip-up der neuen Sitzung derselben
