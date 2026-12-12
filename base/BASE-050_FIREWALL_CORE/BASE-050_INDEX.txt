@@ -2,7 +2,7 @@
 BASE-050 — FIREWALL CORE (INDEX)
 ================================================================================
 DATEI: BASE-050_INDEX.txt
-VERSION: v1.8
+VERSION: v1.9
 DATUM: 2026-12-12
 STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
 
@@ -53,9 +53,12 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
     accel-ppp (DEC-FW-21)
   - Sperre nicht-oeffentlicher Ziele fuer Clients (DEC-FW-22; seit v1.3)
   - Zaehler, Logkennzeichen, Status
+  - Loeschen alter NAT-Eintraege nach dem Laden und geschlossener
+    TCP-Eintraege der Kunden (Notbremse; genannt seit v1.9, F-G031-05)
 
   NICHT IN SCOPE (Owner anderswo):
-  - Inhalt der Sets, vpn-policy-apply, Abgleich, conntrack-Flush -> BASE-080
+  - Inhalt der Sets, vpn-policy-apply, Abgleich, conntrack-Flush je
+    Connection                                               -> BASE-080
   - Peers und awg0                                           -> BASE-040
   - accel-ppp, strongSwan, Hooks, vpn-l2tp-slot und der
     Inhalt der Maps der Portabbildung                        -> BASE-030
@@ -138,6 +141,8 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
                                reload, stop; oneshot, RemainAfterExit
      vpn-fw-check.timer        Takt vpn_fw_check_interval_seconds
      vpn-fw-check.service      oneshot
+     vpn-fw-notbremse.timer    alle 5 s, fest (seit v1.9, F-G031-05)
+     vpn-fw-notbremse.service  oneshot, ohne Datenbank (ANF-FW-13 g)
      wg-quick@rtmgmt0.service  Notzugang; Drop-In (f)
      vpn-l2tp-slot-restore     fluechtig (systemd-run), von vpn-fw-load
                                nach boot und recover gestartet, ohne zu
@@ -205,44 +210,46 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
      Abschnitt 9); Reload = vpn-fw-load reload; Wiederherstellung durch
      vpn-fw-check mit recover (BASE-050_070 Abschnitt 4).
   i) CAPABILITIES UND SCHREIBBARE PFADE (BASE-005_050 Abschnitt 5):
-     vpn-fw-load und vpn-fw-check: CAP_NET_ADMIN (nft, Routen,
-     Weiterleitung und Netzparameter), AF_NETLINK, AF_UNIX (D-Bus);
-     schreibbar /etc/retrotunnel/firewall/ (Verweise active und lkg,
-     Ordner ohne Verweis entfernen),
-     /etc/nftables.conf, /etc/sysctl.d/60-retrotunnel-net.conf und der
-     Drop-In des Takts (nur vpn-fw-load; danach daemon-reload ueber
-     D-Bus), /run/retrotunnel/fw/ (status.json und aktivierung allein
-     vpn-fw-load, check.json allein vpn-fw-check),
-     /run/retrotunnel/policy/reconcile.request.d/ (recover).
+     vpn-fw-load und vpn-fw-check: CAP_NET_ADMIN (nft, Routen, Weiterleitung
+     und Netzparameter), AF_NETLINK, AF_UNIX (D-Bus); schreibbar
+     /etc/retrotunnel/firewall/ (Verweise active und lkg, Ordner ohne
+     Verweis entfernen), /etc/nftables.conf,
+     /etc/sysctl.d/60-retrotunnel-net.conf und der Drop-In des Takts (nur
+     vpn-fw-load; danach daemon-reload ueber D-Bus), /run/retrotunnel/fw/
+     (status.json und aktivierung allein vpn-fw-load, check.json allein
+     vpn-fw-check), /run/retrotunnel/policy/reconcile.request.d/ (recover).
      vpn-fw-render: AF_UNIX (Datenbank); schreibbar
-     /etc/retrotunnel/firewall/ (Ordner unter buendel/, Verweis
-     candidate, lockdown.nft) und - im
-     Modus --check von vpn-fw-render-check - allein
-     /run/retrotunnel/fw/render-check.json. Sonst die Haertung des
-     Standards (neu gefasst in v1.3).
+     /etc/retrotunnel/firewall/ (Ordner unter buendel/, Verweis candidate,
+     lockdown.nft) und - im Modus --check von vpn-fw-render-check - allein
+     /run/retrotunnel/fw/render-check.json. vpn-fw-notbremse: CAP_NET_ADMIN
+     und AF_NETLINK (conntrack), nichts schreibbar (seit v1.9, F-G031-05).
+     Sonst die Haertung des Standards (neu gefasst in v1.3).
   j) LOCKS UND LAUFZEITORDNER: /run/vpn-policy-apply.lock (BASE-080,
      flock; von vpn-fw-load genommen bzw. bei unseal geerbt),
      /run/retrotunnel/l2tp/slots/.lock (BASE-030; bei activate und
      reload als zweite Sperre), /run/retrotunnel/fw/ (root:root 0755;
      BASE-005_040 Abschnitt 4). Keine eigene Lock-Datei. Fehlt eine
      Lock-Datei, gilt BASE-050_070 Abschnitt 3 (SPERRDATEIEN; v1.3).
-  k) GRENZEN UND ZEITLIMITS: nftables.service TimeoutStartSec 90 s (bis
-     zu drei Ladeversuche); vpn-fw-check.service TimeoutStartSec 60 s
-     (neu gefasst in v1.3, F-G025-09 c: nicht das Pruefintervall); dauert
-     ein Lauf laenger als das Intervall, beginnt der naechste danach
+  k) GRENZEN UND ZEITLIMITS: nftables.service TimeoutStartSec 90 s (bis zu
+     drei Ladeversuche); vpn-fw-check.service TimeoutStartSec 60 s (neu
+     gefasst in v1.3, F-G025-09 c: nicht das Pruefintervall); dauert ein
+     Lauf laenger als das Intervall, beginnt der naechste danach
      (FW_CHECK_STEHT nach dem Dreifachen des Intervalls plus 60 s,
-     BASE-050_070 Abschnitt 4); vpn-fw-render-check.service 120 s; Lock
-     bei recover mit falscher Generation, bei seal und bei lockdown
-     (danach ohne Lock; v1.4) und Sperre slots/.lock je hoechstens 2 s.
+     BASE-050_070 Abschnitt 4); vpn-fw-render-check.service 120 s;
+     vpn-fw-notbremse.service 10 s, Loeschen hoechstens 4 s (v1.9); Lock bei
+     recover mit falscher Generation, bei seal und bei lockdown (danach ohne
+     Lock; v1.4) und Sperre slots/.lock je hoechstens 2 s.
   l) STATUSDATEIEN UND MELDECODES: /run/retrotunnel/fw/status.json
      (vpn-fw-load), check.json (vpn-fw-check), render-check.json
-     (BASE-050_070 Abschnitte 1 und 7.3); Ergebniscodes von vpn-fw-load
-     0 bis 10 (Abschnitt 3; 10 LADESTAND_ABWEICHEND seit v1.4); Befunde
-     von vpn-fw-check (Abschnitt 4, seit v1.3 mit FW_SIEGEL_FEHLT,
+     (BASE-050_070 Abschnitte 1 und 7.3); Ergebniscodes von vpn-fw-load 0
+     bis 10 (Abschnitt 3; 10 LADESTAND_ABWEICHEND seit v1.4); Befunde von
+     vpn-fw-check (Abschnitt 4, seit v1.3 mit FW_SIEGEL_FEHLT,
      FW_SPEICHER_FUELLSTAND, seit v1.4 mit FW_SIEGEL_ABWEICHUNG);
-     FW_SPERRDATEI_FEHLT
-     (Abschnitt 3); FW_RENDER_ABGEBROCHEN, SCHEMA_MISMATCH und
-     FW_EINGABEN_GEAENDERT des Renderers (Abschnitt 1).
+     FW_SPERRDATEI_FEHLT (Abschnitt 3); FW_RENDER_ABGEBROCHEN,
+     SCHEMA_MISMATCH, FW_EINGABEN_GEAENDERT und seit v1.9
+     FW_WG_ERKENNUNG_AUS des Renderers (Abschnitt 1); FW_CONNTRACK_NOTBREMSE
+     der Notbremse, allein im Journal (Abschnitt 4; seit v1.8, Ort seit
+     v1.9, F-G031-05).
   m) DATENBANKKONTO: system (BASE-005_060 D-5), allein vpn-fw-render
      (auch als vpn-fw-render-check),
      nur lesend (Keys ueber den Settings-Kern, vpn_pool_config). Laden,
@@ -274,7 +281,8 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
   ALARMIEREN
   - Verlust, falsche Generation, Notfall-Riegel, haengendes Siegel,
     Fremdobjekte, DNS-Sicherung ausgeloest, Leck-Waechter ausgeloest,
-    conntrack-Fuellstand, Nutzung des Notzugangs
+    conntrack-Fuellstand und Laeufe der Notbremse, Erkennung von
+    WireGuard aus (v1.9), Nutzung des Notzugangs
   NICHT IM PANEL
   - einzelne Regeln oder Set-Elemente aendern; Stopp, Notfall-Riegel,
     Siegel loesen; Pflege des Notzugangs
@@ -320,43 +328,46 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
                                             Entscheidung VB-0009
 
 ================================================================================
-8) STAND UND NACHZUG (neu in v1.2; fortgeschrieben in v1.3 bis v1.8)
+8) STAND UND NACHZUG (neu in v1.2; fortgeschrieben in v1.3 bis v1.9)
 ================================================================================
 
   BELEGSTAND: Konzept. Keine Implementierung, kein Labor- und kein
-  Praxistest; alle Tests in BASE-050_095 sind GEPLANT (die Laborbefunde
-  zur Portabbildung und zur Erkennung im Kopf stammen aus BASE-030,
-  Kernel 6.18). Bis v1.1 war das Modul NIE unabhaengig geprueft: nur
-  Selbstpruefung des Hauptarchitekten (2026-11-13 und -14) und die
-  maschinelle Modulpruefung; dieser Abschnitt fehlte (BF-0056).
-  Unabhaengig geprueft: das ganze Modul in Runde 1 des Blocks M2-050
-  (2026-12-12, Fassung v1.2; BF-0165: kein BLOCKER, 4 MAJOR, 12 MINOR,
-  3 NICE). v1.3 arbeitet Runde 1 ein. Runde 2 (2026-12-12, Fassung v1.3;
-  BF-0166): 14 der 19 Kennungen behoben, fuenf teilweise; neu kein
-  BLOCKER, 2 MAJOR, 7 MINOR, 1 NICE. v1.4 arbeitet Runde 2 ein. Runde
-  3, die letzte (2026-12-12, Fassung v1.4; BF-0167): 9 der 10 Kennungen
-  behoben, F-G026-01 teilweise; neu kein BLOCKER, kein MAJOR, 6 MINOR,
-  1 NICE. v1.5 arbeitet Runde 3 ohne weitere Runde ein (REVIEW_STANDARD
-  10.6 b) und behebt einen eigenen Befund des Hauptarchitekten
-  (BF-0168, schwerwiegend: beantwortete Fluesse am WAN lassen sich am
-  Leben halten, bis conntrack voll ist); dessen Behebung bestaetigt
-  eine schmale Pruefung, die nicht als Runde zaehlt. Diese (2026-12-12,
-  Fassung v1.5; BF-0169) bestaetigte Runde 3 und den Kern der Behebung
-  und fand zwei MAJOR aus dem Umbau - Antworten auf NAT-Fluesse der
-  Clients an nicht verfolgten Ports; Erneuerung laufender
-  WireGuard-Tunnel an Grenzen, die eine Flut saettigt -, 2 MINOR und
-  1 NICE. v1.6 behebt sie. Eine zweite schmale Pruefung (2026-12-12,
-  Fassung v1.6; BF-0170) bestaetigte alle fuenf Kennungen und fand
-  einen MAJOR, der seit v1.0 besteht - Eintraege in conntrack, die
-  Kunden ausloesen, hatten keine Obergrenze -, 3 MINOR und 1 NICE. v1.7
-  behebt sie. Eine dritte schmale Pruefung (2026-12-12, Fassung v1.7;
-  BF-0171) bestaetigte F-G029-02 bis -05 und die Anfragen des Resolvers
-  ohne Verfolgung und fand einen MAJOR, der seit v1.0 besteht - das
-  Zaehlen gleichzeitiger Flows erfasst geschlossene TCP-Eintraege nicht,
-  und ablaufende Zaehlerspeicher verlieren ihren Stand -, 4 MINOR und
-  1 NICE. v1.8 behebt sie und setzt die Entscheidung des
-  Hauptarchitekten zu OP-FW-02 und OP-FW-03 um (BM-0046); eine weitere
-  schmale Pruefung bestaetigt das.
+  Praxistest; alle Tests in BASE-050_095 sind GEPLANT (die Laborbefunde zur
+  Portabbildung und zur Erkennung im Kopf stammen aus BASE-030, Kernel
+  6.18). Bis v1.1 war das Modul NIE unabhaengig geprueft: nur Selbstpruefung
+  des Hauptarchitekten (2026-11-13 und -14) und die maschinelle
+  Modulpruefung; dieser Abschnitt fehlte (BF-0056). Unabhaengig geprueft:
+  das ganze Modul in Runde 1 des Blocks M2-050 (2026-12-12, Fassung v1.2;
+  BF-0165: kein BLOCKER, 4 MAJOR, 12 MINOR, 3 NICE). v1.3 arbeitet Runde 1
+  ein. Runde 2 (2026-12-12, Fassung v1.3; BF-0166): 14 der 19 Kennungen
+  behoben, fuenf teilweise; neu kein BLOCKER, 2 MAJOR, 7 MINOR, 1 NICE. v1.4
+  arbeitet Runde 2 ein. Runde 3, die letzte (2026-12-12, Fassung v1.4;
+  BF-0167): 9 der 10 Kennungen behoben, F-G026-01 teilweise; neu kein
+  BLOCKER, kein MAJOR, 6 MINOR, 1 NICE. v1.5 arbeitet Runde 3 ohne weitere
+  Runde ein (REVIEW_STANDARD 10.6 b) und behebt einen eigenen Befund des
+  Hauptarchitekten (BF-0168, schwerwiegend: beantwortete Fluesse am WAN
+  lassen sich am Leben halten, bis conntrack voll ist); dessen Behebung
+  bestaetigt eine schmale Pruefung, die nicht als Runde zaehlt. Diese
+  (2026-12-12, Fassung v1.5; BF-0169) bestaetigte Runde 3 und den Kern der
+  Behebung und fand zwei MAJOR aus dem Umbau - Antworten auf NAT-Fluesse der
+  Clients an nicht verfolgten Ports; Erneuerung laufender WireGuard-Tunnel
+  an Grenzen, die eine Flut saettigt -, 2 MINOR und 1 NICE. v1.6 behebt sie.
+  Eine zweite schmale Pruefung (2026-12-12, Fassung v1.6; BF-0170)
+  bestaetigte alle fuenf Kennungen und fand einen MAJOR, der seit v1.0
+  besteht - Eintraege in conntrack, die Kunden ausloesen, hatten keine
+  Obergrenze -, 3 MINOR und 1 NICE. v1.7 behebt sie. Eine dritte schmale
+  Pruefung (2026-12-12, Fassung v1.7; BF-0171) bestaetigte F-G029-02 bis -05
+  und die Anfragen des Resolvers ohne Verfolgung und fand einen MAJOR, der
+  seit v1.0 besteht - das Zaehlen gleichzeitiger Flows erfasst geschlossene
+  TCP-Eintraege nicht, und ablaufende Zaehlerspeicher verlieren ihren Stand
+  -, 4 MINOR und 1 NICE. v1.8 behebt sie und setzt die Entscheidung des
+  Hauptarchitekten zu OP-FW-02 und OP-FW-03 um (BM-0046). Eine vierte
+  schmale Pruefung (2026-12-12, Fassung v1.8; BF-0172) bestaetigte die
+  Behebung des MAJOR und fand zwei neue: Die Anfragen des Resolvers ueber
+  TCP blieben verfolgt und von aussen am Leben zu halten (seit v1.0), und
+  IW-12 liess sich von Dritten gegen fremde Quellen saettigen (durch v1.8) -
+  dazu 5 MINOR und 1 NICE. v1.9 behebt sie; eine weitere schmale Pruefung
+  bestaetigt das.
 
   NEU IN v1.2 (Nachzug Block M2-050):
     - Portabbildung je SA: Maps, Regeln LI- und OA-, Kette vom Typ
@@ -538,16 +549,37 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
     Neu: DEC-FW-26, IW-12, OUT-07, dns_anfragen, m_wan_wg (wieder),
     E-FW-17 m; entfallen: OUT-06 und der Resolverbereich.
 
+  NEU IN v1.9 (vierte schmale Pruefung eingearbeitet, BF-0172):
+    - Anfragen des Resolvers ueber TCP ohne Verfolgung (F-G031-01):
+      PR-16, OUT-05 und IW-11 gelten fuer UDP und TCP; dns_anfragen mit
+      dem Protokoll im Schluessel, Frist ueber TCP 75 s (DEC-FW-25)
+    - IW-12 nimmt Quellen aus, denen awg0 zuletzt eine Initiation
+      beantwortet hat (F-G031-02): wg_bekannt, OUT-08, wg_obf_s2 und
+      wg_obf_h2 als Eingaben (DEC-FW-26 neu gefasst, E-FW-17 n)
+    - Notbremse als eigener Lauf alle 5 s (vpn-fw-notbremse; F-G031-05);
+      Rechnung der Ueberbuchung mit den geschlossenen Eintraegen
+      berichtigt (F-G031-03; OP-FW-02)
+    - OUT-07 und OUT-08 in R-d und FW-43 (F-G031-04); dns_anfragen und
+      wg_bekannt im Vertrag der Sets (F-G031-06); wg_obf_s1 ueber 150
+      sperrt das Rendern nicht mehr (F-G031-07); Sammelbefund F-G031-08
+      a bis h; Reste von F-G030-04 und -06 c
+    Neu: OUT-08, wg_bekannt, vpn-fw-notbremse, E-FW-17 n,
+    FW_WG_ERKENNUNG_AUS.
+
   OFFENE BEFUNDE AN DIESEM MODUL (sperren [DONE] von AP-K050;
   REVIEW_STANDARD 10.6 c):
     BF-0168  eigener Befund (schwerwiegend): Fluesse am WAN am Leben
              halten - in v1.5 im Kern behoben, die Folgen in v1.6
-             (BF-0169) und v1.7 (BF-0170); dritte schmale Pruefung:
-             TEILWEISE (F-G030-01), behoben in v1.8 (BF-0171)
-    BF-0170  zweite schmale Pruefung v1.6: eingearbeitet in v1.7; dritte
-             schmale Pruefung: TEILWEISE (F-G029-01 a), nachgezogen in v1.8
-    BF-0171  dritte schmale Pruefung v1.7: 1 MAJOR, 4 MINOR, 1 NICE -
-             eingearbeitet in v1.8, zu bestaetigen in einer weiteren
+             (BF-0169), v1.7 (BF-0170), v1.8 (BF-0171) und v1.9
+             (BF-0172); vierte schmale Pruefung: TEILWEISE (F-G031-01, -03)
+    BF-0170  zweite schmale Pruefung v1.6: eingearbeitet in v1.7; vierte
+             schmale Pruefung: TEILWEISE (Tuer b ueber TCP, F-G031-01),
+             nachgezogen in v1.9
+    BF-0171  dritte schmale Pruefung v1.7: eingearbeitet in v1.8; vierte
+             schmale Pruefung: TEILWEISE (Reste von F-G030-04 und -06 c),
+             nachgezogen in v1.9
+    BF-0172  vierte schmale Pruefung v1.8: 2 MAJOR, 5 MINOR, 1 NICE -
+             eingearbeitet in v1.9, zu bestaetigen in einer weiteren
              schmalen Pruefung
     BF-0053  Fundament-Dateien Stufe 1 (sperrt DONE, nicht TRAGFAEHIG)
     Mitgefuehrt aus BASE-030: BF-0161 - F-G021-01 und -03 in Runde 1
@@ -593,23 +625,34 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
             ohne Ablauf; Notbremse fuer geschlossene TCP-Eintraege ab halber
             Belegung; Vorschlag vpn_fw_conntrack_max 1.048.576 (rund 350 MB
             voll); Sperre mit Loeschen der Eintraege (ANF-FW-07). Getragen:
-            Rund 122 Kunden mit IPv4 und IPv6 (244 nur mit IPv4) bei der
-            Zielgroesse bzw. 161 (322) bei 1.000 Kunden, die gemeinsam ihre
+            Rund 65 Kunden mit IPv4 und IPv6 (130 nur mit IPv4) bei der
+            Zielgroesse bzw. 86 (171) bei 1.000 Kunden, die gemeinsam ihre
             Grenzen ausschoepfen, fuellen die Tabelle (BASE-050_060
-            Abschnitt 5).
+            Abschnitt 5; berichtigt in v1.9, F-G031-03 - v1.8 nannte 122 und
+            244 bzw. 161 und 322, ohne die geschlossenen TCP-Eintraege
+            zwischen zwei Laeufen der Notbremse, die seit v1.9 alle 5 s
+            laeuft); dem Betreiber berichtet.
 
   OP-FW-03  ERLEDIGT in v1.8 (BM-0046). (F-G029-03; vorgelegt am 2026-12-12,
             berichtigt mit F-G030-04) WireGuard gegen viele echte Adressen.
             Entscheidung: IW-12 begrenzt Initiationen je IPv4-Adresse und je
             IPv6-Praefix /48 auf 50 je Sekunde, Spitze 200, ohne
-            Gesamtdeckel; ein voller Speicher laesst durch (DEC-FW-26) - das
-            haelt einen Angreifer mit einem eigenen IPv6-Block auf.
-            Getragen: Angreifer mit sehr vielen echten Praefixen bzw.
+            Gesamtdeckel; ein voller Speicher laesst durch, und Quellen,
+            denen awg0 zuletzt eine Initiation beantwortet hat, sind
+            ausgenommen (DEC-FW-26; neu gefasst in v1.9, F-G031-02 - v1.8
+            liess sich mit gefaelschten oder geteilten Adressen gegen
+            laufende Peers richten). Das haelt einen Angreifer mit einem
+            eigenen IPv6-Block auf. Getragen: Die erste Verbindung von einer
+            neuen Adresse verzoegert, wer deren Adresse faelscht oder im
+            selben /48 flutet, solange er flutet; ein Kunde, der Adressen
+            seines Blocks mit echten Handshakes bekannt macht, flutet von
+            dort wie in v1.7, bis MOD-005 ihn erkennt und sperren laesst
+            (ANF-FW-07 d); Angreifer mit sehr vielen echten Praefixen bzw.
             Adressen oder mit gefaelschten Absendern, die zugleich den
-            Speicher von IW-12 fuellen; dagegen hilft der Schutz beim
-            Anbieter, eine Option des Betreibers. banned_v6 haelt einzelne
-            Adressen und wirkt gegen Praefixe nicht (BASE-050_040 Abschnitt
-            3, GRENZEN).
+            Speicher von IW-12 fuellen - dagegen hilft der Schutz beim
+            Anbieter, eine Option des Betreibers. Dem Betreiber mit v1.9
+            berichtet. banned_v6 haelt einzelne Adressen und wirkt gegen
+            Praefixe nicht (BASE-050_040 Abschnitt 3, GRENZEN).
 
 ================================================================================
 CHANGELOG

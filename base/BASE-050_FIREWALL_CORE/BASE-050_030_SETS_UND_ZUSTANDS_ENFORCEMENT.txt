@@ -9,9 +9,10 @@ ZWECK:
   Element hinein- und herauskommt, was ein leeres oder verlorenes Set
   bewirkt, und welche Reihenfolgen zwischen den Sets einzuhalten sind.
   BASE-050 besitzt die DEFINITION und die WIRKUNG der Sets; ihren INHALT
-  bestimmt SQL und schreibt vpn-policy-apply (BASE-080). Ausnahmen sind
-  die Maps der Portabbildung (Inhalt von vpn-l2tp-slot) und die Menge
-  ipsec_bekannt (Inhalt aus dem Paketweg); Abschnitt 4a.
+  bestimmt SQL und schreibt vpn-policy-apply (BASE-080). Ausnahmen sind die
+  Maps der Portabbildung (Inhalt von vpn-l2tp-slot) und die Mengen
+  ipsec_bekannt, dns_anfragen und wg_bekannt (Inhalt aus dem Paketweg; die
+  beiden letzten genannt seit v1.9, F-G031-06); Abschnitt 4a.
 
 ================================================================================
 1) UEBERSICHT
@@ -49,8 +50,10 @@ ZWECK:
   SV-3 Schreibzugriffe erfolgen ausschliesslich unter dem Single-Writer-
        Lock und ausschliesslich durch vpn-policy-apply oder einen dort
        registrierten Helfer (R-11, POL-02). Kein Hook, kein Panel-Code und
-       kein Fremdprogramm ruft nft direkt auf. Einzige Ausnahme: die
-       Elemente der Maps l2tp_in und l2tp_out (Abschnitt 4a, DEC-FW-21).
+       kein Fremdprogramm ruft nft direkt auf. Ausnahmen: die Elemente der
+       Maps l2tp_in und l2tp_out (Abschnitt 4a, DEC-FW-21) und die Mengen,
+       die der Paketweg selbst fuellt - ipsec_bekannt, dns_anfragen und
+       wg_bekannt (Abschnitt 4a; ergaenzt in v1.9, F-G031-06).
   SV-4 Aenderungen, die IPv4 und IPv6 derselben Connection betreffen,
        erfolgen in EINER nft-Transaktion (POL-07).
   SV-5 Die Maximalgroesse jedes Sets ist mindestens die Zahl der
@@ -233,6 +236,35 @@ ZWECK:
       Neuaufbau aller Kunden waehrend einer Flut: BASE-050_040
       Abschnitt 3, GRENZEN (neu in v1.5; getragen, BM-0045).
 
+  dns_anfragen — JUENGSTE ANFRAGEN DES RESOLVERS (DEC-FW-25; neu in v1.8,
+  TCP seit v1.9; in diesem Vertrag seit v1.9, F-G031-06)
+    BEDEUTUNG: Ziel, Protokoll und Quellport der Anfragen des Resolvers
+      ueber das WAN in den letzten 5 s (UDP) bzw. 75 s seit dem letzten
+      Paket einer Verbindung (TCP). PR-16 nimmt allein die Antworten
+      darauf von der Verfolgung aus, IW-11 nimmt sie an.
+    SCHREIBER: allein der Paketweg (OUT-05), mit jedem Paket des
+      Resolvers (Benutzer unbound); ein eingehendes Paket aendert die
+      Menge nie.
+    GROESSE: je 524.288. Voll: die Anfrage bleibt unverfolgt, ihre
+      Antwort faellt an IW-09, der Resolver wiederholt (strenger, nie
+      offener).
+    LEER (Boot, recover, jede Aktivierung; Abschnitt 8): offene
+      Anfragen verlieren ihre Antwort und werden wiederholt.
+
+  wg_bekannt — PEERS MIT BEANTWORTETER INITIATION (DEC-FW-26; neu in
+  v1.9, F-G031-02)
+    BEDEUTUNG: IPv4-Adressen bzw. IPv6-/64, denen awg0 in den letzten
+      300 s eine Initiation beantwortet hat. IW-12 begrenzt ihre
+      Initiationen nicht; eine gefaelschte Adresse eines laufenden Peers
+      trifft ihn so nicht.
+    SCHREIBER: allein der Paketweg (OUT-08), aus den Antworten von awg0;
+      awg0 antwortet nur auf eine gueltige Initiation eines bekannten
+      Peers - ein Dritter bringt keine Quelle hinein.
+    GROESSE: je 65.536, Frist 300 s. Voll: neue Quellen bleiben
+      begrenzt wie ohne die Menge (strenger, nie offener).
+    LEER (Boot, recover): bis zur naechsten Antwort - bei laufenden
+      Tunneln hoechstens rund 2 min - gilt IW-12 fuer alle Quellen.
+
   Die Zaehlerspeicher (m_*) sind Zaehlerstand des Paketwegs, kein
   Vertrag; sie beginnen bei jeder Aktivierung neu (Abschnitt 8). Ihren
   Fuellstand prueft vpn-fw-check (FW_SPEICHER_FUELLSTAND ab 80 %;
@@ -327,6 +359,10 @@ ZWECK:
                       dazwischen hinzukommt, fehlt im neuen Regelwerk,
                       bis die naechste Steuernachricht der Quelle es
                       wieder aufnimmt (strenger, nie offener)
+    wg_bekannt        mit der jeweils verbleibenden Ablaufzeit, gelesen
+                      wie ipsec_bekannt (neu in v1.9, F-G031-06)
+    dns_anfragen      nicht: Offene Anfragen verlieren ihre Antwort, der
+                      Resolver wiederholt sie (neu in v1.9, F-G031-06)
     Siegelzustand     unveraendert (versiegelt bleibt versiegelt)
   Nicht uebernommen werden die Zaehlerspeicher der Ratenbegrenzung und die
   Zaehlerstaende (sie beginnen neu; die Generation wechselt sichtbar).
@@ -356,8 +392,9 @@ ZWECK:
        vorhanden, und es gibt kein Element, das nicht gelesen wurde.
        Elemente, die in dieser Zeit regulaer abgelaufen sind, sind kein
        Fehler (v1.1 zaehlte nur und haette dann recover ausgeloest);
-    c) ipsec_bekannt wird nicht geprueft: Der Paketweg fuegt in dieser
-       Zeit Elemente hinzu, und ein fehlendes Element macht nur strenger.
+    c) ipsec_bekannt und wg_bekannt (seit v1.9) werden nicht geprueft:
+       Der Paketweg fuegt in dieser Zeit Elemente hinzu, und ein
+       fehlendes Element macht nur strenger.
     Bei Abweichung gilt die Aktivierung als fehlgeschlagen, und es folgt
     die Wiederherstellung (BASE-050_070 Abschnitt 4).
   Die Uebernahme stellt den INHALT nicht gegen SQL richtig; das ist

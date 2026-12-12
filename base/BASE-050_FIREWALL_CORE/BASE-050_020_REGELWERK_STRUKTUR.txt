@@ -77,10 +77,17 @@ LESART:
                                  (aus dem Paketweg nach der Zuordnung
                                  zum Platz, LI-01; Ablauf 7 Tage,
                                  hoechstens 65.536)
-    dns_anfragen_v4 / _v6        Ziel und Quellport der juengsten
-                                 Anfragen des Resolvers (aus dem
-                                 Paketweg, OUT-05; Frist 5 s, hoechstens
-                                 524.288; neu in v1.8, F-G030-02)
+    dns_anfragen_v4 / _v6        Ziel, Protokoll und Quellport der
+                                 juengsten Anfragen des Resolvers (aus
+                                 dem Paketweg, OUT-05; Frist 5 s, ueber
+                                 TCP 75 s; hoechstens 524.288; neu in
+                                 v1.8, F-G030-02; TCP seit v1.9,
+                                 F-G031-01)
+    wg_bekannt_v4 / _v6          IPv4-Adressen bzw. IPv6-/64, denen awg0
+                                 zuletzt eine Initiation beantwortet hat
+                                 (aus dem Paketweg, OUT-08; Frist 300 s,
+                                 hoechstens 65.536; neu in v1.9,
+                                 F-G031-02)
 
     Dazu je Laden eine leere Menge (neu in v1.4; DEC-FW-23):
     lade_<Kennung>               LADEPROBE: im Namen die Kennung des
@@ -97,7 +104,8 @@ LESART:
                           v1.5 jede Anfrage)
     m_wan_wg_v4/_v6       je WAN-Quelladresse (IPv4) bzw. Praefix /48
                           (IPv6), Initiationen an wg_port (IW-12; seit
-                          v1.8, BM-0046; voller Speicher laesst durch)
+                          v1.8, BM-0046; voller Speicher laesst durch;
+                          ohne die Quellen in wg_bekannt seit v1.9)
     m_cli_new_v4/_v6      je Tunneladresse, neue Flows Richtung WAN
     m_cli_flows_v4/_v6    je Tunneladresse, gleichzeitige Flows (ohne
                           Ablauf seit v1.8, F-G030-01)
@@ -226,10 +234,11 @@ LESART:
   PR-15  iifname WAN, IPv4, UDP Zielport 1701 MIT
          IPsec-Kontext (nach l2tp_ein)                    -> notrack
          (PR-12 bis PR-15 neu in v1.5, BF-0168; DEC-FW-24)
-  PR-16  iifname WAN, UDP Quellport 53, Quelle und
-         Zielport in dns_anfragen (Antwort auf eine
-         juengste Anfrage des Resolvers; neu in v1.7,
-         neu gefasst in v1.8, F-G030-02; DEC-FW-25)       -> notrack
+  PR-16  iifname WAN, UDP oder TCP Quellport 53;
+         Quelle, Protokoll und Zielport in dns_anfragen
+         (Antwort auf eine juengste Anfrage des
+         Resolvers; neu in v1.7, neu gefasst in v1.8,
+         F-G030-02; TCP seit v1.9, F-G031-01; DEC-FW-25)  -> notrack
 
   ERLAEUTERUNG
   - PR-07 ist die strikte Rueckwegpruefung ("fib saddr . iif oif missing").
@@ -290,21 +299,28 @@ LESART:
     staendig neu ausgehandelte ESP-SAs je SA einen Eintrag erzeugt, der
     120 s nachlaeuft (Annahmen E-FW-17 d, g).
   - PR-16 und OUT-05 (neu in v1.7, F-G029-01; neu gefasst in v1.8,
-    F-G030-02; DEC-FW-25): Die Anfragen des Resolvers ueber das WAN
-    (Absender Benutzer unbound, UDP Zielport 53) werden nicht verfolgt;
-    OUT-05 traegt danach Ziel und Quellport jeder Anfrage fuer 5 s in
-    dns_anfragen ein. PR-16 stellt allein Pakete mit Quellport 53 nicht
-    verfolgt, deren Quelle und Zielport dort stehen - die Antwort auf eine
-    eigene, juengste Anfrage; IW-11 nimmt sie an. Einen Eintrag setzt und
-    erneuert nur eine ausgehende Anfrage, nie ein eingehendes Paket: Ein
-    Namensserver, den ein Kunde waehlt, haelt nichts am Leben, und ein Paket
-    mit Quellport 53 ohne Anfrage ist verfolgt, neu und faellt an IW-09 -
-    der Resolver sieht es nicht. Die Quellports waehlt der Resolver frei;
-    den festen Bereich 16384 bis 32767 und OUT-06 aus v1.7 gibt es nicht
-    mehr. Ist dns_anfragen voll, bleibt die Anfrage unverfolgt, aber ohne
-    Eintrag, und ihre Antwort faellt an IW-09: Der Resolver wiederholt sie
-    (Fuellstand gemeldet ab 80 %); die Menge ist fuer mehr Anfragen
-    bemessen, als der Resolver beantworten kann (Annahme E-FW-17 l). Clients
+    F-G030-02; TCP seit v1.9, F-G031-01; DEC-FW-25): Die Anfragen des
+    Resolvers ueber das WAN (Absender Benutzer unbound, UDP oder TCP
+    Zielport 53) werden nicht verfolgt; OUT-05 erneuert danach Ziel,
+    Protokoll und Quellport in dns_anfragen - fuer UDP mit jeder Anfrage
+    fuer 5 s, fuer TCP mit jedem Paket der Verbindung fuer 75 s. PR-16
+    stellt allein Pakete mit Quellport 53 nicht verfolgt, deren Quelle,
+    Protokoll und Zielport dort stehen - die Antwort auf eine eigene,
+    juengste Anfrage; IW-11 nimmt sie an. Einen Eintrag setzt und erneuert
+    nur ein ausgehendes Paket des Resolvers, nie ein eingehendes: Ein
+    Namensserver, den ein Kunde waehlt, haelt nichts am Leben - auch nicht
+    nach dem Rueckfall auf TCP, den eine gekuerzte Antwort ausloest (v1.8
+    verfolgte TCP noch; F-G031-01) -, und ein Paket mit Quellport 53 ohne
+    Anfrage ist verfolgt, neu und faellt an IW-09 - der Resolver sieht es
+    nicht. Pakete, die der Kernel ohne Socket des Resolvers sendet (aus
+    TIME_WAIT, RST), sind keine neuen Verbindungen und legen keinen Eintrag
+    an (nf_conntrack_tcp_loose = 0). Die Quellports waehlt der Resolver
+    frei; den festen Bereich 16384 bis 32767 und OUT-06 aus v1.7 gibt es
+    nicht mehr. Ist dns_anfragen voll, bleibt die Anfrage unverfolgt, aber
+    ohne Eintrag, und ihre Antwort faellt an IW-09: Der Resolver wiederholt
+    sie (Fuellstand gemeldet ab 80 %); die Menge ist fuer mehr Anfragen
+    bemessen, als der Resolver beantworten kann, und seine Verbindungen
+    ueber TCP begrenzt er selbst (Annahme E-FW-17 l; ANF-FW-05 g). Clients
     senden nie an Port 53 im Internet (NP-01, NP-02).
 
 ================================================================================
@@ -567,10 +583,12 @@ LESART:
   IW-05  UDP Zielport 1701 (ohne IPsec-Kontext)           -> drop [c_in_l2tp_naked]
   IW-12  UDP Zielport wg_port, Initiation (am Kopf
          erkannt: Nutzlast wg_obf_s1 + 148 Byte, an Stelle
-         wg_obf_s1 die Kennung wg_obf_h1), je Quelle
-         (IPv4-Adresse, IPv6-Praefix /48) ueber 50 je
-         Sekunde, Spitze 200 (m_wan_wg); ein voller
-         Speicher laesst durch (neu in v1.8, BM-0046)     -> drop [c_in_wg_rate]
+         wg_obf_s1 die Kennung wg_obf_h1), Quelle NICHT
+         in wg_bekannt (IPv4-Adresse bzw. IPv6-/64), je
+         Quelle (IPv4-Adresse, IPv6-Praefix /48) ueber 50
+         je Sekunde, Spitze 200 (m_wan_wg); ein voller
+         Speicher laesst durch (neu in v1.8, BM-0046;
+         wg_bekannt seit v1.9, F-G031-02)                 -> drop [c_in_wg_rate]
   IW-06  UDP Zielport wg_port (nicht verfolgt, PR-14; ohne
          Gesamtdeckel; Initiationen je Quelle begrenzt
          IW-12, seit v1.8)                                -> accept [c_in_wg]
@@ -582,9 +600,10 @@ LESART:
          500 und 4500 nimmt seit v1.5 IW-02, wg_port seit
          v1.6 IW-06; Initiationen ueber der Grenze je
          Quelle verwirft seit v1.8 IW-12)                 -> drop [c_in_wan_rate]
-  IW-11  UDP Quellport 53, nicht verfolgt (PR-16: Antwort
-         auf eine juengste Anfrage des Resolvers; neu in
-         v1.7, neu gefasst in v1.8)                       -> accept [c_in_dns_antwort]
+  IW-11  UDP oder TCP Quellport 53, nicht verfolgt
+         (PR-16: Antwort auf eine juengste Anfrage des
+         Resolvers; neu in v1.7, neu gefasst in v1.8, TCP
+         seit v1.9)                                       -> accept [c_in_dns_antwort]
   IW-09  alles andere                                     -> drop [c_in_wan_other]
 
   5.2 in_vpn (Quelle ist eine zugelassene Tunneladresse)
@@ -641,25 +660,29 @@ LESART:
     Flow an und fiele an IW-09 - die Verlaengerung der Adresse
     scheiterte. Ohne DHCP am WAN laeuft die Regel leer. Am Port 68
     lauscht nur der DHCP-Client des Servers.
-  - KLASSEN AM WAN (neu in v1.3, F-G025-01; ergaenzt in v1.4,
-    F-G026-02; neu gefasst in v1.5, BF-0168, und v1.6, F-G028-02): Echo
-    (IW-01), bekannte und unbekannte IKE-Quellen (ike_in) und der
-    Notzugang (IW-07) haben je eigene Speicher und je ein eigenes
-    Budget bzw. einen eigenen Gesamtdeckel. WireGuard hat keinen
-    Gesamtdeckel in der Firewall: Seine Handshakes schuetzt es selbst -
-    unter Last verlangt es fuer jede Initiation einen Cookie, den nur die
-    echte Quelladresse erhaelt (Annahme E-FW-17 e) -, und eine Grenze,
-    die eine Flut saettigt, traefe die Erneuerung laufender Tunnel (v1.5
-    mit Grenze je Quelle und Gesamtdeckel). Seit v1.8 begrenzt IW-12 die
-    Initiationen je Quelle - IPv4-Adresse oder IPv6-Praefix /48 -, und
-    ein voller Speicher laesst durch (DEC-FW-26): Eine Flut gefaelschter
-    Quellen saettigt so nichts, was laufende Tunnel brauchen, und ein
-    Angreifer mit einem eigenen IPv6-Block kommt nicht ueber 50
-    Initiationen je Sekunde. Eine Flut an einem Port
-    verbraucht so nur Speicher und Deckel ihrer Klasse; den Notzugang
-    erreicht eine Flut an einem anderen Port nicht. Eine Flut an
-    mgmt_port selbst belegt den Deckel des Notzugangs; dann bleibt die
-    Konsole (BASE-050_040 Abschnitt 6).
+  - KLASSEN AM WAN (neu in v1.3, F-G025-01; ergaenzt in v1.4, F-G026-02; neu
+    gefasst in v1.5, BF-0168, und v1.6, F-G028-02): Echo (IW-01), bekannte
+    und unbekannte IKE-Quellen (ike_in) und der Notzugang (IW-07) haben je
+    eigene Speicher und je ein eigenes Budget bzw. einen eigenen
+    Gesamtdeckel. WireGuard hat keinen Gesamtdeckel in der Firewall: Seine
+    Handshakes schuetzt es selbst - unter Last verlangt es fuer jede
+    Initiation einen Cookie, den nur die echte Quelladresse erhaelt (Annahme
+    E-FW-17 e) -, und eine Grenze, die eine Flut saettigt, traefe die
+    Erneuerung laufender Tunnel (v1.5 mit Grenze je Quelle und
+    Gesamtdeckel). Seit v1.8 begrenzt IW-12 die Initiationen je Quelle -
+    IPv4-Adresse oder IPv6-Praefix /48 -, und ein voller Speicher laesst
+    durch (DEC-FW-26); seit v1.9 ausser fuer Quellen, denen awg0 zuletzt
+    eine Initiation beantwortet hat (wg_bekannt, OUT-08; F-G031-02). Eine
+    Antwort gibt awg0 nur auf eine gueltige Initiation eines bekannten
+    Peers; ein Dritter bringt keine Quelle in die Menge. Wer die Adresse
+    eines laufenden Peers faelscht oder sie mit ihm teilt (Carrier-NAT),
+    trifft so dessen Initiationen nicht, eine Flut gefaelschter Quellen
+    saettigt nichts, was laufende Tunnel brauchen, und ein Angreifer mit
+    einem eigenen IPv6-Block kommt nicht ueber 50 Initiationen je Sekunde
+    (Grenzen: DEC-FW-26). Eine Flut an einem Port verbraucht so nur Speicher
+    und Deckel ihrer Klasse; den Notzugang erreicht eine Flut an einem
+    anderen Port nicht. Eine Flut an mgmt_port selbst belegt den Deckel des
+    Notzugangs; dann bleibt die Konsole (BASE-050_040 Abschnitt 6).
   - VERFOLGUNG AM WAN (neu in v1.5, BF-0168; DEC-FW-24): IKE, ESP und
     ESP in UDP, entschluesseltes L2TP, WireGuard und Echo werden nicht
     verfolgt (PR-09, PR-12 bis PR-15, OUT-01); ihre Grenzen gelten je
@@ -808,13 +831,20 @@ LESART:
   OUT-01  oifname WAN: Protokoll ESP; UDP Quellport 500,
           4500 oder 1701 (IPv4) oder wg_port; ICMP/ICMPv6
           Echo-Antwort (erweitert in v1.5, BF-0168)       -> notrack
-  OUT-05  oifname WAN, UDP Zielport 53, Absender ist der
-          Resolver (Benutzer unbound): nicht verfolgen,
-          danach Ziel und Quellport fuer 5 s in
-          dns_anfragen (neu in v1.7, neu gefasst in v1.8,
-          F-G030-02)                                      -> notrack; Aufnahme
+  OUT-05  oifname WAN, UDP oder TCP Zielport 53, Absender
+          ist der Resolver (Benutzer unbound): nicht
+          verfolgen, danach Ziel, Protokoll und Quellport
+          in dns_anfragen erneuern - UDP 5 s, TCP 75 s
+          (neu in v1.7, neu gefasst in v1.8, F-G030-02;
+          TCP seit v1.9, F-G031-01)                       -> notrack; Aufnahme
   OUT-07  oifname lo (Verkehr des Servers mit sich
           selbst; neu in v1.8, F-G030-03)                 -> notrack
+  OUT-08  oifname WAN, UDP Quellport wg_port, Antwort auf
+          eine Initiation (am Kopf erkannt: Nutzlast
+          wg_obf_s2 + 92 Byte, an Stelle wg_obf_s2 die
+          Kennung wg_obf_h2): Ziel (IPv4-Adresse bzw.
+          IPv6-/64) fuer 300 s in wg_bekannt erneuern
+          (neu in v1.9, F-G031-02)                        -> Aufnahme
 
   output (Default accept: Server-eigener Verkehr ist nicht eingeschraenkt)
   OUT-02  oifname WAN, UDP Quellport 1701 OHNE
@@ -959,14 +989,16 @@ LESART:
      begrenzt die Rate, IV-07 die Zahl; darueber verwirft IV-07 neue
      Flows dieses Clients, andere Clients sind nicht betroffen (neu in
      v1.7, F-G029-01).
-  s) Ein Kunde laesst Namen seiner eigenen Zone aufloesen; sein
-     Namensserver sendet weitere Pakete an die Quellports des
-     Resolvers: Die Anfragen waren nicht verfolgt (OUT-05); solange
-     eine Anfrage in dns_anfragen steht (5 s), stellt PR-16 die Pakete
-     nicht verfolgt, und IW-11 nimmt sie an, danach sind sie neu und
-     fallen an IW-09. Ein Paket des Namensservers erneuert keinen
-     Eintrag; in conntrack entsteht keiner (neu in v1.7, neu gefasst in
-     v1.8, F-G030-02).
+  s) Ein Kunde laesst Namen seiner eigenen Zone aufloesen; sein Namensserver
+     kuerzt jede Antwort, der Resolver fragt ueber TCP erneut, und der
+     Namensserver sendet danach weitere Pakete an die Ports des Resolvers:
+     Die Anfragen waren nicht verfolgt, ueber UDP wie ueber TCP (OUT-05);
+     solange eine Anfrage in dns_anfragen steht (UDP 5 s, TCP 75 s nach dem
+     letzten Paket des Resolvers), stellt PR-16 die Pakete nicht verfolgt,
+     und IW-11 nimmt sie an, danach sind sie neu und fallen an IW-09. Ein
+     Paket des Namensservers erneuert keinen Eintrag; in conntrack entsteht
+     keiner (neu in v1.7, neu gefasst in v1.8, F-G030-02; TCP seit v1.9,
+     F-G031-01).
   u) Ein Angreifer sendet Pakete mit Quellport 53 an beliebige Ports
      des Servers: Ohne passende Anfrage in dns_anfragen sind sie
      verfolgt und neu und fallen an IW-09; der Resolver sieht sie nicht
@@ -982,6 +1014,15 @@ LESART:
      laufende Tunnel aus anderen Praefixen erneuern ungestoert. Faelscht
      er zugleich Absender, bis m_wan_wg voll ist, laesst IW-12 durch -
      dann bleiben die Cookies von WireGuard (neu in v1.8, DEC-FW-26).
+  w) Ein Kunde, der Absender faelschen kann, sendet 5.000 Pakete je Sekunde
+     in Initiationsform mit der Adresse eines laufenden Peers: Die Adresse
+     steht in wg_bekannt, IW-12 laesst alles durch, und WireGuard verlangt
+     unter Last Cookies, die der Faelscher nicht erhaelt; der Peer erneuert
+     ungestoert. Teilt der Kunde seine Adresse mit anderen Kunden
+     (Carrier-NAT), gilt dasselbe, sobald einer von ihnen bekannt ist.
+     Getroffen wird nur eine Quelle ohne beantwortete Initiation in den
+     letzten 300 s - die erste Verbindung von einer neuen Adresse -, solange
+     der Angriff dauert (neu in v1.9, F-G031-02).
 
 ================================================================================
 CHANGELOG

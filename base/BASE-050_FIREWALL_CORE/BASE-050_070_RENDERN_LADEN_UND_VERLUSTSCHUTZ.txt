@@ -88,8 +88,9 @@ ZWECK:
 
   Fremde Settings, deren Aenderung ein Rendern ausloest: wg_listen_port,
   wg_tunnel_mtu, seit v1.8 wieder wg_obf_s1 und wg_obf_h1 (BASE-040_020;
-  IW-12, DEC-FW-26). Kein Key dieses Moduls wirkt je Kunde oder
-  je Connection; alle sind global.
+  IW-12, DEC-FW-26), seit v1.9 wg_obf_s2 und wg_obf_h2 (OUT-08, F-G031-02).
+  Kein Key dieses Moduls wirkt je Kunde oder je Connection;
+  alle sind global.
 
   EINGABEN (nur lesend)
     a) Plattform-Registry in maschinenlesbarer Form: Name des
@@ -103,7 +104,9 @@ ZWECK:
     b) vpn_pool_config: Pool-Bereiche aller Rollen, IPv4 und IPv6
     c) Settings: vpn_fw_* (dieses Modul), wg_listen_port, wg_tunnel_mtu,
        wg_obf_s1 und wg_obf_h1 (Erkennung der Initiation in IW-12; v1.5,
-       entfallen in v1.6, F-G028-02, wieder seit v1.8, DEC-FW-26)
+       entfallen in v1.6, F-G028-02, wieder seit v1.8, DEC-FW-26),
+       wg_obf_s2 und wg_obf_h2 (Erkennung der Antwort in OUT-08; seit
+       v1.9, F-G031-02)
     d) Notzugangs-Datei /etc/wireguard/rtmgmt0.conf (nur ListenPort und
        Address)
     Zugang zur Datenbank fuer b) und c): Konto system (BASE-005_060 D-5),
@@ -117,11 +120,13 @@ ZWECK:
     Ordner /etc/retrotunnel/firewall/buendel/<Generation>/ (root:root,
     Ordner 0700, Dateien 0600):
       regelwerk.nft   Regelwerk
-      pruef.conf      was vpn-fw-check ohne Datenbank braucht:
-                      Pruefintervall, vpn_fw_seal_alert_seconds, die
-                      erlaubten Ports am WAN (500, 4500, 1701,
-                      wg_listen_port, mgmt_port) und wg_tunnel_mtu
-                      (seit v1.4, F-G026-07)
+      pruef.conf      was vpn-fw-check und vpn-fw-notbremse ohne
+                      Datenbank brauchen: Pruefintervall,
+                      vpn_fw_seal_alert_seconds, die erlaubten Ports
+                      am WAN (500, 4500, 1701, wg_listen_port,
+                      mgmt_port), wg_tunnel_mtu (seit v1.4, F-G026-07)
+                      und den Adressraum der Tunnel, IPv4 und IPv6
+                      (seit v1.9, F-G031-05)
       takt.conf       Drop-In der Timer-Unit (OnUnitActiveSec =
                       vpn_fw_check_interval_seconds)
       sysctl.conf     Kernelparameter (Abschnitt 6)
@@ -174,12 +179,13 @@ ZWECK:
            und IW-06 nennen nur die Pakete, die PR-13, PR-12, PR-09,
            PR-15 und PR-14 von der Verfolgung ausnehmen (neu in v1.5,
            BF-0168; IW-01 und IW-03 ergaenzt in v1.6)
-         - PR-16, OUT-05 und OUT-07 sind vorhanden; OUT-05 setzt
-           notrack vor der Aufnahme in dns_anfragen, PR-16 prueft
+         - PR-16, OUT-05, OUT-07 und OUT-08 sind vorhanden; PR-16, OUT-05
+           und IW-11 gelten fuer UDP und TCP (seit v1.9); OUT-05 setzt
+           notrack vor der Erneuerung in dns_anfragen, PR-16 prueft
            dns_anfragen; IW-11 nennt nur die Pakete, die PR-16 ausnimmt;
            IV-02 und IV-07 stehen vor IV-03; die Speicher m_cli_flows und
            m_cli_svc_flows haben keine Ablaufzeit (v1.7; neu gefasst in
-           v1.8, F-G030-01 bis -03)
+           v1.8, F-G030-01 bis -03, und v1.9, F-G031-01)
          - NQ-03 steht vor NQ-01 und NQ-04 vor NQ-02; ihre Zielbereiche
            der Quellports enthalten 500, 4500 (IPv4) und wg_port nicht
            (neu in v1.6, F-G028-01), und die Teilbereiche decken 1-65535
@@ -192,33 +198,44 @@ ZWECK:
            route mit Prioritaet mangle; OUT-04 ist vorhanden; keine
            Regel ausser OA-01 setzt eine Markierung (neu in v1.2,
            berichtigt in v1.3)
-         - IK-01 und IK-02 stehen vor IK-03; kein Zaehlerspeicher und
-           kein Gesamtdeckel ist zwei Klassen der WAN-Regeln gemeinsam
-           (v1.3); IK-01 (a) traegt die Grenze je Quelle und das Budget
-           erster Nachrichten der bekannten Quellen, IK-01 (b) gilt nur
-           fuer Nachrichten mit Responder-SPI ungleich 0 (v1.5); IW-01
-           und IW-07 haben je einen Gesamtdeckel, IW-06 hat keine Grenze
-           (v1.4 bis v1.6); IW-12 steht vor IW-06, begrenzt allein je
-           Quelle, hat keinen Gesamtdeckel und verwirft nur "ueber der
-           Grenze" - ein voller Speicher laesst durch (v1.8, DEC-FW-26)
+         - IK-01 und IK-02 stehen vor IK-03; kein Zaehlerspeicher und kein
+           Gesamtdeckel ist zwei Klassen der WAN-Regeln gemeinsam (v1.3);
+           IK-01 (a) traegt die Grenze je Quelle und das Budget erster
+           Nachrichten der bekannten Quellen, IK-01 (b) gilt nur fuer
+           Nachrichten mit Responder-SPI ungleich 0 (v1.5) und im
+           Ausweichweg von E-FW-17 i fuer das Keepalive (v1.8; genannt seit
+           v1.9, F-G030-06 c); IW-01 und IW-07 haben je einen Gesamtdeckel,
+           IW-06 hat keine Grenze (v1.4 bis v1.6); IW-12 steht vor IW-06,
+           nimmt die Quellen in wg_bekannt aus, begrenzt allein je Quelle,
+           hat keinen Gesamtdeckel und verwirft nur "ueber der Grenze" - ein
+           voller Speicher laesst durch (v1.8, DEC-FW-26; wg_bekannt seit
+           v1.9); IW-12 und OUT-08 vergleichen die vier Bytes an Stelle
+           wg_obf_s1 bzw. wg_obf_s2 mit wg_obf_h1 bzw. wg_obf_h2 in der
+           Byte-Reihenfolge von AmneziaWG (little endian; v1.9, F-G031-08 f)
          - der Kommentar der Tabelle traegt "VOLL" (Riegel: "RIEGEL")
          - jede Regel mit Urteil traegt ihren Zaehler; ohne Zaehler sind
            allein PR-01, PR-09, PR-12 bis PR-16, IN-01, IN-07, FD-13,
-           OUT-01, OUT-05, LN-01 und die Spruenge in Unterketten (FW-43;
-           LN-01 genannt seit v1.4, PR-12 bis PR-15 seit v1.5, PR-16 und
-           OUT-05 seit v1.7)
+           OUT-01, OUT-05, OUT-07, OUT-08, LN-01 und die Spruenge in
+           Unterketten (FW-43; LN-01 genannt seit v1.4, PR-12 bis PR-15 seit
+           v1.5, PR-16 und OUT-05 seit v1.7, OUT-07 und OUT-08 seit v1.9,
+           F-G031-04)
     R-e  Plausibilitaet der Eingaben: Pools ueberschneiden sich nicht,
          liegen im RetroTunnel-Adressraum und nicht im SERVICE_NET oder
          mgmt_net; Ports der WAN-Endpunkte sind paarweise verschieden (die
          Pruefung gegen den Resolverbereich aus v1.7 entfiel in v1.8 mit dem
-         Bereich); wg_obf_s1 liegt zwischen 0 und 150 - die Kopfpruefung von
-         IW-12 liest hoechstens die ersten 162 Byte ab dem UDP-Kopf - und
-         wg_obf_h1 zwischen 5 und 2147483647 (v1.5, entfallen in v1.6,
-         wieder seit v1.8, DEC-FW-26). Die Pruefung "Gesamtdeckel hoechstens
-         40 % von vpn_fw_conntrack_max" (v1.4) entfiel in v1.5: Die
-         Endpunkte am WAN werden nicht verfolgt, ihre Belegung haengt nicht
-         mehr von Settings ab (BASE-050_040 Abschnitt 3; BF-0168; ANF-FW-16
-         zurueckgenommen).
+         Bereich); Ausnahme seit v1.9 (F-G031-07): Liegt wg_obf_s1 oder
+         wg_obf_s2 nicht zwischen 0 und 150 - die Kopfpruefung liest
+         hoechstens die ersten 162 Byte ab dem UDP-Kopf - oder wg_obf_h1
+         oder wg_obf_h2 nicht zwischen 5 und 2147483647, entsteht der
+         Kandidat ohne IW-12 und OUT-08 - WireGuard ist dann wie in v1.7
+         ohne Grenze in der Firewall -, und der Renderer meldet
+         FW_WG_ERKENNUNG_AUS (WARNUNG); der Katalog erlaubt fuer S1 und S2
+         mehr (BASE-040_020), ANF-FW-15 verlangt den engeren Bereich (v1.8
+         verweigerte das Rendern; S1 und H1 seit v1.8, S2 und H2 seit v1.9).
+         Die Pruefung "Gesamtdeckel hoechstens 40 % von
+         vpn_fw_conntrack_max" (v1.4) entfiel in v1.5: Die Endpunkte am WAN
+         werden nicht verfolgt, ihre Belegung haengt nicht mehr von Settings
+         ab (BASE-050_040 Abschnitt 3; BF-0168; ANF-FW-16 zurueckgenommen).
     Scheitert eine Pflicht, entsteht KEIN Kandidat.
 
   AUSLOESER (neu gefasst in v1.2): Das Rendern loest der Betreiber aus -
@@ -642,16 +659,17 @@ ZWECK:
 4) VERLUST- UND DRIFTERKENNUNG (vpn-fw-check)
 ================================================================================
 
-  TAKT: vpn-fw-check.timer, alle vpn_fw_check_interval_seconds
-    (INT 5..60, Vorschlag 10; wirksam mit der Aktivierung als Drop-In
-    der Timer-Unit, Abschnitt 1). Laeuft ohne Datenbank; seine Werte
-    liest er aus active/pruef.conf. Zeitgrenze eines Laufs 60 s, nicht
-    das Pruefintervall (neu in v1.3, F-G025-09 c): Ein Lauf mit
-    Reaktion braucht Lock und Sperre (je bis 2 s) und das Laden; dauert
-    er laenger als das Intervall, beginnt der naechste danach. Nur die
-    unten genannten Reaktionen veraendern den Kernel, jeweils ueber
-    vpn-fw-load mit erneuter Pruefung des Anlasses - unter dem Lock, wo
-    die Operation ihn nimmt (Abschnitt 3).
+  TAKT: vpn-fw-check.timer, alle vpn_fw_check_interval_seconds (INT 5..60,
+    Vorschlag 10; wirksam mit der Aktivierung als Drop-In der Timer-Unit,
+    Abschnitt 1). Laeuft ohne Datenbank; seine Werte liest er aus
+    active/pruef.conf. Zeitgrenze eines Laufs 60 s, nicht das Pruefintervall
+    (neu in v1.3, F-G025-09 c): Ein Lauf mit Reaktion braucht Lock und
+    Sperre (je bis 2 s) und das Laden; dauert er laenger als das Intervall,
+    beginnt der naechste danach. Nur die unten genannten Reaktionen
+    veraendern das Regelwerk, jeweils ueber vpn-fw-load mit erneuter
+    Pruefung des Anlasses - unter dem Lock, wo die Operation ihn nimmt
+    (Abschnitt 3); Eintraege in conntrack loescht vpn-fw-check nie, das tut
+    die Notbremse in einem eigenen Lauf (unten; seit v1.9, F-G031-05).
 
   PRUEFUNG                       BEFUND                  REAKTION
   ------------------------------ ----------------------- ---------------------
@@ -703,16 +721,9 @@ ZWECK:
   als die erlaubten Endpunkte?
   conntrack-Fuellstand           CT_FUELLSTAND           Meldung ab 80 %
   Fuellstand der Zaehler-        FW_SPEICHER_FUELLSTAND  Meldung ab 80 % (v1.3,
-  speicher, ipsec_bekannt und    (WARNUNG)               F-G025-05)
-  dns_anfragen (v1.8)
-  conntrack mindestens zur       FW_CONNTRACK_NOTBREMSE  TCP-Eintraege der
-  Haelfte belegt (neu in v1.8,   (WARNUNG)               Kunden in CLOSE und
-  F-G030-01)?                                            TIME_WAIT loeschen
-                                                         (hoechstens 20 s je
-                                                         Lauf); Meldung mit
-                                                         ihrer Zahl und den
-                                                         Tunneladressen mit
-                                                         den meisten
+  speicher, ipsec_bekannt,       (WARNUNG)               F-G025-05)
+  dns_anfragen (v1.8) und
+  wg_bekannt (v1.9)
   Nutzung des Notzugangs: erster MGMT_ZUGANG_GENUTZT     Meldung
   Handshake eines Peers nach
   mindestens 10 min ohne
@@ -766,18 +777,26 @@ ZWECK:
     ohne festen Bereich). Geprueft werden IPv4 und IPv6. Der Abgleich ist
     die Kontrolle der ersten Schicht (Bindung, GF-5); die Firewall haelt
     einen falsch gebundenen Dienst unabhaengig davon vom WAN fern (IW-09).
-  NOTBREMSE FUER GESCHLOSSENE TCP-EINTRAEGE (neu in v1.8, F-G030-01): Ist
-  conntrack mindestens zur Haelfte belegt (conntrack_anzahl ab
-  vpn_fw_conntrack_max / 2), loescht vpn-fw-check in jedem Lauf die
-  TCP-Eintraege in den Zustaenden CLOSE und TIME_WAIT, deren Quelle im
-  RetroTunnel-Adressraum liegt (hoechstens 20 s je Lauf), und meldet
+  NOTBREMSE FUER GESCHLOSSENE TCP-EINTRAEGE (neu in v1.8, F-G030-01; eigener
+  Lauf seit v1.9, F-G031-05; die Zeile in der Tabelle oben entfiel):
+  vpn-fw-notbremse.timer startet alle 5 s (fest) vpn-fw-notbremse.service.
+  Er liest die Belegung von conntrack aus dem Kernel (nf_conntrack_count
+  gegen nf_conntrack_max); ist die Tabelle mindestens zur Haelfte belegt,
+  loescht er die TCP-Eintraege in den Zustaenden CLOSE und TIME_WAIT, deren
+  Quelle im Adressraum der Tunnel liegt (aus active/pruef.conf), hoechstens
+  4 s je Lauf - was bleibt, loescht der naechste. Er meldet
   FW_CONNTRACK_NOTBREMSE mit ihrer Zahl und den Tunneladressen mit den
-  meisten (fuer MOD-005, ANF-FW-07). Grund: Das Zaehlen gleichzeitiger Flows
+  meisten allein ins Journal (Meldeweg ANF-FW-08; fuer MOD-005, ANF-FW-07),
+  nie in status.json oder check.json (FW-45). Er braucht weder Datenbank
+  noch Lock noch Regelwerk, aendert das Regelwerk nicht und verzoegert
+  vpn-fw-check nicht (FW-11). Grund: Das Zaehlen gleichzeitiger Flows
   (FL-01, IV-07) laesst diese Zustaende aus, und ein Client frischt sie mit
   eigenen Paketen auf (RST in CLOSE, ACK in TIME_WAIT; Annahme E-FW-17 m).
   Geschlossene Verbindungen brauchen ihre Eintraege nicht: Ein spaetes Paket
   ohne Eintrag ist ungueltig und wird verworfen (FD-01, IN-03). Laufende
-  Verbindungen beruehrt die Notbremse nicht.
+  Verbindungen beruehrt die Notbremse nicht. Fluesse des Servers, die ein
+  Kunde ausloest, haben keine Eintraege (DEC-FW-25, seit v1.9 auch ueber
+  TCP); die Notbremse braucht sie nicht.
 
   ABGRENZUNG
     vpn-fw-check vergleicht STRUKTUR und Zulaessigkeit. Ob der INHALT der
@@ -875,9 +894,10 @@ ZWECK:
     (c_out_dns_bereich nur in v1.7); seit v1.8 c_in_wg_rate (IW-12; schon
     v1.2 bis v1.5 unter demselben Namen).
     Ohne Zaehler sind allein PR-01, PR-09, PR-12 bis PR-16, IN-01,
-    IN-07, FD-13, OUT-01, OUT-05, OUT-07, LN-01 und die Spruenge in
-    Unterketten (FW-43; LN-01 genannt seit v1.4, F-G026-10 b; PR-12 bis
-    PR-15 seit v1.5, PR-16 und OUT-05 seit v1.7, OUT-07 seit v1.8).
+    IN-07, FD-13, OUT-01, OUT-05, OUT-07, OUT-08, LN-01 und die Spruenge
+    in Unterketten (FW-43; LN-01 genannt seit v1.4, F-G026-10 b; PR-12
+    bis PR-15 seit v1.5, PR-16 und OUT-05 seit v1.7, OUT-07 seit v1.8,
+    OUT-08 seit v1.9).
     Die Namen stehen an den Regeln (BASE-050_020).
     Aus den Zaehlern muss fuer jeden nicht funktionierenden Verkehr
     ableitbar sein, an welcher Stufe und in welcher Zone er scheitert
@@ -958,7 +978,7 @@ ZWECK:
       (vor nftables.service; neu in v1.3, F-G025-11)
     - lo-service-ips: Dienstadressen auf lo, Rueckfallrouten
     - nftables.service -> vpn-fw-load boot -> Zustand VERSIEGELT
-    - vpn-fw-check.timer aktiv
+    - vpn-fw-check.timer und vpn-fw-notbremse.timer aktiv (seit v1.9)
   PHASE 1  NETZ
     - network-online
     - wg-quick@rtmgmt0 (Notzugang; nur ordnend nach nftables.service;
@@ -1006,6 +1026,10 @@ ZWECK:
                           50-takt.conf, Abschnitt 1); Persistent
     vpn-fw-check.service  Type=oneshot; After=nftables.service;
                           TimeoutStartSec=60 (v1.3)
+    vpn-fw-notbremse      .timer OnBootSec kurz, danach alle 5 s (fest;
+                          v1.9, F-G031-05); .service Type=oneshot, ohne
+                          Datenbank, TimeoutStartSec=10, Loeschen
+                          hoechstens 4 s (ANF-FW-13 g)
     vpn-fw-render-check   .service oneshot mit Datenbank (Konto system),
                           .timer alle 300 s; Start PLATTFORM (v1.3;
                           ANF-FW-13 d)

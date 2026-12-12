@@ -55,6 +55,10 @@ ZWECK:
                                          Verlust und Drift, schreibt Status
   nftables.service    systemd (Bestand)  laedt frueh; Drop-In ruft vpn-fw-load
   vpn-fw-check.timer  systemd            kurzer Takt fuer vpn-fw-check
+  vpn-fw-notbremse    systemd (Timer     loescht ab halber Belegung von
+                      und Werkzeug)      conntrack geschlossene
+                                         TCP-Eintraege der Kunden (alle
+                                         5 s; seit v1.9)
   Notzugang           Interface rtmgmt0  datenbankunabhaengiger Zugang zu
                                          SERVICE_SSH (BASE-050_040 Abschn. 6)
   Dynamische Sets     Kernel-Zustand     connect_pending, restricted,
@@ -279,9 +283,10 @@ DEC-FW-15  RATENBEGRENZUNG: MODELL UND GRENZEN
     (d) Logzeilen und Abweisungen: je Kennzeichen begrenzt.
   Form: An offenen Schluesselraeumen (WAN) "durchlassen solange unter
     Grenze, sonst verwerfen" - ein voller Zaehlerspeicher fuehrt zum
-    Verwerfen (Annahme E-FW-17 a). An geschlossenen Schluesselraeumen
-    (Tunneladressen) sind die Zaehlerspeicher groesser als der
-    Adressraum.
+    Verwerfen (Annahme E-FW-17 a) - ausser in IW-12, wo er durchlaesst
+    (DEC-FW-26; genannt seit v1.9, F-G031-08 e). An geschlossenen
+    Schluesselraeumen (Tunneladressen) sind die Zaehlerspeicher groesser als
+    der Adressraum.
   Nicht-Ziel: Bandbreitenbegrenzung (MOD-003), Sperrentscheidungen aus
     Auffaelligkeiten (MOD-005).
 
@@ -522,7 +527,8 @@ DEC-FW-24  TUNNEL-ENDPUNKTE AM WAN OHNE VERBINDUNGSVERFOLGUNG
     NQ-04); Annahmen E-FW-17 d, e, h und i.
 
 DEC-FW-25  ANFRAGEN DES RESOLVERS AM WAN OHNE VERBINDUNGSVERFOLGUNG
-           (neu in v1.7; F-G029-01; neu gefasst in v1.8, F-G030-02)
+           (neu in v1.7; F-G029-01; neu gefasst in v1.8, F-G030-02; TCP
+           seit v1.9, F-G031-01)
   Ausgangslage: Der Resolver (Unbound, SERVICE_RESOLVER) fragt fuer die
     Kunden Namensserver im Internet, von der WAN-Adresse aus. Diese Fluesse
     waren verfolgt (output, Default accept). Ein Kunde, der Namen seiner
@@ -530,45 +536,59 @@ DEC-FW-25  ANFRAGEN DES RESOLVERS AM WAN OHNE VERBINDUNGSVERFOLGUNG
     Quellports, antwortet und haelt jeden Eintrag mit weiteren Paketen am
     Leben (Annahme E-FW-17 g). Die Zahl bestimmt der Kunde mit der Zahl
     seiner Anfragen: conntrack liefe voll wie bei BF-0168, nur dass der
-    Server die Fluesse begann.
+    Server die Fluesse begann. Ueber TCP gilt dasselbe: Kuerzt der
+    Namensserver seine Antworten, fragt der Resolver ueber TCP erneut, und
+    der Eintrag einer geschlossenen Verbindung lebt in FIN_WAIT, TIME_WAIT
+    oder CLOSE weiter, solange die Gegenstelle Pakete schickt - sie kennt
+    die Folgenummern (F-G031-01).
   Alternativen: (a) eine Obergrenze fuer Fluesse des Servers ("ct count") -
     ein Kunde mit eigenem Namensserver fuellte sie, dann scheiterten neue
-    Anfragen aller Kunden; (b) kuerzere Zeitgrenzen - die Auffrischung
-    bliebe; (c) Weiterleitung an feste Upstreams ueber TLS - eine
-    Entscheidung von BASE-060, mit dieser Regelung vertraeglich; (d) die
-    Anfragen aus einem festen Portbereich stellen und jedes Paket mit
-    Quellport 53 an diesen Bereich ohne Verfolgung annehmen (v1.7) - es nahm
-    auch unaufgeforderte Pakete ohne Grenze an und band den Resolver an
-    16.384 Ports (F-G030-02); (e) die Anfragen nicht verfolgen und jede in
-    eine Menge der juengsten Anfragen eintragen, die allein ausgehende
-    Anfragen fuellen.
-  Entscheidung: (e), seit v1.8. OUT-05 stellt jede Anfrage des Resolvers
-    (Benutzer unbound, UDP Zielport 53) nicht verfolgt und traegt danach
-    Ziel und Quellport fuer 5 s in dns_anfragen_v4/_v6 ein (hoechstens je
-    524.288). PR-16 stellt ein Paket mit Quellport 53 nur dann nicht
-    verfolgt, wenn Quelle und Zielport dort stehen; IW-11 nimmt es an. Alles
-    andere mit Quellport 53 ist verfolgt, neu und faellt an IW-09. Anfragen
-    ueber TCP bleiben verfolgt; ihre Zahl begrenzt der Resolver (ANF-FW-05).
+    Anfragen aller Kunden, und geschlossene TCP-Eintraege zaehlt sie nicht;
+    (b) kuerzere Zeitgrenzen - die Auffrischung bliebe; (c) Weiterleitung an
+    feste Upstreams ueber TLS - eine Entscheidung von BASE-060, mit dieser
+    Regelung vertraeglich; (d) die Anfragen aus einem festen Portbereich
+    stellen und jedes Paket mit Quellport 53 an diesen Bereich ohne
+    Verfolgung annehmen (v1.7) - es nahm auch unaufgeforderte Pakete ohne
+    Grenze an und band den Resolver an 16.384 Ports (F-G030-02); (e) die
+    Anfragen nicht verfolgen und jede in eine Menge der juengsten Anfragen
+    eintragen, die allein ausgehende Pakete des Resolvers erneuern; (f) den
+    Rueckfall auf TCP abschalten - grosse Antworten (DNSSEC) scheiterten.
+  Entscheidung: (e), seit v1.8 fuer UDP, seit v1.9 auch fuer TCP. OUT-05
+    stellt jede Anfrage des Resolvers (Benutzer unbound, UDP oder TCP
+    Zielport 53) nicht verfolgt und erneuert danach Ziel, Protokoll und
+    Quellport in dns_anfragen_v4/_v6 (hoechstens je 524.288): fuer UDP mit
+    jeder Anfrage fuer 5 s, fuer TCP mit jedem Paket der Verbindung fuer 75
+    s - laenger, als der Resolver eine ruhende Verbindung haelt (ANF-FW-05
+    g). PR-16 stellt ein Paket mit Quellport 53 nur dann nicht verfolgt,
+    wenn Quelle, Protokoll und Zielport dort stehen; IW-11 nimmt es an.
+    Alles andere mit Quellport 53 ist verfolgt, neu und faellt an IW-09.
   Begruendung: Ohne Verfolgung gibt es keinen Eintrag, den eine Gegenstelle
     erneuern koennte, und den Eintrag in dns_anfragen setzt und erneuert nur
-    eine eigene Anfrage. Der Resolver sieht nur Antworten auf seine
+    ein Paket des Resolvers. Der Resolver sieht nur Antworten auf seine
     juengsten Anfragen - wie mit conntrack, aber ohne einen Eintrag, den ein
-    Namensserver am Leben haelt. Die Quellports waehlt er frei (volle
-    Zufaelligkeit gegen gefaelschte Antworten). Clients senden nie an Port
-    53 im Internet (NP-01, NP-02); eine Antwort an einen Client verwechselt
-    PR-16 deshalb nicht.
+    Namensserver am Leben haelt; Pakete zu geschlossenen Verbindungen
+    beantwortet der Kernel des Servers selbst (RST), ohne Eintrag. Die
+    Quellports waehlt er frei (volle Zufaelligkeit gegen gefaelschte
+    Antworten). Clients senden nie an Port 53 im Internet (NP-01, NP-02);
+    eine Antwort an einen Client verwechselt PR-16 deshalb nicht.
   Grenzen: Ist dns_anfragen voll, bleibt eine Anfrage unverfolgt, aber ohne
     Eintrag; ihre Antwort faellt an IW-09, und der Resolver wiederholt sie.
     Die Menge fasst mehr Anfragen, als der Resolver beantworten kann (rund
-    100.000 je Sekunde bei 5 s; Annahme E-FW-17 l); ihr Fuellstand wird ab
-    80 % gemeldet.
+    100.000 je Sekunde bei 5 s; seine Verbindungen ueber TCP begrenzt er
+    selbst; Annahme E-FW-17 l); ihr Fuellstand wird ab 80 % gemeldet.
+    Solange eine Anfrage offen ist, erreicht jedes Paket des befragten
+    Namensservers mit passendem Port den Resolver ohne Grenze (IW-11 ohne
+    Gesamtdeckel); ein Kunde haelt so mit einer Anfrage alle 4 s ein Fenster
+    offen. Das belegt keinen Eintrag in conntrack, nur Bandbreite und den
+    Resolver, wie jede Antwort (genannt seit v1.9, F-G031-08 b).
   Folge: PR-16, OUT-05, IW-11, dns_anfragen_v4/_v6; R-d; Listener-Abgleich
     mit den Sockets des Resolvers; FW-13, FW-51, FW-58; Annahme E-FW-17 l;
     Anforderung ANF-FW-05 g und h. OUT-06, der feste Bereich 16384 bis
     32767, seine Pruefung in R-e und ANF-FW-17 b aus v1.7 entfallen.
 
-DEC-FW-26  INITIATIONEN VON WIREGUARD JE QUELLE BEGRENZT, DURCHLASS BEI
-           VOLLEM SPEICHER (neu in v1.8; BM-0046)
+DEC-FW-26  INITIATIONEN VON WIREGUARD JE QUELLE BEGRENZT, BEKANNTE
+           QUELLEN AUSGENOMMEN, DURCHLASS BEI VOLLEM SPEICHER (neu in
+           v1.8; BM-0046; neu gefasst in v1.9, F-G031-02)
   Ausgangslage: Seit v1.6 hat wg_port keine Grenze in der Firewall
     (F-G028-02): Eine Grenze, die eine Flut saettigt, traf die Erneuerung
     laufender Tunnel. WireGuard schuetzt sich selbst - unter Last mit
@@ -578,36 +598,61 @@ DEC-FW-26  INITIATIONEN VON WIREGUARD JE QUELLE BEGRENZT, DURCHLASS BEI
     Rechenleistung von awg0 mit einem Strom weit unter einer vollen
     Leitung; vor dem Zustand unter Last verarbeitet WireGuard jede
     Initiation mit gueltigem MAC1 ganz (F-G029-03; OP-FW-03).
-  Alternativen: (a) wie v1.7, keine Grenze - der billigste Angriff
-    bleibt; (b) Grenze je Quelle mit Gesamtdeckel und Verwerfen bei
-    vollem Speicher (v1.5) - eine Flut gefaelschter Quellen saettigt sie
-    und trifft laufende Tunnel; (c) eine Spur bekannter Endpunkte aus dem
-    Antwortpfad - eigene Mengen und Kopferkennung in beiden Richtungen;
-    (d) eine Grenze je Quelle - IPv4-Adresse, IPv6-Praefix /48 - allein
-    fuer Initiationen, ohne Gesamtdeckel; ein voller Speicher laesst
-    durch.
-  Entscheidung: (d) (IW-12): 50 Initiationen je Sekunde, Spitze 200, je
-    Quelle (fest); Speicher m_wan_wg_v4/_v6 mit je 262.144 Schluesseln
-    und 10 s Ablauf. Die Initiation erkennt IW-12 am Kopf: Nutzlast
-    wg_obf_s1 + 148 Byte, an Stelle wg_obf_s1 die Kennung wg_obf_h1
-    (AmneziaWG Stand 1.0, BASE-040_020 Abschnitt 4; S2 = S1 + 56 ist dort
-    ausgeschlossen, die Antwort hat eine andere Laenge).
-  Begruendung: Kein legitimes Praefix kommt in die Naehe der Grenze:
-    5.000 Peers erneuern zusammen rund 42 Handshakes je Sekunde, und
-    1.000 Peers hinter einer Adresse (Carrier-NAT) verbinden nach einem
-    Neustart in rund 20 s. Eine Flut gefaelschter Quellen trifft keine
-    Grenze, die laufende Tunnel brauchen: Laeuft der Speicher voll,
-    laesst IW-12 durch, und gegen gefaelschte Quellen verlangt WireGuard
-    Cookies. Den Angreifer mit einem eigenen IPv6-Block begrenzt IW-12
-    auf 50 Initiationen je Sekunde.
-  Grenzen: Ein Angreifer mit sehr vielen echten Praefixen bzw. Adressen
-    - oder einer, der zugleich Absender faelscht, bis der Speicher voll
-    ist (bei 262.144 Schluesseln und 10 s Ablauf rund 26.000 Pakete je
-    Sekunde) - bindet die Rechenleistung weiter; dagegen hilft der
-    Schutz beim Anbieter. Getragen im Auftrag des Betreibers (BM-0046).
-  Folge: m_wan_wg_v4/_v6, IW-12, c_in_wg_rate; wg_obf_s1 und wg_obf_h1
-    sind wieder Eingaben des Renderers (R-e; ANF-FW-15); FW-16; Annahmen
-    E-FW-17 a und e; T-FW-98.
+  Alternativen: (a) wie v1.7, keine Grenze - der billigste Angriff bleibt;
+    (b) Grenze je Quelle mit Gesamtdeckel und Verwerfen bei vollem Speicher
+    (v1.5) - eine Flut gefaelschter Quellen saettigt sie und trifft laufende
+    Tunnel; (c) eine Spur bekannter Endpunkte aus dem Antwortpfad allein;
+    (d) eine Grenze je Quelle - IPv4-Adresse, IPv6-Praefix /48 - allein fuer
+    Initiationen, ohne Gesamtdeckel; ein voller Speicher laesst durch
+    (v1.8); sie zaehlt aber unbeglaubigte Pakete: Wer die Adresse eines
+    laufenden Peers faelscht oder sie mit ihm teilt, erschoepft dessen
+    Budget, auch fuer die Erneuerung laufender Tunnel (F-G031-02); (e) wie
+    (d), aber ohne die Quellen, denen awg0 zuletzt eine Initiation
+    beantwortet hat (die Spur aus (c)).
+  Entscheidung: (e), seit v1.9 (IW-12, OUT-08): 50 Initiationen je Sekunde,
+    Spitze 200, je Quelle (fest); Speicher m_wan_wg_v4/_v6 mit je 262.144
+    Schluesseln und 10 s Ablauf. Die Initiation erkennt IW-12 am Kopf:
+    Nutzlast wg_obf_s1 + 148 Byte, an Stelle wg_obf_s1 die Kennung wg_obf_h1
+    (AmneziaWG Stand 1.0, BASE-040_020 Abschnitt 4). Ausgenommen sind die
+    Quellen in wg_bekannt_v4/_v6 (IPv4-Adresse bzw. IPv6-/64, je 65.536,
+    Frist 300 s): OUT-08 traegt das Ziel jeder Antwort von awg0 auf eine
+    Initiation ein, erkannt an der Nutzlast wg_obf_s2 + 92 Byte und der
+    Kennung wg_obf_h2 an Stelle wg_obf_s2 (S2 = S1 + 56 ist dort
+    ausgeschlossen: Antwort und Initiation haben verschiedene Laengen). Die
+    vier Bytes einer Kennung vergleicht das Regelwerk in der
+    Byte-Reihenfolge von AmneziaWG (little endian).
+  Begruendung: Kein legitimes Praefix kommt in die Naehe der Grenze: 5.000
+    Peers erneuern zusammen rund 42 Handshakes je Sekunde, und 1.000 Peers
+    hinter einer Adresse (Carrier-NAT) verbinden nach einem Neustart in rund
+    20 s. Eine Antwort gibt awg0 nur auf eine gueltige Initiation eines
+    bekannten Peers; ein Dritter bringt keine Quelle in wg_bekannt. Wer die
+    Adresse eines laufenden Peers faelscht oder sie mit ihm teilt, trifft
+    dessen Initiationen nicht: Die Quelle ist bekannt, IW-12 laesst durch,
+    und gegen gefaelschte Quellen verlangt WireGuard Cookies. Eine Flut
+    gefaelschter Quellen trifft keine Grenze, die laufende Tunnel brauchen:
+    Laeuft der Speicher voll, laesst IW-12 durch. Den Angreifer mit einem
+    eigenen IPv6-Block begrenzt IW-12 auf 50 Initiationen je Sekunde; eine
+    Antwort erhaelt er nur mit dem Schluessel eines Peers.
+  Grenzen: (1) Eine Quelle ohne beantwortete Initiation in den letzten 300 s
+    - die erste Verbindung von einer neuen Adresse oder nach einer Pause -
+    verzoegert, wer ihre Adresse kennt und faelscht oder im selben /48
+    flutet, solange er flutet. (2) Ein Kunde bringt Adressen seines Blocks
+    mit echten Handshakes seines Peers in wg_bekannt (hoechstens 50 neue je
+    Sekunde und /48) und flutet von dort wie in v1.7; sein Schluessel nennt
+    ihn: MOD-005 erkennt einen Peer an vielen Adressen und laesst ihn ueber
+    BASE-040 sperren (ANF-FW-07 d), der Fuellstand von wg_bekannt wird ab 80
+    % gemeldet, und nach der Sperre laufen seine Eintraege in 300 s ab. (3)
+    Ein Angreifer mit sehr vielen echten Praefixen bzw. Adressen - oder
+    einer, der zugleich Absender faelscht, bis der Speicher voll ist (bei
+    262.144 Schluesseln und 10 s Ablauf rund 26.000 Pakete je Sekunde) -
+    bindet die Rechenleistung weiter; dagegen hilft der Schutz beim
+    Anbieter. Getragen im Auftrag des Betreibers (BM-0046; mit v1.9
+    berichtet).
+  Folge: m_wan_wg_v4/_v6, wg_bekannt_v4/_v6, IW-12, OUT-08, c_in_wg_rate;
+    wg_obf_s1, wg_obf_h1, wg_obf_s2 und wg_obf_h2 sind Eingaben des
+    Renderers - liegen sie ausserhalb der Bereiche aus R-e, entfallen IW-12
+    und OUT-08 mit Meldung (Stand v1.7); ANF-FW-15; FW-16; Annahmen E-FW-17
+    a, e und n; T-FW-98.
 
 ================================================================================
 4) BEWERTUNG GEGEN DEN VORGAENGER (XPN) UND DEN BESTAND
@@ -657,9 +702,11 @@ DEC-FW-26  INITIATIONEN VON WIREGUARD JE QUELLE BEGRENZT, DURCHLASS BEI
     kannten das Aufrechterhalten beantworteter Fluesse nicht
   - Obergrenze der Eintraege, die Kunden ausloesen: gleichzeitige Flows
     je Tunneladresse auch zum SERVICE_NET (IV-07) und Anfragen des
-    Resolvers am WAN ohne Verbindungsverfolgung (DEC-FW-25; seit v1.7)
+    Resolvers am WAN ohne Verbindungsverfolgung (DEC-FW-25; UDP seit
+    v1.7, TCP seit v1.9)
   - Grenze je Quelle fuer Initiationen von WireGuard mit Durchlass bei
-    vollem Speicher und ohne Gesamtdeckel (DEC-FW-26; seit v1.8)
+    vollem Speicher und ohne Gesamtdeckel (DEC-FW-26; seit v1.8), ohne
+    die Quellen mit beantworteter Initiation (seit v1.9)
 
 ================================================================================
 5) GESCHLOSSENE OFFENE PUNKTE

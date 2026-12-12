@@ -37,16 +37,18 @@ ZWECK:
     MLD (link-lokal)
     DHCPv4-Antworten      UDP 67 -> 68 (begrenzt,     IPv4      DHCP-Client
                           IN-02 c; neu in v1.3)                 des Servers
-    DNS-Antworten an den  UDP 53 -> Quellport einer   IPv4+IPv6 Unbound
-    Resolver              juengsten Anfrage (nicht              (Resolver)
-                          verfolgt, IW-11; neu in v1.7,
-                          an die Anfrage gebunden seit
-                          v1.8, DEC-FW-25)
+    DNS-Antworten an den  UDP und TCP 53 -> Port      IPv4+IPv6 Unbound
+    Resolver              einer juengsten Anfrage               (Resolver)
+                          (nicht verfolgt, IW-11; neu in
+                          v1.7, an die Anfrage gebunden
+                          seit v1.8, TCP seit v1.9,
+                          DEC-FW-25)
 
   NICHT ERREICHBAR AM WAN (Auswahl; es gilt: alles nicht Genannte)
     DNS 53, AdGuard-Oberflaeche 2000, Unbound 5353, Web 80/443, NTP 123,
     SSH 27812 (und 22), phpMyAdmin, RADIUS 1812/1813, MariaDB 3306,
-    UDP 1701 ohne IPsec-Kontext, jedes TCP.
+    UDP 1701 ohne IPsec-Kontext, jedes TCP ausser den Antworten an den
+    Resolver (seit v1.9).
 
   FESTLEGUNGEN
   W-1  L2TP/IPsec wird am WAN nur ueber IPv4 angenommen (IW-02..IW-05
@@ -56,11 +58,11 @@ ZWECK:
        IPv4-Adresse aufloesen (ANF-FW-02).
   W-2  Kein Dienst bindet an die WAN-Adresse ausser den Tunnel-Endpunkten
        (Exposure-by-Binding, BASE-005_030) und den Sockets, aus denen der
-       Resolver fragt (seit v1.7, DEC-FW-25; vom WAN erreicht sie allein
-       die Antwort auf ihre juengste Anfrage, PR-16). Die Firewall ist die
-       zweite,
-       unabhaengige Schicht: Auch ein versehentlich an 0.0.0.0 gebundener
-       Dienst ist am WAN nicht erreichbar (IW-09).
+       Resolver fragt (seit v1.7, DEC-FW-25; vom WAN erreicht sie allein die
+       Antwort auf ihre juengste Anfrage, ueber UDP und seit v1.9 ueber TCP,
+       PR-16). Die Firewall ist die zweite, unabhaengige Schicht: Auch ein
+       versehentlich an 0.0.0.0 gebundener Dienst ist am WAN nicht
+       erreichbar (IW-09).
   W-3  accel-ppp bindet zwingend an 0.0.0.0:1701 (LT-03). Der Schutz gegen
        unverschluesseltes L2TP liegt deshalb ALLEIN in IW-04/IW-05; diese
        Regeln duerfen nie entfallen und nie umgeordnet werden.
@@ -132,10 +134,11 @@ ZWECK:
     (IW-07) und seit v1.8 die Initiationen von WireGuard (IW-12). Jede
     Klasse hat ihren eigenen Speicher je Quelle (m_wan_ping_v4/_v6,
     m_ike_bek_erst_v4 und m_ike_bek_v4, m_ike_v4, m_wan_mgmt_v4/_v6,
-    m_wan_wg_v4/_v6; Ablauf 60 s ohne Paket, fuer m_wan_wg 10 s; Groessen
-    fuer IKE Abschnitt 3a, fuer m_wan_wg je 262.144, sonst je 65.536
-    Schluessel). Eine Flut an einem Port verbraucht so nur Speicher und
-    Deckel ihrer Klasse.
+    m_wan_wg_v4/_v6; Ablauf 60 s ohne Paket, fuer m_wan_wg 10 s - jedes
+    Paket setzt die Frist neu (Annahme E-FW-17 a); Groessen fuer IKE
+    Abschnitt 3a, fuer m_wan_wg je 262.144, sonst je 65.536 Schluessel).
+    Eine Flut an einem Port verbraucht so nur Speicher und Deckel ihrer
+    Klasse.
   - Je Quelladresse: IW-07 laesst neue Flows nur durch, solange die Quelle
     unter ihrer Grenze liegt (Settings vpn_fw_wan_new_rate_per_sec und
     _burst; vpn_fw_wan_new_global_* liest der Renderer seit v1.6 nicht mehr,
@@ -176,7 +179,7 @@ ZWECK:
                           kann rtmgmt0 nur dem, der seinen Schluessel
                           kennt - dem Betreiber
       IN-02 (c) (DHCP)    10 x 30 + 5 = 305; der Server antwortet nicht
-      zusammen            945 Eintraege (unter 0,2 % von 524.288)
+      zusammen            945 Eintraege (unter 0,1 % von 1.048.576)
     Diese Belegung haengt nicht von Settings ab; die Regel "hoechstens 40 %"
     (R-e, ANF-FW-16; v1.4) entfaellt. Das gilt fuer Fluesse, die vom WAN
     beginnen (eingegrenzt in v1.7, F-G029-01). Eintraege, die Kunden
@@ -184,46 +187,56 @@ ZWECK:
     (zum SERVICE_NET; seit v1.7) - ohne IV-07 hielte ein Client je Dienst so
     viele am Leben, wie sein Quellportraum hergibt. Die Summe ueber alle
     Kunden ist eine Ueberbuchung (BASE-050_060 Abschnitt 5; entschieden,
-    BM-0046). Die Anfragen des Resolvers sind nicht verfolgt (DEC-FW-25):
-    Ein Namensserver, den ein Kunde waehlt, kann keinen Eintrag am Leben
-    halten. TCP-Eintraege der Kunden in CLOSE und TIME_WAIT zaehlen FL-01
-    und IV-07 nicht; sie loescht vpn-fw-check ab halber Belegung (Notbremse,
-    BASE-050_070 Abschnitt 4), und Verkehr auf lo wird nicht verfolgt (seit
+    BM-0046). Die Anfragen des Resolvers sind nicht verfolgt, ueber UDP und
+    seit v1.9 ueber TCP (DEC-FW-25; F-G031-01): Ein Namensserver, den ein
+    Kunde waehlt, kann keinen Eintrag am Leben halten. TCP-Eintraege der
+    Kunden in CLOSE und TIME_WAIT zaehlen FL-01 und IV-07 nicht; sie loescht
+    ab halber Belegung alle 5 s die Notbremse (BASE-050_070 Abschnitt 4;
+    eigener Lauf seit v1.9), und Verkehr auf lo wird nicht verfolgt (seit
     v1.8, F-G030-01, -03).
   - ESP und ESP in UDP werden nicht verfolgt (PR-09, PR-12) und nicht
     ratenbegrenzt; Pakete mit unbekannter SPI verwirft der Kernel.
 
   GRENZEN (ehrlich benannt; neu gefasst in v1.5, F-G027-01)
   - Bei einer Flut mit gefaelschten Quellen konkurrieren echte neue
-    Verbindungsversuche DERSELBEN Klasse mit der Flut um Speicher und
-    Budget bzw. Deckel. Laufende Tunnel laufen weiter; NEUE Verbindungen
-    dieser Klasse koennen in dieser Zeit scheitern. Fuer L2TP/IPsec gilt
-    seit v1.3 gegen JEDE Flutform an UDP 500 und 4500 (v1.2: nur gegen
-    Fluten erster Main-Mode-Nachrichten, F-G025-01): Kunden, die sich in
-    den letzten 7 Tagen von derselben Adresse verbunden haben, verbinden
-    weiter - sie teilen mit unbekannten Quellen weder Budget noch
-    Speicher (Abschnitt 3a). Waehrend der Flut scheitern nur Kunden mit
-    neuer oder geaenderter Adresse. Eine Flut gefaelschter Quellen auf den
-    WireGuard-Port saettigt nichts, was laufende Tunnel brauchen: IW-12
-    begrenzt nur je Quelle und laesst bei vollem Speicher durch, und
-    WireGuard verlangt Cookies, die gefaelschte Quellen nicht erhalten -
-    laufende wie neue Tunnel echter Peers verbinden (seit v1.6, F-G028-02;
-    Annahme E-FW-17 e). Echte Adressen erhalten Cookies; ihre Handshakes
-    begrenzt WireGuard unter Last je Adresse (IPv6 je /64), und vor dem
-    Zustand "unter Last" verarbeitet es jede Initiation mit gueltigem MAC1
-    ganz - den oeffentlichen Schluessel des Servers kennt jeder Kunde. Ein
+    Verbindungsversuche DERSELBEN Klasse mit der Flut um Speicher und Budget
+    bzw. Deckel. Laufende Tunnel laufen weiter; NEUE Verbindungen dieser
+    Klasse koennen in dieser Zeit scheitern. Fuer L2TP/IPsec gilt seit v1.3
+    gegen JEDE Flutform an UDP 500 und 4500 (v1.2: nur gegen Fluten erster
+    Main-Mode-Nachrichten, F-G025-01): Kunden, die sich in den letzten 7
+    Tagen von derselben Adresse verbunden haben, verbinden weiter - sie
+    teilen mit unbekannten Quellen weder Budget noch Speicher (Abschnitt
+    3a). Waehrend der Flut scheitern nur Kunden mit neuer oder geaenderter
+    Adresse. Eine Flut gefaelschter Quellen auf den WireGuard-Port saettigt
+    nichts, was laufende Tunnel brauchen: IW-12 begrenzt nur je Quelle,
+    laesst bei vollem Speicher durch und nimmt seit v1.9 die Quellen aus,
+    denen awg0 zuletzt eine Initiation beantwortet hat (wg_bekannt,
+    F-G031-02) - wer die Adresse eines laufenden Peers faelscht oder sie mit
+    ihm teilt (Carrier-NAT), trifft dessen Initiationen nicht -, und
+    WireGuard verlangt unter Last Cookies, die gefaelschte Quellen nicht
+    erhalten (seit v1.6, F-G028-02; Annahme E-FW-17 e). Treffen kann eine
+    solche Flut nur eine Quelle ohne beantwortete Initiation in den letzten
+    300 s, die erste Verbindung von einer neuen Adresse: Wer deren Adresse
+    kennt und faelscht oder im selben /48 flutet, verzoegert sie, solange er
+    flutet. Echte Adressen erhalten Cookies; ihre Handshakes begrenzt
+    WireGuard unter Last je Adresse (IPv6 je /64), und vor dem Zustand
+    "unter Last" verarbeitet es jede Initiation mit gueltigem MAC1 ganz -
+    den oeffentlichen Schluessel des Servers kennt jeder Kunde. Ein
     Angreifer mit einem eigenen IPv6-Block (/48) kommt seit v1.8 nicht ueber
-    50 Initiationen je Sekunde (IW-12, DEC-FW-26). Mit sehr vielen echten
-    Praefixen bzw. Adressen - oder mit gefaelschten Absendern, die zugleich
-    den Speicher von IW-12 fuellen (rund 26.000 Pakete je Sekunde) - bindet
-    ein Angreifer die Rechenleistung von awg0 weiter; dann verzoegern sich
-    die Erneuerung laufender und der Aufbau neuer Tunnel. Die Schwelle misst
-    T-FW-98; dagegen helfen die Sperre der Adressen ueber banned (MOD-005)
-    und ein Schutz beim Anbieter. Dieses Restrisiko ist im Auftrag des
-    Betreibers getragen (BM-0046; OP-FW-03, neu gefasst in v1.7, F-G029-03,
-    und v1.8).
-    Wer die Adressen vieler bekannter Kunden faelscht, belegt deren
-    Klasse.
+    50 Initiationen je Sekunde (IW-12, DEC-FW-26). Ein Kunde kann Adressen
+    seines Blocks mit echten Handshakes seines Peers in wg_bekannt bringen
+    und von dort wie in v1.7 fluten; sein Schluessel nennt ihn (MOD-005,
+    ANF-FW-07 d), und der Fuellstand von wg_bekannt wird ab 80 % gemeldet.
+    Mit sehr vielen echten Praefixen bzw. Adressen - oder mit gefaelschten
+    Absendern, die zugleich den Speicher von IW-12 fuellen (rund 26.000
+    Pakete je Sekunde) - bindet ein Angreifer die Rechenleistung von awg0
+    weiter; dann verzoegern sich die Erneuerung laufender und der Aufbau
+    neuer Tunnel. Die Schwelle misst T-FW-98; dagegen hilft ein Schutz beim
+    Anbieter - eine Sperre ueber banned nicht, die Firewall erkennt diese
+    Quellen nicht (berichtigt in v1.9, F-G030-04). Dieses Restrisiko ist im
+    Auftrag des Betreibers getragen (BM-0046; OP-FW-03, neu gefasst in v1.7,
+    F-G029-03, v1.8 und v1.9). Wer die Adressen vieler bekannter Kunden
+    faelscht, belegt deren Klasse.
   - NACH boot UND recover ist ipsec_bekannt leer (BASE-050_030 Abschnitt
     4a): Bis zu ihrer ersten L2TP-Nachricht gelten alle Kunden als
     unbekannt. Ohne Flut bauen 1.000 Kunden im Budget der unbekannten
