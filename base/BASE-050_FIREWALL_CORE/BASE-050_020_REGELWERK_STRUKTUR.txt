@@ -83,11 +83,12 @@ LESART:
                                  TCP 75 s; hoechstens 524.288; neu in
                                  v1.8, F-G030-02; TCP seit v1.9,
                                  F-G031-01)
-    wg_bekannt_v4 / _v6          IPv4-Adressen bzw. IPv6-/64, denen awg0
-                                 zuletzt eine Initiation beantwortet hat
-                                 (aus dem Paketweg, OUT-08; Frist 300 s,
-                                 hoechstens 65.536; neu in v1.9,
-                                 F-G031-02)
+    wg_bekannt_v4 / _v6          IPv4-Adressen bzw. IPv6-/64, mit denen
+                                 awg0 zuletzt einen Handshake gefuehrt
+                                 hat (aus dem Paketweg, OUT-08; Frist
+                                 300 s, hoechstens 65.536; neu in v1.9,
+                                 F-G031-02; eigene Initiationen seit
+                                 v1.10)
 
     Dazu je Laden eine leere Menge (neu in v1.4; DEC-FW-23):
     lade_<Kennung>               LADEPROBE: im Namen die Kennung des
@@ -113,6 +114,8 @@ LESART:
     m_cli_svc_v4/_v6      je Tunneladresse, neue Flows zum SERVICE_NET
     m_cli_svc_flows_v4/_v6  je Tunneladresse, gleichzeitige Flows zum
                           SERVICE_NET (IV-07; neu in v1.7, F-G029-01)
+    m_cli_rej_v4/_v6      je Tunneladresse, Abweisungen (reject*; seit
+                          v1.10, F-G032-04)
     m_ike_bek_erst_v4     je bekannter WAN-Quelle, erste IKE-Nachrichten
                           (Responder-SPI 0; IK-01 a; neu in v1.5)
     m_ike_bek_v4          je bekannter WAN-Quelle, uebrige IKE-Nachrichten
@@ -641,7 +644,10 @@ LESART:
   IM-03  alles andere                                     -> drop [c_mgmt_other]
 
   reject*: Abweisung mit ICMP "administratively prohibited" bzw. TCP-Reset,
-  begrenzt durch vpn_fw_reject_rate_per_sec; darueber wird verworfen.
+  je Tunneladresse begrenzt durch vpn_fw_reject_rate_per_sec und
+  vpn_fw_reject_burst (m_cli_rej; seit v1.10, F-G032-04 - bis v1.9 ein
+  Zaehler fuer alle Kunden) und insgesamt durch einen festen Rueckhalt
+  (2.000 je Sekunde, Spitze 4.000); darueber wird verworfen.
 
   ERLAEUTERUNG
   - IN-02 (b): Weil ESP nicht in conntrack gefuehrt wird (PR-09), kann
@@ -671,18 +677,20 @@ LESART:
     Erneuerung laufender Tunnel (v1.5 mit Grenze je Quelle und
     Gesamtdeckel). Seit v1.8 begrenzt IW-12 die Initiationen je Quelle -
     IPv4-Adresse oder IPv6-Praefix /48 -, und ein voller Speicher laesst
-    durch (DEC-FW-26); seit v1.9 ausser fuer Quellen, denen awg0 zuletzt
-    eine Initiation beantwortet hat (wg_bekannt, OUT-08; F-G031-02). Eine
-    Antwort gibt awg0 nur auf eine gueltige Initiation eines bekannten
-    Peers; ein Dritter bringt keine Quelle in die Menge. Wer die Adresse
-    eines laufenden Peers faelscht oder sie mit ihm teilt (Carrier-NAT),
-    trifft so dessen Initiationen nicht, eine Flut gefaelschter Quellen
-    saettigt nichts, was laufende Tunnel brauchen, und ein Angreifer mit
-    einem eigenen IPv6-Block kommt nicht ueber 50 Initiationen je Sekunde
-    (Grenzen: DEC-FW-26). Eine Flut an einem Port verbraucht so nur Speicher
-    und Deckel ihrer Klasse; den Notzugang erreicht eine Flut an einem
-    anderen Port nicht. Eine Flut an mgmt_port selbst belegt den Deckel des
-    Notzugangs; dann bleibt die Konsole (BASE-050_040 Abschnitt 6).
+    durch (DEC-FW-26); seit v1.9 ausser fuer Quellen, mit denen awg0 zuletzt
+    einen Handshake gefuehrt hat - eine Initiation beantwortet oder selbst
+    begonnen (wg_bekannt, OUT-08; F-G031-02, F-G032-02). Eine Antwort gibt
+    awg0 nur auf eine gueltige Initiation eines bekannten Peers, eine eigene
+    Initiation nur an den Endpunkt eines Peers; ein Dritter bringt keine
+    Quelle in die Menge. Wer die Adresse eines laufenden Peers faelscht oder
+    sie mit ihm teilt (Carrier-NAT), trifft so dessen Initiationen nicht,
+    eine Flut gefaelschter Quellen saettigt nichts, was laufende Tunnel
+    brauchen, und ein Angreifer mit einem eigenen IPv6-Block kommt nicht
+    ueber 50 Initiationen je Sekunde (Grenzen: DEC-FW-26). Eine Flut an
+    einem Port verbraucht so nur Speicher und Deckel ihrer Klasse; den
+    Notzugang erreicht eine Flut an einem anderen Port nicht. Eine Flut an
+    mgmt_port selbst belegt den Deckel des Notzugangs; dann bleibt die
+    Konsole (BASE-050_040 Abschnitt 6).
   - VERFOLGUNG AM WAN (neu in v1.5, BF-0168; DEC-FW-24): IKE, ESP und
     ESP in UDP, entschluesseltes L2TP, WireGuard und Echo werden nicht
     verfolgt (PR-09, PR-12 bis PR-15, OUT-01); ihre Grenzen gelten je
@@ -842,9 +850,10 @@ LESART:
   OUT-08  oifname WAN, UDP Quellport wg_port, Antwort auf
           eine Initiation (am Kopf erkannt: Nutzlast
           wg_obf_s2 + 92 Byte, an Stelle wg_obf_s2 die
-          Kennung wg_obf_h2): Ziel (IPv4-Adresse bzw.
-          IPv6-/64) fuer 300 s in wg_bekannt erneuern
-          (neu in v1.9, F-G031-02)                        -> Aufnahme
+          Kennung wg_obf_h2) oder eigene Initiation von
+          awg0 (wie IW-12 erkannt; seit v1.10): Ziel
+          (IPv4-Adresse bzw. IPv6-/64) fuer 300 s in
+          wg_bekannt erneuern (neu in v1.9, F-G031-02)    -> Aufnahme
 
   output (Default accept: Server-eigener Verkehr ist nicht eingeschraenkt)
   OUT-02  oifname WAN, UDP Quellport 1701 OHNE
@@ -1020,9 +1029,10 @@ LESART:
      unter Last Cookies, die der Faelscher nicht erhaelt; der Peer erneuert
      ungestoert. Teilt der Kunde seine Adresse mit anderen Kunden
      (Carrier-NAT), gilt dasselbe, sobald einer von ihnen bekannt ist.
-     Getroffen wird nur eine Quelle ohne beantwortete Initiation in den
-     letzten 300 s - die erste Verbindung von einer neuen Adresse -, solange
-     der Angriff dauert (neu in v1.9, F-G031-02).
+     Getroffen wird nur eine Quelle ohne Handshake in den letzten 300 s -
+     die erste Verbindung von einer neuen Adresse -, solange der Angriff
+     dauert (neu in v1.9, F-G031-02; Handshakes, die awg0 beginnt, zaehlen
+     seit v1.10).
 
 ================================================================================
 CHANGELOG

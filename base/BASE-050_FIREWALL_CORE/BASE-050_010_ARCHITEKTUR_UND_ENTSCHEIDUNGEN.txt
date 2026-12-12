@@ -63,15 +63,18 @@ ZWECK:
                                          SERVICE_SSH (BASE-050_040 Abschn. 6)
   Dynamische Sets     Kernel-Zustand     connect_pending, restricted,
                                          allowed_l2tp, banned,
-                                         admin_panel_allowed (BASE-050_030)
+                                         admin_panel_allowed (BASE-050_030);
+                                         aus dem Paketweg ipsec_bekannt,
+                                         dns_anfragen, wg_bekannt (v1.10)
 
   Schreibende Akteure auf den dynamischen Sets sind ausschliesslich
-  vpn-policy-apply (BASE-080) und die dort registrierten Helfer, immer
-  unter dem Single-Writer-Lock /run/vpn-policy-apply.lock.
-  vpn-fw-load nimmt denselben Lock. Einzige Ausnahme: Die Elemente der
-  zwei Maps der Portabbildung schreibt vpn-l2tp-slot (BASE-030) unter
-  seiner eigenen Sperre; die Menge ipsec_bekannt fuellt der Paketweg
-  (DEC-FW-21; BASE-050_030 Abschnitt 4a).
+  vpn-policy-apply (BASE-080) und die dort registrierten Helfer, immer unter
+  dem Single-Writer-Lock /run/vpn-policy-apply.lock. vpn-fw-load nimmt
+  denselben Lock. Ausnahmen: Die Elemente der zwei Maps der Portabbildung
+  schreibt vpn-l2tp-slot (BASE-030) unter seiner eigenen Sperre; die Mengen
+  ipsec_bekannt, dns_anfragen und wg_bekannt fuellt der Paketweg (DEC-FW-21,
+  DEC-FW-25, DEC-FW-26; BASE-050_030 Abschnitt 4a; ergaenzt in v1.10,
+  F-G031-06).
 
   DATENFLUSS
     SQL (Pools, Settings) --+
@@ -234,13 +237,14 @@ DEC-FW-12  DNS-ZWANG: DNAT53 NACH INTERFACE, 853 MIT ABWEISUNG, PORT 53
     abgewiesen (TCP-Reset bzw. ICMP port-unreachable) statt still
     verworfen. (3) Jedes Paket mit Zielport 53, das dennoch im forward
     ankommt, wird verworfen.
-  Begruendung: (1) RetroTunnel hat fuer beide Tunnel echte Interfaces;
-    der Quellnetz-Abgleich des Altkonzepts (B210, wegen IKEv2 ohne
-    Interface) ist nicht mehr noetig und waere gegen gefaelschte Quellen
-    schwaecher. (2) Clients mit automatischem DoT fallen sofort auf
-    klassisches DNS zurueck statt in Zeitueberschreitungen zu laufen;
-    die Schutzwirkung ist identisch. (3) Faellt die DNAT-Regel aus, ist
-    DNS kaputt und nicht umgangen (B063 9.3).
+  Begruendung: (1) RetroTunnel hat fuer beide Tunnel echte Interfaces; der
+    Quellnetz-Abgleich des Altkonzepts (B210, wegen IKEv2 ohne Interface)
+    ist nicht mehr noetig und waere gegen gefaelschte Quellen schwaecher.
+    (2) Clients mit automatischem DoT fallen sofort auf klassisches DNS
+    zurueck statt in Zeitueberschreitungen zu laufen; die Schutzwirkung ist
+    identisch. (3) Faellt die DNAT-Regel aus, ist DNS kaputt und nicht
+    umgangen (B063 9.3). Abweisungen sind seit v1.10 je Tunneladresse
+    begrenzt, damit kein Client anderen den Reset nimmt (F-G032-04).
 
 DEC-FW-13  ANTI-SPOOFING IN DREI SCHICHTEN
   Entscheidung: (1) strikte Rueckwegpruefung fuer jedes Paket an jedem
@@ -617,37 +621,45 @@ DEC-FW-26  INITIATIONEN VON WIREGUARD JE QUELLE BEGRENZT, BEKANNTE
     Quellen in wg_bekannt_v4/_v6 (IPv4-Adresse bzw. IPv6-/64, je 65.536,
     Frist 300 s): OUT-08 traegt das Ziel jeder Antwort von awg0 auf eine
     Initiation ein, erkannt an der Nutzlast wg_obf_s2 + 92 Byte und der
-    Kennung wg_obf_h2 an Stelle wg_obf_s2 (S2 = S1 + 56 ist dort
-    ausgeschlossen: Antwort und Initiation haben verschiedene Laengen). Die
-    vier Bytes einer Kennung vergleicht das Regelwerk in der
-    Byte-Reihenfolge von AmneziaWG (little endian).
+    Kennung wg_obf_h2 an Stelle wg_obf_s2, und seit v1.10 das Ziel jeder
+    eigenen Initiation von awg0 (wie IW-12 erkannt; F-G032-02 a) (S2 = S1 +
+    56 ist dort ausgeschlossen: Antwort und Initiation haben verschiedene
+    Laengen). Die vier Bytes einer Kennung vergleicht das Regelwerk in der
+    Byte-Reihenfolge von AmneziaWG (little endian). Werte, bei denen
+    Datenpakete des Servers die Laenge einer Antwort bzw. Initiation haben
+    (wg_obf_s2 mit Rest 4, wg_obf_s1 mit Rest 12 bei Teilung durch 16),
+    behandelt R-e wie unpassende Werte (seit v1.10, F-G032-05 d).
   Begruendung: Kein legitimes Praefix kommt in die Naehe der Grenze: 5.000
     Peers erneuern zusammen rund 42 Handshakes je Sekunde, und 1.000 Peers
     hinter einer Adresse (Carrier-NAT) verbinden nach einem Neustart in rund
     20 s. Eine Antwort gibt awg0 nur auf eine gueltige Initiation eines
-    bekannten Peers; ein Dritter bringt keine Quelle in wg_bekannt. Wer die
-    Adresse eines laufenden Peers faelscht oder sie mit ihm teilt, trifft
-    dessen Initiationen nicht: Die Quelle ist bekannt, IW-12 laesst durch,
-    und gegen gefaelschte Quellen verlangt WireGuard Cookies. Eine Flut
+    bekannten Peers, eine eigene Initiation nur an den Endpunkt eines Peers;
+    ein Dritter bringt keine Quelle in wg_bekannt. Wer die Adresse eines
+    laufenden Peers faelscht oder sie mit ihm teilt, trifft dessen
+    Initiationen nicht: Die Quelle ist bekannt, IW-12 laesst durch, und
+    gegen gefaelschte Quellen verlangt WireGuard Cookies. Eine Flut
     gefaelschter Quellen trifft keine Grenze, die laufende Tunnel brauchen:
     Laeuft der Speicher voll, laesst IW-12 durch. Den Angreifer mit einem
     eigenen IPv6-Block begrenzt IW-12 auf 50 Initiationen je Sekunde; eine
     Antwort erhaelt er nur mit dem Schluessel eines Peers.
-  Grenzen: (1) Eine Quelle ohne beantwortete Initiation in den letzten 300 s
-    - die erste Verbindung von einer neuen Adresse oder nach einer Pause -
-    verzoegert, wer ihre Adresse kennt und faelscht oder im selben /48
-    flutet, solange er flutet. (2) Ein Kunde bringt Adressen seines Blocks
-    mit echten Handshakes seines Peers in wg_bekannt (hoechstens 50 neue je
-    Sekunde und /48) und flutet von dort wie in v1.7; sein Schluessel nennt
-    ihn: MOD-005 erkennt einen Peer an vielen Adressen und laesst ihn ueber
-    BASE-040 sperren (ANF-FW-07 d), der Fuellstand von wg_bekannt wird ab 80
-    % gemeldet, und nach der Sperre laufen seine Eintraege in 300 s ab. (3)
+  Grenzen: (1) Eine Quelle ohne Handshake in den letzten 300 s - die erste
+    Verbindung von einer neuen Adresse oder nach einer Pause - verzoegert,
+    wer ihre Adresse kennt und faelscht oder im selben /48 flutet, solange
+    er flutet. (2) Ein Kunde bringt Adressen seines Blocks mit echten
+    Handshakes seines Peers in wg_bekannt (hoechstens 50 neue je Sekunde und
+    /48) und flutet von dort wie in v1.7; sein Schluessel nennt ihn: MOD-005
+    erkennt einen Peer an vielen Adressen und laesst ihn ueber BASE-040
+    sperren (ANF-FW-07 d), der Fuellstand von wg_bekannt wird ab 80 %
+    gemeldet, und nach der Sperre laufen seine Eintraege in 300 s ab. (3)
     Ein Angreifer mit sehr vielen echten Praefixen bzw. Adressen - oder
     einer, der zugleich Absender faelscht, bis der Speicher voll ist (bei
     262.144 Schluesseln und 10 s Ablauf rund 26.000 Pakete je Sekunde) -
     bindet die Rechenleistung weiter; dagegen hilft der Schutz beim
-    Anbieter. Getragen im Auftrag des Betreibers (BM-0046; mit v1.9
-    berichtet).
+    Anbieter. (4) Erkennt OUT-08 nichts (andere Fassung von AmneziaWG,
+    falscher Wert), bleibt wg_bekannt leer, und IW-12 begrenzt alle Quellen
+    wie in v1.8; das meldet vpn-fw-check (FW_WG_BEKANNT_LEER, seit v1.10,
+    F-G032-02 b). Getragen im Auftrag des Betreibers (BM-0046; mit v1.9 und
+    v1.10 berichtet).
   Folge: m_wan_wg_v4/_v6, wg_bekannt_v4/_v6, IW-12, OUT-08, c_in_wg_rate;
     wg_obf_s1, wg_obf_h1, wg_obf_s2 und wg_obf_h2 sind Eingaben des
     Renderers - liegen sie ausserhalb der Bereiche aus R-e, entfallen IW-12

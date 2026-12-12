@@ -949,8 +949,8 @@ class Arbeitspakete(Basis):
         self.erwarte_fehler("Feld hinweis ist nicht zulaessig")
 
     def test_status_nur_in_der_liste_geaendert(self):
-        self.liste_aendern("M2-060 [WAITING] BASE-060_DNS_CORE", "M2-060 [DONE] BASE-060_DNS_CORE")
-        self.erwarte_fehler("passt nicht zu PRIORITAETENLISTE M2-060 [DONE]")
+        self.liste_aendern("M2-110 [WAITING] BASE-110_WEBSTACK_CORE", "M2-110 [DONE] BASE-110_WEBSTACK_CORE")
+        self.erwarte_fehler("passt nicht zu PRIORITAETENLISTE M2-110 [DONE]")
 
     def test_liste_ohne_indexzeile(self):
         self.liste_aendern("  -> Index: AP-K060\n", "")
@@ -1032,8 +1032,8 @@ class Steuerung(DateiHelfer):
         self.erwarte_fehler("nennt eine Datei, die es nicht gibt: governance/GIBT_ES_NICHT.md")
 
     def test_phasenplan_widerspricht_der_liste(self):
-        self.datei("04_PHASE_PLAN.txt", lambda t: re.sub(r"(?m)^(  BASE-060_DNS_CORE\s+)WAITING( )", r"\1DONE   \2", t))
-        self.erwarte_fehler("BASE-060 steht als DONE, die PRIORITAETENLISTE fuehrt M2-060 als [WAITING]")
+        self.datei("04_PHASE_PLAN.txt", lambda t: re.sub(r"(?m)^(  BASE-110_WEBSTACK_CORE\s+)WAITING( )", r"\1DONE   \2", t))
+        self.erwarte_fehler("BASE-110 steht als DONE, die PRIORITAETENLISTE fuehrt M2-110 als [WAITING]")
 
     def test_phasenplan_summe_weicht_von_der_liste_ab(self):
         self.datei("04_PHASE_PLAN.txt", lambda t: re.sub(r"(?m)^(  DONE\s+: )\d+( Module)", r"\g<1>9\2", t))
@@ -1068,8 +1068,8 @@ class Steuerung(DateiHelfer):
         self.erwarte_fehler("Statuszeile M2-040..110 nennt '✅ Done'")
 
     def test_readme_marke_an_ungeschriebenem_modul(self):
-        self.datei("README.md", lambda t: t.replace("Unbound + AdGuard + DNAT53\n", "Unbound + AdGuard + DNAT53 🚧\n", 1))
-        self.erwarte_fehler("BASE-060 traegt '🚧', die PRIORITAETENLISTE fuehrt M2-060 als [WAITING]")
+        self.datei("README.md", lambda t: t.replace("OpenResty + PHP-FPM + DB\n", "OpenResty + PHP-FPM + DB 🚧\n", 1))
+        self.erwarte_fehler("BASE-110 traegt '🚧', die PRIORITAETENLISTE fuehrt M2-110 als [WAITING]")
 
     def test_steuerungsdokument_zu_lang(self):
         self.datei("01_GLOSSARY.txt", lambda t: t + "\nzeile" * 1600)
@@ -1098,10 +1098,10 @@ class Haertung(DateiHelfer):
     # --- PRIORITAETENLISTE und Index -------------------------------------------------------------------
 
     def test_index_fuehrt_eigenen_status_blockiert(self):
-        ap, p = self.paket("AP-K060")
+        ap, p = self.paket("AP-K110")
         p["status"] = "BLOCKIERT"
         self.schreibe(PAKETE, ap)
-        self.erwarte_fehler("AP-K060: status BLOCKIERT passt nicht zu PRIORITAETENLISTE M2-060 [WAITING]")
+        self.erwarte_fehler("AP-K110: status BLOCKIERT passt nicht zu PRIORITAETENLISTE M2-110 [WAITING]")
 
     def test_kritischer_pfad_nennt_anderen_status(self):
         self.datei("PRIORITAETENLISTE.txt",
