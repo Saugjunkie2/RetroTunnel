@@ -87,7 +87,8 @@ ZWECK:
     vpn_fw_seal_alert_seconds                   RENDER   Abschnitt 4
 
   Fremde Settings, deren Aenderung ein Rendern ausloest: wg_listen_port,
-  wg_tunnel_mtu (BASE-040_020). Kein Key dieses Moduls wirkt je Kunde oder
+  wg_tunnel_mtu, seit v1.8 wieder wg_obf_s1 und wg_obf_h1 (BASE-040_020;
+  IW-12, DEC-FW-26). Kein Key dieses Moduls wirkt je Kunde oder
   je Connection; alle sind global.
 
   EINGABEN (nur lesend)
@@ -100,8 +101,9 @@ ZWECK:
        Notfall-Riegel und meldet es (BASE-005_030 Abschnitt 6; neu in
        v1.2, ANF-PF-11 c). Das geladene Regelwerk bleibt.
     b) vpn_pool_config: Pool-Bereiche aller Rollen, IPv4 und IPv6
-    c) Settings: vpn_fw_* (dieses Modul), wg_listen_port, wg_tunnel_mtu
-       (v1.5 auch wg_obf_s1 und wg_obf_h1; entfallen in v1.6, F-G028-02)
+    c) Settings: vpn_fw_* (dieses Modul), wg_listen_port, wg_tunnel_mtu,
+       wg_obf_s1 und wg_obf_h1 (Erkennung der Initiation in IW-12; v1.5,
+       entfallen in v1.6, F-G028-02, wieder seit v1.8, DEC-FW-26)
     d) Notzugangs-Datei /etc/wireguard/rtmgmt0.conf (nur ListenPort und
        Address)
     Zugang zur Datenbank fuer b) und c): Konto system (BASE-005_060 D-5),
@@ -172,9 +174,12 @@ ZWECK:
            und IW-06 nennen nur die Pakete, die PR-13, PR-12, PR-09,
            PR-15 und PR-14 von der Verfolgung ausnehmen (neu in v1.5,
            BF-0168; IW-01 und IW-03 ergaenzt in v1.6)
-         - PR-16, OUT-05 und OUT-06 sind vorhanden; IW-11 nennt nur die
-           Pakete, die PR-16 ausnimmt; IV-02 und IV-07 stehen vor IV-03
-           (neu in v1.7, F-G029-01)
+         - PR-16, OUT-05 und OUT-07 sind vorhanden; OUT-05 setzt
+           notrack vor der Aufnahme in dns_anfragen, PR-16 prueft
+           dns_anfragen; IW-11 nennt nur die Pakete, die PR-16 ausnimmt;
+           IV-02 und IV-07 stehen vor IV-03; die Speicher m_cli_flows und
+           m_cli_svc_flows haben keine Ablaufzeit (v1.7; neu gefasst in
+           v1.8, F-G030-01 bis -03)
          - NQ-03 steht vor NQ-01 und NQ-04 vor NQ-02; ihre Zielbereiche
            der Quellports enthalten 500, 4500 (IPv4) und wg_port nicht
            (neu in v1.6, F-G028-01), und die Teilbereiche decken 1-65535
@@ -193,7 +198,9 @@ ZWECK:
            erster Nachrichten der bekannten Quellen, IK-01 (b) gilt nur
            fuer Nachrichten mit Responder-SPI ungleich 0 (v1.5); IW-01
            und IW-07 haben je einen Gesamtdeckel, IW-06 hat keine Grenze
-           (v1.4 bis v1.6)
+           (v1.4 bis v1.6); IW-12 steht vor IW-06, begrenzt allein je
+           Quelle, hat keinen Gesamtdeckel und verwirft nur "ueber der
+           Grenze" - ein voller Speicher laesst durch (v1.8, DEC-FW-26)
          - der Kommentar der Tabelle traegt "VOLL" (Riegel: "RIEGEL")
          - jede Regel mit Urteil traegt ihren Zaehler; ohne Zaehler sind
            allein PR-01, PR-09, PR-12 bis PR-16, IN-01, IN-07, FD-13,
@@ -202,13 +209,15 @@ ZWECK:
            OUT-05 seit v1.7)
     R-e  Plausibilitaet der Eingaben: Pools ueberschneiden sich nicht,
          liegen im RetroTunnel-Adressraum und nicht im SERVICE_NET oder
-         mgmt_net; Ports der WAN-Endpunkte sind paarweise verschieden
-         und liegen nicht im Resolverbereich UDP 16384-32767 (v1.7,
-         DEC-FW-25; v1.5 auch: wg_obf_s1 und wg_obf_h1 in ihren Bereichen,
-         entfallen in v1.6). Die Pruefung "Gesamtdeckel hoechstens 40 % von
-         vpn_fw_conntrack_max" (v1.4) entfiel in v1.5: Die Endpunkte am
-         WAN werden nicht verfolgt, ihre Belegung haengt nicht mehr von
-         Settings ab (BASE-050_040 Abschnitt 3; BF-0168; ANF-FW-16
+         mgmt_net; Ports der WAN-Endpunkte sind paarweise verschieden (die
+         Pruefung gegen den Resolverbereich aus v1.7 entfiel in v1.8 mit dem
+         Bereich); wg_obf_s1 liegt zwischen 0 und 150 - die Kopfpruefung von
+         IW-12 liest hoechstens die ersten 162 Byte ab dem UDP-Kopf - und
+         wg_obf_h1 zwischen 5 und 2147483647 (v1.5, entfallen in v1.6,
+         wieder seit v1.8, DEC-FW-26). Die Pruefung "Gesamtdeckel hoechstens
+         40 % von vpn_fw_conntrack_max" (v1.4) entfiel in v1.5: Die
+         Endpunkte am WAN werden nicht verfolgt, ihre Belegung haengt nicht
+         mehr von Settings ab (BASE-050_040 Abschnitt 3; BF-0168; ANF-FW-16
          zurueckgenommen).
     Scheitert eine Pflicht, entsteht KEIN Kandidat.
 
@@ -361,21 +370,24 @@ ZWECK:
   Kommentar VOLL (Handladen, geloeschte Menge), scheitert jeder Schreiber;
   das Soll-Abbild nennt die Menge, vpn-fw-check meldet
   FW_STRUKTUR_ABWEICHUNG, und reload legt sie neu an (neu in v1.6).
-  ALTE NAT-EINTRAEGE (neu in v1.6, F-G028-01): Nach jedem Laden eines
-  vollen Regelwerks (boot, activate, reload, recover) loescht vpn-fw-load
-  die conntrack-Eintraege umgesetzter UDP-Fluesse der Clients, deren
-  Quellport am WAN 500 oder 4500 (IPv4) oder der wg_listen_port des
-  geladenen Regelwerks ist (Quell-NAT, Zielport der Antwortrichtung;
-  IPv4 und IPv6). Neue entstehen nicht (NQ-03, NQ-04); vorhandene
-  stammen aus einem Regelwerk mit anderem wg_listen_port (Wechsel des
-  Ports, Rueckfall auf ein aelteres Buendel), und ihre Antworten
-  verfolgte der Kernel nicht mehr (PR-14). Das naechste Paket des
-  Clients legt einen neuen Eintrag mit anderem Port an. Meist ist nichts
-  zu loeschen; das Ergebnis des Ladens haengt nicht davon ab (FW-57).
-  Ort (ergaenzt in v1.7, F-G029-05 d): nach der erfolgreichen Pruefung
-  des Ladens, ausserhalb der Sperre slots/.lock und vor dem Entfernen des
-  Markers - bei activate und reload nach Schritt 4, bei recover nach dem
-  Laden in Schritt 1 bzw. 2, bei boot nach dem Laden.
+  ALTE NAT-EINTRAEGE (neu in v1.6, F-G028-01): Nach jedem Laden eines vollen
+  Regelwerks (boot, activate, reload, recover) loescht vpn-fw-load die
+  conntrack-Eintraege umgesetzter UDP-Fluesse der Clients, deren Quellport
+  am WAN 500 oder 4500 (IPv4) oder der wg_listen_port des geladenen
+  Regelwerks ist (Quell-NAT, Zielport der Antwortrichtung; IPv4 und IPv6).
+  Neue entstehen nicht (NQ-03, NQ-04); vorhandene stammen aus einem
+  Regelwerk mit anderem wg_listen_port (Wechsel des Ports, Rueckfall auf ein
+  aelteres Buendel), und ihre Antworten verfolgte der Kernel nicht mehr
+  (PR-14). Das naechste Paket des Clients legt einen neuen Eintrag mit
+  anderem Port an. Meist ist nichts zu loeschen; das Ergebnis des Ladens
+  haengt nicht davon ab (FW-57). Ort (ergaenzt in v1.7, F-G029-05 d; genauer
+  in v1.8, F-G030-06 b): nach der erfolgreichen Pruefung des Ladens und
+  ausserhalb der Sperre slots/.lock - bei activate in Schritt 5 unmittelbar
+  nach dem Ersetzen der Verweise, bei reload nach Schritt 4, bei recover
+  nach dem Laden in Schritt 1 bzw. 2, bei boot nach dem Laden; hoechstens 20
+  s. Scheitert es, nennt vpn-fw-load das im Ergebnis (Hinweis); die
+  betroffenen Fluesse bleiben ohne Antwort, bis der Client sie beendet oder
+  das naechste Laden sie loescht.
   ERNEUTE PRUEFUNG (neu in v1.3, F-G025-07): Jede Operation, die
   vpn-fw-check als Reaktion aufruft, prueft ihren Anlass nach dem Erwerb
   des Locks erneut; besteht er nicht mehr, endet sie ohne Aenderung
@@ -493,14 +505,15 @@ ZWECK:
        aus (Zustand KEIN_REGELWERK). Der Anstoss von "vpn-l2tp-slot
        --restore" aus boot 3 gilt auch hier (ANF-LT-11 d).
     2  FALSCHE GENERATION (Tabelle mit Kommentar VOLL und anderer
-       Generation) ODER FREMDER KOMMENTAR (weder VOLL noch RIEGEL,
-       fehlend oder leer; neu in v1.4): Lock nehmen (hoechstens 2 s,
-       sonst Ende ohne Aenderung - der naechste Lauf versucht es erneut,
-       der Befund bleibt), Anlass erneut pruefen und die Kennung der
-       Tabelle lesen, dann versiegelt laden wie in Schritt 1; die
-       Transaktion loescht genau diese Tabelle ueber ihre Kennung
-       (Ergebnis 10 ohne Aenderung, wenn sie seitdem ersetzt wurde; neu
-       in v1.5, F-G027-03 a; ueber die Kennung seit v1.6, F-G028-04).
+       Generation) ODER FREMDER KOMMENTAR (weder VOLL noch RIEGEL, fehlend
+       oder leer; neu in v1.4): Lock nehmen (hoechstens 2 s, sonst Ende ohne
+       Aenderung - der naechste Lauf versucht es erneut, der Befund bleibt),
+       Anlass erneut pruefen und dabei Kommentar, Generation und Kennung der
+       Tabelle in EINER Lesung festhalten (seit v1.8, F-G030-06 a), dann
+       versiegelt laden wie in Schritt 1; die Transaktion loescht genau
+       diese Tabelle ueber ihre Kennung (Ergebnis 10 ohne Aenderung, wenn
+       sie seitdem ersetzt wurde; neu in v1.5, F-G027-03 a; ueber die
+       Kennung seit v1.6, F-G028-04).
     3  nach erfolgreichem Laden eines vollen Regelwerks: Weiterleitung an
     4  vollstaendigen Abgleich bei BASE-080 anstossen: die leere Datei
        recover unter /run/retrotunnel/policy/reconcile.request.d/
@@ -690,7 +703,16 @@ ZWECK:
   als die erlaubten Endpunkte?
   conntrack-Fuellstand           CT_FUELLSTAND           Meldung ab 80 %
   Fuellstand der Zaehler-        FW_SPEICHER_FUELLSTAND  Meldung ab 80 % (v1.3,
-  speicher und ipsec_bekannt     (WARNUNG)               F-G025-05)
+  speicher, ipsec_bekannt und    (WARNUNG)               F-G025-05)
+  dns_anfragen (v1.8)
+  conntrack mindestens zur       FW_CONNTRACK_NOTBREMSE  TCP-Eintraege der
+  Haelfte belegt (neu in v1.8,   (WARNUNG)               Kunden in CLOSE und
+  F-G030-01)?                                            TIME_WAIT loeschen
+                                                         (hoechstens 20 s je
+                                                         Lauf); Meldung mit
+                                                         ihrer Zahl und den
+                                                         Tunneladressen mit
+                                                         den meisten
   Nutzung des Notzugangs: erster MGMT_ZUGANG_GENUTZT     Meldung
   Handshake eines Peers nach
   mindestens 10 min ohne
@@ -736,14 +758,26 @@ ZWECK:
     (Zeitgrenze eines Laufs), meldet MOD-007 FW_CHECK_STEHT (ANF-FW-08).
 
   LISTENER-ABGLEICH
-    Erlaubt an der WAN-Adresse bzw. an allen Adressen sind nur: IKE
-    (UDP 500, 4500), L2TP (UDP 1701, LT-03), wg_listen_port und der Port
-    des Notzugangs, dazu die Sockets, aus denen der Resolver (Benutzer
-    unbound) im Resolverbereich UDP 16384-32767 fragt (seit v1.7,
-    DEC-FW-25); jeder andere Socket in diesem Bereich wird gemeldet.
-    Geprueft werden IPv4 und IPv6. Der Abgleich ist die
-    Kontrolle der ersten Schicht (Bindung, GF-5); die Firewall haelt einen
-    falsch gebundenen Dienst unabhaengig davon vom WAN fern (IW-09).
+    Erlaubt an der WAN-Adresse bzw. an allen Adressen sind nur: IKE (UDP
+    500, 4500), L2TP (UDP 1701, LT-03), wg_listen_port und der Port des
+    Notzugangs, dazu die UDP-Sockets, aus denen der Resolver (Benutzer
+    unbound) fragt (seit v1.7, DEC-FW-25); vom WAN erreicht einen solchen
+    Socket allein die Antwort auf seine juengste Anfrage (PR-16; seit v1.8
+    ohne festen Bereich). Geprueft werden IPv4 und IPv6. Der Abgleich ist
+    die Kontrolle der ersten Schicht (Bindung, GF-5); die Firewall haelt
+    einen falsch gebundenen Dienst unabhaengig davon vom WAN fern (IW-09).
+  NOTBREMSE FUER GESCHLOSSENE TCP-EINTRAEGE (neu in v1.8, F-G030-01): Ist
+  conntrack mindestens zur Haelfte belegt (conntrack_anzahl ab
+  vpn_fw_conntrack_max / 2), loescht vpn-fw-check in jedem Lauf die
+  TCP-Eintraege in den Zustaenden CLOSE und TIME_WAIT, deren Quelle im
+  RetroTunnel-Adressraum liegt (hoechstens 20 s je Lauf), und meldet
+  FW_CONNTRACK_NOTBREMSE mit ihrer Zahl und den Tunneladressen mit den
+  meisten (fuer MOD-005, ANF-FW-07). Grund: Das Zaehlen gleichzeitiger Flows
+  (FL-01, IV-07) laesst diese Zustaende aus, und ein Client frischt sie mit
+  eigenen Paketen auf (RST in CLOSE, ACK in TIME_WAIT; Annahme E-FW-17 m).
+  Geschlossene Verbindungen brauchen ihre Eintraege nicht: Ein spaetes Paket
+  ohne Eintrag ist ungueltig und wird verworfen (FD-01, IN-03). Laufende
+  Verbindungen beruehrt die Notbremse nicht.
 
   ABGRENZUNG
     vpn-fw-check vergleicht STRUKTUR und Zulaessigkeit. Ob der INHALT der
@@ -791,6 +825,9 @@ ZWECK:
   net.ipv6.conf.<WAN>.use_tempaddr            0         genau eine Quell-
                                                         adresse fuer NAT66
   net.netfilter.nf_conntrack_max              Setting   vpn_fw_conntrack_max
+  net.netfilter.nf_conntrack_buckets          abgel.    ein Viertel von
+                                                        vpn_fw_conntrack_max
+                                                        (seit v1.8)
   net.netfilter.nf_conntrack_tcp_timeout_     Setting   vpn_fw_ct_tcp_
     established                                         established_timeout_
                                                         seconds
@@ -834,12 +871,13 @@ ZWECK:
     und c_l2tp_* (Portabbildung und neue L2TP-Sitzungen); seit v1.3
     c_wan_nd, c_in_wan_ausnahme, c_in_ike_bekannt (bis v1.4, IW-10),
     c_mgmt_ping und c_fwd_nichtoeffentlich; c_in_wg_daten bestand nur in
-    v1.5; seit v1.7 c_in_svc_flowcap, c_in_dns_antwort und
-    c_out_dns_bereich.
+    v1.5; seit v1.7 c_in_svc_flowcap und c_in_dns_antwort
+    (c_out_dns_bereich nur in v1.7); seit v1.8 c_in_wg_rate (IW-12; schon
+    v1.2 bis v1.5 unter demselben Namen).
     Ohne Zaehler sind allein PR-01, PR-09, PR-12 bis PR-16, IN-01,
-    IN-07, FD-13, OUT-01, OUT-05, LN-01 und die Spruenge in
+    IN-07, FD-13, OUT-01, OUT-05, OUT-07, LN-01 und die Spruenge in
     Unterketten (FW-43; LN-01 genannt seit v1.4, F-G026-10 b; PR-12 bis
-    PR-15 seit v1.5, PR-16 und OUT-05 seit v1.7).
+    PR-15 seit v1.5, PR-16 und OUT-05 seit v1.7, OUT-07 seit v1.8).
     Die Namen stehen an den Regeln (BASE-050_020).
     Aus den Zaehlern muss fuer jeden nicht funktionierenden Verkehr
     ableitbar sein, an welcher Stufe und in welcher Zone er scheitert

@@ -106,11 +106,12 @@ ZWECK:
     vpn_fw_client_admin_factor             INT 1..16         4
     (alle: Wirkung RENDER, Fehlerklasse FAIL_CLOSED; Regelgruppen FK-e,
     FK-f; Altnamen der Raten: BASE-090_060 Abschnitt 8;
-    vpn_fw_client_max_flows gilt seit v1.7 auch fuer IV-07)
+    vpn_fw_client_max_flows galt in v1.7 auch fuer IV-07; seit v1.8 hat
+    IV-07 den festen Wert 1.024, BM-0046)
 
     FL-01  begrenzt die Zahl GLEICHZEITIGER Flows je Tunneladresse. Zweck:
            Kein Client belegt Richtung WAN mehr Eintraege; zum SERVICE_NET
-           begrenzt IV-07 mit demselben Wert (seit v1.7, F-G029-01 - v1.6
+           begrenzt IV-07 (seit v1.7, F-G029-01; fest 1.024 seit v1.8 - v1.6
            sagte, ein einzelner Client koenne die Tabelle nicht fuellen;
            zum SERVICE_NET galt das nicht). Die Summe ueber alle Clients
            ist eine Ueberbuchung (Abschnitt 5).
@@ -127,13 +128,17 @@ ZWECK:
     - Gezaehlt wird je Tunneladresse; IPv4 und IPv6 eines Dualstack-
       Clients haben je ein eigenes Budget.
     - Die Zaehlerspeicher (m_cli_*) fassen mindestens so viele Schluessel,
-      wie Quellen moeglich sind; sie koennen nicht ueberlaufen. Fuer
-      IPv4 ist das der Adressraum der Pools. Fuer IPv6 (Pools /64) ist
-      es die Zahl der WireGuard-Peers: Jeder Peer sendet nur aus seiner
-      einen /128 (AllowedIPs, BASE-040), anderes verwerfen PR-06 und
-      PR-07; die Peers sind auf 5.620 begrenzt (BASE-040_INDEX 5;
-      berichtigt in v1.3, F-G025-05). Eintraege laufen nach 60 s ohne
-      Aktivitaet ab.
+      wie Quellen moeglich sind; sie koennen nicht ueberlaufen. Fuer IPv4
+      ist das der Adressraum der Pools. Fuer IPv6 (Pools /64) ist es die
+      Zahl der WireGuard-Peers: Jeder Peer sendet nur aus seiner einen /128
+      (AllowedIPs, BASE-040), anderes verwerfen PR-06 und PR-07; die Peers
+      sind auf 5.620 begrenzt (BASE-040_INDEX 5; berichtigt in v1.3,
+      F-G025-05). Die Speicher fuer Raten (m_cli_new, m_cli_icmp, m_cli_svc)
+      laufen nach 60 s ohne Aktivitaet ab; die Speicher gleichzeitiger Flows
+      (m_cli_flows, m_cli_svc_flows) haben keine Ablaufzeit - ein Element
+      traegt den Stand seiner gezaehlten Fluesse, mit seinem Ablauf ginge er
+      verloren; der Kernel entfernt es, wenn keiner mehr besteht (seit v1.8,
+      F-G030-01; Annahme E-FW-17 m).
     - Nach einer Aktivierung des Regelwerks beginnen die Zaehlerspeicher
       neu; bis dahin bestehende Flows werden bei FL-01 nicht mitgezaehlt,
       bis sie enden. Das ist eine bewusst hingenommene Unschaerfe.
@@ -169,7 +174,9 @@ ZWECK:
 
     KEY                                         TYP / BEREICH        VORSCHLAG
     ------------------------------------------- -------------------- ---------
-    vpn_fw_conntrack_max                        INT 65536..4194304   524288
+    vpn_fw_conntrack_max                        INT 65536..4194304   1048576
+    (Vorschlag seit v1.8 1.048.576 statt 524.288, BM-0046; Katalog:
+    ANF-FW-04)
     vpn_fw_ct_tcp_established_timeout_seconds   INT 600..432000      7440
 
   FEST (kein Setting):
@@ -182,6 +189,9 @@ ZWECK:
       120 s bestaetigt - nach zwei Sekunden mit Verkehr in beiden
       Richtungen; Annahme E-FW-17 g).
     - Keine conntrack-Helfer (DEC-FW-19).
+    - Hashtabelle (nf_conntrack_buckets): ein Viertel von
+      vpn_fw_conntrack_max (seit v1.8, BM-0046): Auch bei voller Tabelle
+      bleiben die Ketten kurz (Annahme E-FW-05).
 
   BEMESSUNG
     Zielgroesse 5.000 gleichzeitige Connections. Bei durchschnittlich
@@ -189,33 +199,46 @@ ZWECK:
     Reserve fuer Spitzen. Die WAN-Endpunkte belegen seit v1.5 unter
     1.000 Eintraege: IKE, entschluesseltes L2TP, WireGuard und Echo
     werden am WAN nicht verfolgt (BASE-050_040 Abschnitt 3; DEC-FW-24;
-    BF-0168). Der Speicherbedarf (Groessenordnung 150-200 MB bei
-    vollem Vorschlagswert) ist auf der Zielhardware zu bestaetigen
-    (E-FW-05).
+    BF-0168). Der Speicherbedarf (Groessenordnung 350 MB bei vollem
+    Vorschlagswert 1.048.576; belegt nur, was Eintraege tatsaechlich
+    brauchen; BASE-005_020 nimmt mindestens 4 GiB Arbeitsspeicher an)
+    ist auf der Zielhardware zu bestaetigen (E-FW-05).
     Der Fuellstand wird ueberwacht; ab 80 % erfolgt eine Meldung
     (BASE-050_070 Abschnitt 7). Ist die Tabelle voll, verwirft der Kernel
-    neue Flows - das ist Fail-Closed, aber eine Stoerung.
-  OBERGRENZEN UND UEBERBUCHUNG (neu in v1.7, F-G029-01)
+    neue Flows - das ist Fail-Closed, aber eine Stoerung. Ab halber Belegung
+    loescht vpn-fw-check in jedem Lauf die TCP-Eintraege der Kunden in CLOSE
+    und TIME_WAIT (Notbremse, BASE-050_070 Abschnitt 4; seit v1.8,
+    F-G030-01).
+  OBERGRENZEN UND UEBERBUCHUNG (v1.7, F-G029-01; v1.8, BM-0046, F-G030-01)
     Eintraege, die Kunden ausloesen, sind je Tunneladresse begrenzt:
-    hoechstens vpn_fw_client_max_flows Richtung WAN (FL-01) und ebenso
-    viele zum SERVICE_NET (IV-07) - beim Vorschlag zusammen 4.096, im
-    Pool ADMIN mit vpn_fw_client_admin_factor (Vorschlag 4) das
-    Vierfache. Jedes Paket erneuert seinen Eintrag, bevor ein Filter es
-    sieht; eine Grenze nur fuer neue Flows begrenzte nicht, wie viele
-    bestehen. Die Anfragen des Resolvers ueber das WAN sind nicht
-    verfolgt (DEC-FW-25), die Endpunkte am WAN ebenso (DEC-FW-24).
-    Die Summe der Grenzen uebersteigt vpn_fw_conntrack_max um ein
-    Vielfaches; das ist eine bewusste Ueberbuchung, der Durchschnitt
-    liegt bei 60 Flows je Client. Kunden, die ihre Grenzen gleichzeitig
-    ausschoepfen und ihre Eintraege auffrischen, fuellen den Rest der
-    Tabelle: bei der Zielgroesse (300.000 Eintraege) rund 55, bei
-    1.000 Kunden (60.000) rund 113. Dann scheitern neue Flows aller
-    Kunden, bis sie aufhoeren oder gesperrt sind. Gegenmittel: die
-    Meldung ab 80 %, die Erkennung der Tunneladressen an ihren Grenzen
-    und die Sperre ueber banned durch MOD-005 (ANF-FW-07), ein
-    groesseres vpn_fw_conntrack_max (bis 4.194.304; Speicher, E-FW-05)
-    oder kleinere Grenzen. Das Restrisiko ist dem Betreiber vorgelegt
-    (OP-FW-02, BASE-050_INDEX Abschnitt 9).
+    gezaehlte Fluesse hoechstens vpn_fw_client_max_flows Richtung WAN
+    (FL-01, Vorschlag 2.048) und 1.024 zum SERVICE_NET (IV-07; fest seit
+    v1.8) - zusammen 3.072, im Pool ADMIN mit vpn_fw_client_admin_factor
+    (Vorschlag 4) das Vierfache; ein Kunde mit IPv4 und IPv6 hat je Familie
+    ein eigenes Budget, zusammen also 6.144. Die Zaehlerspeicher
+    gleichzeitiger Flows laufen nicht ab. TCP-Eintraege in CLOSE und
+    TIME_WAIT zaehlt der Kernel dort nicht (Annahme E-FW-17 m), und ein
+    Client frischt sie mit eigenen Paketen auf; sie loescht vpn-fw-check ab
+    halber Belegung in jedem Lauf (Notbremse, BASE-050_070 Abschnitt 4).
+    Zwischen zwei Laeufen legt ein Client hoechstens so viele an, wie seine
+    Raten neuer Flows zulassen (FL-02 und IV-02 im Vorschlag zusammen 300 je
+    Sekunde, bei 10 s Pruefintervall rund 3.000). Die Anfragen des Resolvers
+    ueber das WAN (DEC-FW-25), die Endpunkte am WAN (DEC-FW-24) und der
+    Verkehr auf lo (OUT-07) sind nicht verfolgt. Die Summe der Grenzen
+    uebersteigt vpn_fw_conntrack_max um ein Vielfaches; das ist eine
+    bewusste Ueberbuchung, der Durchschnitt liegt bei 60 Flows je Client.
+    Kunden, die ihre Grenzen gleichzeitig ausschoepfen, fuellen den Rest der
+    Tabelle: beim Vorschlag 1.048.576 und der Zielgroesse (300.000
+    Eintraege) rund 122 mit IPv4 und IPv6 bzw. 244 nur mit IPv4, bei 1.000
+    Kunden (60.000) rund 161 bzw. 322 (die Vorlage in v1.7 nannte je Adresse
+    55 bzw. 113, F-G030-04). Dann scheitern neue Flows aller Kunden, bis sie
+    aufhoeren oder gesperrt sind. Gegenmittel: die Meldung ab 80 %, die
+    Notbremse, die Erkennung der Tunneladressen an ihren Grenzen und die
+    Sperre ueber banned durch MOD-005 - mit der Sperre loescht der
+    Sperr-Helfer die Eintraege der Adresse (ANF-FW-07) -, ein groesseres
+    vpn_fw_conntrack_max (bis 4.194.304; Speicher, E-FW-05). Entschieden und
+    getragen im Auftrag des Betreibers (BM-0046; OP-FW-02, BASE-050_INDEX
+    Abschnitt 9).
 
 ================================================================================
 6) MSS
