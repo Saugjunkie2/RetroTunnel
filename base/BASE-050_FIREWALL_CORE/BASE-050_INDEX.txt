@@ -2,7 +2,7 @@
 BASE-050 — FIREWALL CORE (INDEX)
 ================================================================================
 DATEI: BASE-050_INDEX.txt
-VERSION: v1.3
+VERSION: v1.4
 DATUM: 2026-12-12
 STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
 
@@ -75,7 +75,7 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
 
   BASE-050_INDEX.txt                                 Dieses Dokument
   BASE-050_010_ARCHITEKTUR_UND_ENTSCHEIDUNGEN.txt    Schutzziele, Komponenten,
-                                                     DEC-FW-01..22
+                                                     DEC-FW-01..23
   BASE-050_020_REGELWERK_STRUKTUR.txt                Objekte, Ketten,
                                                      Regelreihenfolge
   BASE-050_030_SETS_UND_ZUSTANDS_ENFORCEMENT.txt     Vertrag der dynamischen
@@ -88,10 +88,10 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
   BASE-050_070_RENDERN_LADEN_UND_VERLUSTSCHUTZ.txt   Rendern, Laden, Boot,
                                                      Verlust, Kernelparameter,
                                                      Zaehler
-  BASE-050_080_OWNER_GRENZEN.txt                     PATTERN-01, ANF-FW-01..15,
-                                                     E-FW-01..15
-  BASE-050_090_INVARIANTEN.txt                       FW-01..FW-55
-  BASE-050_095_TESTS.txt                             T-FW-01..T-FW-89
+  BASE-050_080_OWNER_GRENZEN.txt                     PATTERN-01, ANF-FW-01..16,
+                                                     E-FW-01..16
+  BASE-050_090_INVARIANTEN.txt                       FW-01..FW-56
+  BASE-050_095_TESTS.txt                             T-FW-01..T-FW-96
   entwuerfe/                                         Vorstudien (KR-01, nicht
                                                      normativ; durch dieses
                                                      Modul abgeloest bzw.
@@ -154,12 +154,17 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
      (vpn-fw-load: fluechtige Unit, Unit des Abgleichs) und - allein
      vpn-fw-render - den Socket der Datenbank.
   d) PFADE (BASE-005_040)
-     /etc/nftables.conf                         zeigt auf active.nft
-     /etc/retrotunnel/firewall/active.*         aktiviertes Buendel
-                                                (.nft, .pruef.conf,
-                                                .takt.conf, .sysctl.conf)
-     /etc/retrotunnel/firewall/lkg.*            letztes funktionierendes
-     /etc/retrotunnel/firewall/candidate.*      gerenderter Kandidat
+     /etc/nftables.conf                         zeigt auf
+                                                active/regelwerk.nft
+     /etc/retrotunnel/firewall/buendel/         je Generation ein Ordner
+                                                (regelwerk.nft,
+                                                pruef.conf, takt.conf,
+                                                sysctl.conf; seit v1.4)
+     /etc/retrotunnel/firewall/active, lkg, candidate
+                                                Verweise auf je einen
+                                                Buendel-Ordner (aktiv,
+                                                letztes funktionierendes,
+                                                gerenderter Kandidat)
      /etc/retrotunnel/firewall/lockdown.nft     Notfall-Riegel
      /etc/sysctl.d/60-retrotunnel-net.conf      Netz-Kernelparameter
      /etc/systemd/system/vpn-fw-check.timer.d/50-takt.conf
@@ -192,7 +197,7 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
      Start der Plattform: S-0b mit "vpn-fw-load has-ruleset --voll"
                          (ANF-FW-13 a)
   g) READINESS: FIREWALL_RULESET_READY - Zustand VERSIEGELT oder BETRIEB
-     und Generation des Kernels = active.nft.
+     und Generation des Kernels = Generation des Buendels active.
   h) RESTART, RELOAD, RECOVERY: nftables.service oneshot, kein
      Auto-Restart; im Betrieb weder Neustart noch Stopp (BASE-050_070
      Abschnitt 9); Reload = vpn-fw-load reload; Wiederherstellung durch
@@ -200,14 +205,16 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
   i) CAPABILITIES UND SCHREIBBARE PFADE (BASE-005_050 Abschnitt 5):
      vpn-fw-load und vpn-fw-check: CAP_NET_ADMIN (nft, Routen,
      Weiterleitung und Netzparameter), AF_NETLINK, AF_UNIX (D-Bus);
-     schreibbar /etc/retrotunnel/firewall/ (active.*, lkg.*),
+     schreibbar /etc/retrotunnel/firewall/ (Verweise active und lkg,
+     Ordner ohne Verweis entfernen),
      /etc/nftables.conf, /etc/sysctl.d/60-retrotunnel-net.conf und der
      Drop-In des Takts (nur vpn-fw-load; danach daemon-reload ueber
      D-Bus), /run/retrotunnel/fw/ (status.json und aktivierung allein
      vpn-fw-load, check.json allein vpn-fw-check),
      /run/retrotunnel/policy/reconcile.request.d/ (recover).
      vpn-fw-render: AF_UNIX (Datenbank); schreibbar
-     /etc/retrotunnel/firewall/ (candidate.*, lockdown.nft) und - im
+     /etc/retrotunnel/firewall/ (Ordner unter buendel/, Verweis
+     candidate, lockdown.nft) und - im
      Modus --check von vpn-fw-render-check - allein
      /run/retrotunnel/fw/render-check.json. Sonst die Haertung des
      Standards (neu gefasst in v1.3).
@@ -223,13 +230,15 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
      ein Lauf laenger als das Intervall, beginnt der naechste danach
      (FW_CHECK_STEHT nach dem Dreifachen des Intervalls plus 60 s,
      BASE-050_070 Abschnitt 4); vpn-fw-render-check.service 120 s; Lock
-     bei recover mit falscher Generation und Sperre slots/.lock je
-     hoechstens 2 s.
+     bei recover mit falscher Generation, bei seal und bei lockdown
+     (danach ohne Lock; v1.4) und Sperre slots/.lock je hoechstens 2 s.
   l) STATUSDATEIEN UND MELDECODES: /run/retrotunnel/fw/status.json
      (vpn-fw-load), check.json (vpn-fw-check), render-check.json
      (BASE-050_070 Abschnitte 1 und 7.3); Ergebniscodes von vpn-fw-load
-     0 bis 9 (Abschnitt 3); Befunde von vpn-fw-check (Abschnitt 4, seit
-     v1.3 mit FW_SIEGEL_FEHLT, FW_SPEICHER_FUELLSTAND); FW_SPERRDATEI_FEHLT
+     0 bis 10 (Abschnitt 3; 10 LADESTAND_ABWEICHEND seit v1.4); Befunde
+     von vpn-fw-check (Abschnitt 4, seit v1.3 mit FW_SIEGEL_FEHLT,
+     FW_SPEICHER_FUELLSTAND, seit v1.4 mit FW_SIEGEL_ABWEICHUNG);
+     FW_SPERRDATEI_FEHLT
      (Abschnitt 3); FW_RENDER_ABGEBROCHEN, SCHEMA_MISMATCH und
      FW_EINGABEN_GEAENDERT des Renderers (Abschnitt 1).
   m) DATENBANKKONTO: system (BASE-005_060 D-5), allein vpn-fw-render
@@ -309,7 +318,7 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
                                             Entscheidung VB-0009
 
 ================================================================================
-8) STAND UND NACHZUG (neu in v1.2; fortgeschrieben in v1.3)
+8) STAND UND NACHZUG (neu in v1.2; fortgeschrieben in v1.3 und v1.4)
 ================================================================================
 
   BELEGSTAND: Konzept. Keine Implementierung, kein Labor- und kein
@@ -320,7 +329,10 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
   maschinelle Modulpruefung; dieser Abschnitt fehlte (BF-0056).
   Unabhaengig geprueft: das ganze Modul in Runde 1 des Blocks M2-050
   (2026-12-12, Fassung v1.2; BF-0165: kein BLOCKER, 4 MAJOR, 12 MINOR,
-  3 NICE). v1.3 arbeitet Runde 1 ein; ihre Bestaetigung ist Runde 2.
+  3 NICE). v1.3 arbeitet Runde 1 ein. Runde 2 (2026-12-12, Fassung v1.3;
+  BF-0166): 14 der 19 Kennungen behoben, fuenf teilweise; neu kein
+  BLOCKER, 2 MAJOR, 7 MINOR, 1 NICE. v1.4 arbeitet Runde 2 ein; ihre
+  Bestaetigung ist Runde 3, die letzte (REVIEW_STANDARD 10.6).
 
   NEU IN v1.2 (Nachzug Block M2-050):
     - Portabbildung je SA: Maps, Regeln LI- und OA-, Kette vom Typ
@@ -383,20 +395,46 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
     Neu: DEC-FW-22, FW-55, T-FW-83 bis T-FW-89, ANF-FW-14, ANF-FW-15,
     E-FW-15.
 
+  NEU IN v1.4 (Runde 2 eingearbeitet, BF-0166):
+    - Bekannte Quellen mit eigenem Budget (250 je Sekunde, Spitze
+      1.000); beide Klassen zusammen unter den halboffenen IKE-SAs;
+      Aufnahme in ipsec_bekannt erst nach der Zuordnung zum Platz, deren
+      Schluessel Markierung UND Adresse enthaelt; Aussage und Restrisiko
+      im Rahmen von BM-0042 (F-G026-01; ANF-FW-14 d, E-FW-16)
+    - Gesamtdeckel fuer Echo und Notzugang; Rechnung mit Spitzen;
+      hoechstens 40 % von vpn_fw_conntrack_max, geprueft beim Rendern
+      (F-G026-02; ANF-FW-16 an BASE-090)
+    - Ladeprobe lade_<Kennung>: kein Schreiber aendert ein neu geladenes
+      Regelwerk mit altem Stand; unseal mit Ladestand, Ergebnis 10
+      (F-G026-03; DEC-FW-23, FW-56, ANF-FW-03 i)
+    - Buendel als Ordner je Generation mit atomar ersetzten Verweisen
+      candidate, active, lkg (F-G026-04)
+    - Inhalt der Kette seal gegen den Zustand, Operation seal (F-G026-05)
+    - Faelle von recover: fremder Kommentar, Verlust im Riegel, Verlust
+      der zweiten Tabelle; lockdown wartet hoechstens 2 s; Reihenfolge
+      der Pruefungen (F-G026-06, F-G026-08 a)
+    - MTU im Pruefwert (F-G026-07; ANF-FW-15); l2tp_tabelle vor der
+      Freigabe der Sperre (F-G026-08 b); Tests T-FW-90 bis T-FW-96 und
+      Spitze von LN-02 (F-G026-09); FW-23, LN-01, IPv6-Liste, Zeitbasis
+      des Markers, Generation ohne Kommentar (F-G026-10)
+    Neu: DEC-FW-23, FW-56, T-FW-90 bis T-FW-96, ANF-FW-16, E-FW-16.
+
   OFFENE BEFUNDE AN DIESEM MODUL (sperren [DONE] von AP-K050;
   REVIEW_STANDARD 10.6 c):
-    BF-0165  Runde 1: 4 MAJOR, 12 MINOR, 3 NICE - eingearbeitet in v1.3,
-             zu bestaetigen in Runde 2
-    BF-0011  Notzugang (DEC-FW-16) - Runde 1 TEILWEISE; die Reste
-             (F-G025-02, -03, -11, -14) eingearbeitet in v1.3
-    BF-0041  Settings, Anteil BASE-050 - Runde 1 TEILWEISE; die Reste
-             (F-G025-10, -12 a) eingearbeitet in v1.3
+    BF-0166  Runde 2: 2 MAJOR, 7 MINOR, 1 NICE - eingearbeitet in v1.4,
+             zu bestaetigen in Runde 3
+    BF-0165  Runde 1 - in Runde 2 TEILWEISE (14 von 19); die Reste
+             (F-G025-08 bis -11, -16) als F-G026-03 bis -07 und -09 in
+             v1.4
+    BF-0011  Notzugang (DEC-FW-16) - in Runde 2 BESTAETIGT; offen, bis
+             Runde 3 die Hinweise F-G026-02 (4) und F-G026-06 bestaetigt
     BF-0053  Fundament-Dateien Stufe 1 (sperrt DONE, nicht TRAGFAEHIG)
     Mitgefuehrt aus BASE-030: BF-0161 - F-G021-01 und -03 in Runde 1
-    bestaetigt; der Anteil ANF-LT-19 von F-G021-02 (F-G025-01, -05, -13)
-    eingearbeitet in v1.3.
-    Geschlossen bzw. fuer AP-K050 bestaetigt in Runde 1: BF-0006
-    (BEHOBEN), BF-0056, BF-0084, BF-0086 c, BF-0100 c.
+    bestaetigt; der Anteil ANF-LT-19 von F-G021-02 in Runde 2 TEILWEISE
+    (F-G026-01), eingearbeitet in v1.4.
+    Geschlossen bzw. fuer AP-K050 bestaetigt: in Runde 1 BF-0006
+    (BEHOBEN), BF-0056, BF-0084, BF-0086 c, BF-0100 c; in Runde 2
+    BF-0041 (Anteil BASE-050; offen bleibt der Katalog, M2-090).
 
 ================================================================================
 CHANGELOG

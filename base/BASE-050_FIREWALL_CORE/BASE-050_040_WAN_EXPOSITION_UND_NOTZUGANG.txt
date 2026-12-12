@@ -73,7 +73,8 @@ ZWECK:
     dadurch als IPsec-Gateway erkennbar; das ist fuer XP-/Vista-
     Kompatibilitaet unvermeidbar und kein Verstoss gegen SZ-3.
   - Echo am WAN: ratenbegrenzt erlaubt (vpn_fw_wan_ping_rate_per_sec,
-    Vorschlag 5 je Sekunde und Quelle); Wert 0 schaltet Echo ab.
+    Vorschlag 5 je Sekunde und Quelle; insgesamt hoechstens 50 je
+    Sekunde, Spitze 100, fest seit v1.4); Wert 0 schaltet Echo ab.
     Begruendung: Erreichbarkeitsueberwachung und Fehlersuche; die
     Erkennbarkeit des Hosts aendert sich wegen IKE nicht.
   - Sichtbarkeit von Scans: nur ueber Zaehler (c_in_wan_other) und
@@ -111,13 +112,27 @@ ZWECK:
     vpn_fw_wan_new_*, fuer jede Klasse dieselben Werte). Ist der
     Zaehlerspeicher voll, wird verworfen (DEC-FW-15). m_wan_bek_v4 haelt
     nur Quellen aus ipsec_bekannt und kann nicht ueberlaufen.
-  - Gesamtdeckel: je einer fuer IW-10, IW-02 und IW-06, jeder mit den
-    Werten von vpn_fw_wan_new_global_*. Zweck ist die Begrenzung der
-    conntrack-Belegung bei gefaelschten Quelladressen: hoechstens drei
-    Deckel x Lebensdauer eines unbeantworteten UDP-Eintrags (30 s). Beim
-    Vorschlag sind das 180.000 Eintraege (v1.2: ein Deckel, 60.000),
-    unter vpn_fw_conntrack_max (524.288). Der Notzugang hat keinen
-    Gesamtdeckel, nur die Grenze je Quelle.
+  - Gesamtdeckel (neu gefasst in v1.4, F-G026-02): JEDE Regel, die am
+    WAN neue verfolgte Flows annimmt, hat einen. IW-10, IW-02 und IW-06
+    je einen mit den Werten von vpn_fw_wan_new_global_*; IW-01 (Echo)
+    50 je Sekunde, Spitze 100, und IW-07 (Notzugang) 20 je Sekunde,
+    Spitze 40, beide fest; IN-02 (c) ist auf 10 je Sekunde begrenzt.
+    Zweck ist die Begrenzung der conntrack-Belegung bei gefaelschten
+    Quelladressen. Ein unbeantworteter Eintrag lebt 30 s, also belegt
+    jede Regel hoechstens Rate x 30 s + Spitze:
+      IW-10, IW-02, IW-06   3 x (2.000 x 30 + 4.000) = 192.000
+      IW-01                 50 x 30 + 100            =   1.600
+      IW-07                 20 x 30 + 40             =     640
+      IN-02 (c)             10 x 30 + 5              =     305
+      zusammen beim Vorschlag                          194.545
+    Das sind 37 % von vpn_fw_conntrack_max (524.288); mindestens 60 %
+    bleiben fuer die Flows der Clients (300.000 bei 60 Flows je Client,
+    BASE-050_060 Abschnitt 5). REGEL: Die Summe mit den gerenderten
+    Werten - 3 x (Rate x 30 + Spitze) der Settings plus 2.545 fuer die
+    festen Anteile - ist hoechstens 40 % von vpn_fw_conntrack_max; sonst
+    entsteht kein Kandidat (BASE-050_070 R-e; Regelgruppe im Katalog:
+    ANF-FW-16). v1.2 und v1.3 rechneten ohne Spitzen und ohne Echo und
+    Notzugang, die dort nur eine Grenze je Quelle hatten.
   - ESP wird nicht verfolgt (PR-09) und nicht ratenbegrenzt; Pakete mit
     unbekannter SPI verwirft der Kernel.
 
@@ -133,10 +148,21 @@ ZWECK:
     Speicher noch Deckel (Abschnitt 3a). Waehrend der Flut scheitern nur
     Kunden mit neuer oder geaenderter Adresse; eine Flut auf den
     WireGuard-Port trifft nur WireGuard. Wer die Adressen vieler
-    bekannter Kunden faelscht, belegt deren Klasse; eine Flut, die die
-    Leitung selbst fuellt, wehrt nur der Anbieter ab. Das verbleibende
-    Restrisiko traegt der Betreiber (BM-0042; BASE-030_060 Abschnitt 5c;
-    die Beschreibung dort gleicht BASE-030 an, ANF-FW-14 a).
+    bekannter Kunden faelscht, belegt deren Klasse. Bekannt wird auch,
+    wer mit dem oeffentlichen PSK von echten Adressen aus SAs aufbaut
+    und L2TP spricht; solche Quellen konkurrieren mit den Kunden im
+    Budget der bekannten Quellen (seit v1.4 begrenzt, F-G026-01) - die
+    unbekannten trifft das nicht. Eine Flut, die die Leitung selbst
+    fuellt, wehrt nur der Anbieter ab. Das verbleibende Restrisiko - auch
+    "viele echte Adressen verzoegern neue Anmeldungen" - traegt der
+    Betreiber (BM-0042; BASE-030_060 Abschnitt 5c; die Beschreibung dort
+    gleicht BASE-030 an, ANF-FW-14 a).
+  - Eine Flut an mgmt_port mit gefaelschten Quellen belegt Speicher und
+    Deckel des Notzugangs; ein Handshake des Betreibers kann dann
+    scheitern, und es bleibt die Konsole des Hosters (Abschnitt 6.7).
+    Das galt schon ohne Deckel (voller Speicher m_wan_mgmt; F-G026-02
+    (4)); der Deckel schuetzt conntrack fuer alle anderen. Der Port ist
+    kein Geheimnis: Wer den Weg des Betreibers sieht, kennt ihn.
   - Mehrere Clients hinter einer gemeinsamen oeffentlichen Adresse teilen
     sich die Grenze je Quelle; der Vorschlag ist dafuer bemessen.
   - Die Dienste haben eigene Schutzmechanismen, die bestehen bleiben:
@@ -162,6 +188,8 @@ ZWECK:
     IKE-Nachrichten je bekannter    10/s, Spitze 50      IK-01, IK-02
     Quelle (UDP 500; UDP 4500 mit
     Non-ESP-Marker)
+    alle IKE-Nachrichten            gemeinsam 250/s,     IK-01, IK-02
+    bekannter Quellen (neu in v1.4) Spitze 1.000
     alle IKE-Nachrichten            gemeinsam 200/s,     IK-03
     unbekannter Quellen             Spitze 400
     IKE-Nachrichten je unbekannter  10/s, Spitze 50      IK-04, IK-05
@@ -175,7 +203,8 @@ ZWECK:
                                     Spitze 16
 
   SPEICHER
-    ipsec_bekannt    IPv4, hoechstens 65.536, Ablauf 7 Tage (LI-01)
+    ipsec_bekannt    IPv4, hoechstens 65.536, Ablauf 7 Tage (LI-01, nach
+                     der Zuordnung zum Platz; seit v1.4)
     m_ike_bek_v4     131.072 Quellen, Ablauf 60 s ohne Paket; haelt nur
                      Quellen aus ipsec_bekannt, kann nicht ueberlaufen
     m_ike_v4         65.536 Quellen, Ablauf 60 s ohne Paket; erhaelt
@@ -194,7 +223,9 @@ ZWECK:
   Neustart also 80 (Spitze 50 plus 10/s). XP und Vista fragen je Tunnel
   eine Sitzung an. Eine Flut gefaelschter Quellen belegt hoechstens das
   Budget der unbekannten Quellen und damit etwa 3.400 der 8.192
-  halboffenen IKE-SAs von strongSwan (LT-54). BELEGSTAND: Die Werte sind
+  halboffenen IKE-SAs von strongSwan (LT-54); die bekannten Quellen
+  belegen hoechstens 4.750, beide zusammen 8.150 (BASE-050_020
+  Abschnitt 3a; neu in v1.4, F-G026-01). BELEGSTAND: Die Werte sind
   nach dem Protokoll bemessen; das Laden der Regeln und die Zuordnung
   erzeugter Pakete hat BASE-030 im Labor geprueft, gemessen werden die
   Werte erst mit T-LT-70, -85, -86 und T-FW-74 bis -76 (berichtigt in
@@ -273,6 +304,8 @@ ZWECK:
     abgeschaltet und es bleibt nur die Konsole des Hosters (6.7).
 
   6.3 ERLAUBTER VERKEHR
+    - Neue Handshakes am WAN begrenzt IW-07 je Quelle und insgesamt (20
+      je Sekunde, Spitze 40; neu in v1.4, F-G026-02; Abschnitt 3).
     - IM-01: TCP zum SSH-Port von SERVICE_SSH. Sonst nichts.
     - IM-02: Echo an die Serveradresse von rtmgmt0 (Funktionspruefung).
     - Keine Weiterleitung von oder nach rtmgmt0 (FD-02), kein DNS-Zwang,

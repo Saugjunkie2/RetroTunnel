@@ -6,7 +6,7 @@ STATUS: ACTIVE
 
 ZWECK:
   Komponenten des Firewall-Kerns, die tragenden Schutzziele und die
-  Entscheidungen DEC-FW-01..22 mit Alternativen und Begruendung. Schliesst
+  Entscheidungen DEC-FW-01..23 mit Alternativen und Begruendung. Schliesst
   die im Bestand offenen Punkte zur Firewall (Abschnitt 5).
 
 ================================================================================
@@ -146,7 +146,9 @@ DEC-FW-05  LADEKETTE MIT NOTFALL-RIEGEL ("fail to lockdown")
     Kommentar der Tabelle erkennbar ("RIEGEL ..."). Verlassen wird er
     nur durch boot, den root ausloest; der Waechter vpn-fw-check hebt ihn
     nie auf - sonst verfehlte ein von Hand gesetzter Riegel bei einer
-    Kompromittierung sein Ziel.
+    Kompromittierung sein Ziel. Geht die Tabelle im Riegel verloren, laedt
+    recover wieder den Riegel, nicht das volle Regelwerk; lockdown wartet
+    hoechstens 2 s auf den Lock (neu in v1.4, F-G026-06).
 
 DEC-FW-06  WEITERLEITUNG IST AN DAS REGELWERK GEKOPPELT
   Entscheidung: net.ipv4.ip_forward und net.ipv6.conf.all.forwarding
@@ -369,7 +371,15 @@ DEC-FW-21  PORTABBILDUNG JE SA UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN
     in v1.3, F-G025-01): Bekannte Quellen (ipsec_bekannt) teilen mit
     unbekannten an keiner Stelle Budget, Zaehlerspeicher oder
     Gesamtdeckel; das Budget gilt fuer alle IKE-Nachrichten unbekannter
-    Quellen, nicht nur fuer die erste des Main Mode. Dazu verwirft das
+    Quellen, nicht nur fuer die erste des Main Mode. VERTRAUEN (neu in
+    v1.4, F-G026-01): Bekannte Quellen haben ein eigenes Budget (250
+    IKE-Nachrichten je Sekunde, Spitze 1.000), so dass beide Klassen
+    zusammen unter den halboffenen IKE-SAs von strongSwan bleiben; in
+    ipsec_bekannt kommt eine Adresse erst nach der Zuordnung zum Platz,
+    deren Schluessel Markierung UND Adresse der Bindung enthaelt. Bekannt
+    werden kann so nur, wer von einer echten Adresse aus eine SA aufbaut
+    - mit dem oeffentlichen PSK jeder, der das tut; er konkurriert dann
+    nur im Budget der bekannten Quellen (Restrisiko BM-0042). Dazu verwirft das
     Regelwerk Verbindungen zur Verwaltungsschnittstelle von accel-ppp
     (127.0.0.1:2001), die nicht von root kommen (OUT-04; ANF-LT-04).
   Begruendung: (a) verlangte eine Quelle in SQL, die es nicht gibt (die
@@ -411,6 +421,32 @@ DEC-FW-22  KEIN WEG IN NICHT-OEFFENTLICHE NETZE (neu in v1.3; F-G025-04)
     Server, also auch keine Ausnahme; eine Ausnahme waere eine Aenderung
     dieses Moduls. Der Server selbst (output) ist nicht betroffen.
 
+DEC-FW-23  LADEPROBE: KEIN SCHREIBEN IN EIN UNBEKANNTES REGELWERK
+           (neu in v1.4; F-G026-03)
+  Ausgangslage: recover laedt bei fehlender Tabelle OHNE auf den Lock zu
+    warten, damit der Host nicht ohne Filter bleibt (v1.3, F-G025-09 a);
+    lockdown soll im Notfall nicht auf einen langen Abgleich warten. Ein
+    Schreiber, der den Lock haelt, wuerde danach mit dem Stand von vorher
+    weiterschreiben: unseal loeste das Siegel einer neuen, leeren Tabelle
+    (SG1 lag vor dem Laden), und eine L2TP-Freigabe landete ohne ihre
+    Einschraenkung im neuen Regelwerk. Der Lock allein schuetzt also
+    nicht.
+  Alternativen: (a) recover und lockdown warten immer auf den Lock; (b)
+    unseal vergleicht den Ladestand vor dem Loesen; (c) jedes Laden legt
+    ein Objekt mit der Kennung des Ladens an, und jede schreibende
+    Transaktion verweist darauf.
+  Entscheidung: (c). Jedes Laden eines vollen Regelwerks legt die leere
+    Menge lade_<Kennung> an (BASE-050_020 Abschnitt 1.2); jede
+    schreibende Transaktion von vpn-policy-apply und unseal enthaelt
+    "flush set ... lade_<L0>" mit dem Ladestand, den der Schreiber kennt
+    (BASE-050_030 SV-7; ANF-FW-03 i). Nach einem Laden fehlt die Menge,
+    und die ganze Transaktion scheitert.
+  Begruendung: (a) liesse den Host bis zum Ende eines Abgleichs ohne
+    Filter bzw. den Notfall warten. (b) allein laesst eine Luecke
+    zwischen Vergleich und Transaktion und schuetzt die uebrigen
+    Schreiber nicht. (c) prueft im Kernel und in derselben Transaktion -
+    atomar, ohne Fenster - und gilt fuer jeden Schreiber gleich.
+
 ================================================================================
 4) BEWERTUNG GEGEN DEN VORGAENGER (XPN) UND DEN BESTAND
 ================================================================================
@@ -448,6 +484,8 @@ DEC-FW-22  KEIN WEG IN NICHT-OEFFENTLICHE NETZE (neu in v1.3; F-G025-04)
     von accel-ppp nur fuer root (DEC-FW-21; seit v1.2)
   - Sperre nicht-oeffentlicher Ziele fuer Clients (DEC-FW-22; seit v1.3);
     die Vorgaenger (B120, B063 9.4) kannten sie nicht
+  - Ladeprobe gegen das Schreiben in ein neu geladenes Regelwerk
+    (DEC-FW-23; seit v1.4)
 
 ================================================================================
 5) GESCHLOSSENE OFFENE PUNKTE

@@ -67,13 +67,23 @@ LESART:
 
     Dazu Inhalte, die NICHT vpn-policy-apply schreibt (neu in v1.2;
     Vertrag: BASE-050_030 Abschnitt 4a; ANF-LT-11, ANF-LT-19):
-    l2tp_in                      Map Markierung -> Slot-Port; Eintraege
-                                 nur von vpn-l2tp-slot (BASE-030)
+    l2tp_in                      Map Markierung . Adresse -> Slot-Port
+                                 (Adresse der Bindung im Schluessel seit
+                                 v1.4, ANF-FW-14 d); Eintraege nur von
+                                 vpn-l2tp-slot (BASE-030)
     l2tp_out                     Map Adresse . Slot-Port -> Markierung;
                                  ebenso
-    ipsec_bekannt                IPv4-Quellen mit entschluesseltem L2TP
-                                 (aus dem Paketweg, Ablauf 7 Tage,
+    ipsec_bekannt                IPv4-Quellen mit zugeordnetem L2TP
+                                 (aus dem Paketweg nach der Zuordnung
+                                 zum Platz, LI-01; Ablauf 7 Tage,
                                  hoechstens 65.536)
+
+    Dazu je Laden eine leere Menge (neu in v1.4; DEC-FW-23):
+    lade_<Kennung>               LADEPROBE: im Namen die Kennung des
+                                 Ladens (BASE-050_070 Abschnitt 7.3),
+                                 ohne Elemente; jede schreibende
+                                 Transaktion prueft sie (BASE-050_030
+                                 SV-7)
 
   1.3 ZAEHLERSPEICHER FUER RATENBEGRENZUNG (vom Paketpfad gefuellt)
 
@@ -95,11 +105,12 @@ LESART:
     m_icrq_adr_v4         je Quelladresse, dieselben Anfragen (LN-02)
     Alle mit Ablaufzeit und fester Maximalgroesse (BASE-050_060 Abschn. 4;
     die Speicher am WAN und der IKE-/L2TP-Grenzen: BASE-050_040
-    Abschnitte 3 und 3a). Das Budget unbekannter Quellen (IK-03) und die
-    Gesamtdeckel (IW-02, IW-06, IW-10) sind je EIN gemeinsamer Zaehler,
-    kein Zaehlerspeicher. Neu gefasst in v1.3 (F-G025-01): An keiner
-    Stelle teilen bekannte und unbekannte Quellen einen Speicher oder
-    einen Deckel.
+    Abschnitte 3 und 3a). Die Budgets der IKE-Nachrichten (bekannte
+    Quellen IK-01, unbekannte IK-03) und die Gesamtdeckel (IW-01, IW-02,
+    IW-06, IW-07, IW-10) sind je EIN gemeinsamer Zaehler, kein
+    Zaehlerspeicher. Neu gefasst in v1.3 (F-G025-01): An keiner Stelle
+    teilen bekannte und unbekannte Quellen einen Speicher oder einen
+    Deckel; seit v1.4 hat jede Klasse auch ein eigenes Budget (F-G026-01).
 
 ================================================================================
 2) KETTEN
@@ -142,15 +153,27 @@ LESART:
     ip retrotunnel_l2tp (nur IPv4): die Maps l2tp_in und l2tp_out; die
       Basiskette slot_ein (Typ filter, Haken prerouting, Prioritaet
       raw - 1, also vor pre_raw) mit SE-A "iifname WAN, UDP Zielport
-      1701, IPsec-Kontext: Quellport := l2tp_in[Markierung] -> accept
-      [c_l2tp_platz]" und SE-B "dieselben Pakete ohne Zuordnung -> drop
-      [c_l2tp_ohne_platz]"; die Basiskette out_route mit OA-01, OA-02.
-    inet retrotunnel: alles uebrige; l2tp_ein enthaelt dann LI-01 und an
-      Stelle von LI-02 und LI-03 "goto l2tp_neu" ohne Bedingung - jedes
-      Paket, das l2tp_ein erreicht, hat seinen Slot-Port schon.
+      1701, IPsec-Kontext: Quellport := l2tp_in[Markierung . Quelle]
+      -> accept [c_l2tp_platz]" und SE-B "dieselben Pakete ohne
+      Zuordnung -> drop [c_l2tp_ohne_platz]"; die Basiskette out_route
+      mit OA-01, OA-02.
+    inet retrotunnel: alles uebrige; l2tp_ein prueft dann statt der
+      Zuordnung den Quellport (neu gefasst in v1.4, F-G026-08 a):
+      LI-01 "Steuernachricht, Quellport im SLOT: Quelle in
+      ipsec_bekannt aufnehmen -> goto l2tp_neu", LI-02 "Quellport im
+      SLOT -> goto l2tp_neu", LI-03 "drop". Ein Paket ohne Slot-Port -
+      etwa wenn die Tabelle ip retrotunnel_l2tp fehlt - erreicht
+      accel-ppp so nie; den Verlust der Tabelle behandelt vpn-fw-check
+      wie eine fehlende Tabelle (BASE-050_070 Abschnitt 4). RESTFENSTER:
+      Bis dahin (hoechstens ein Pruefintervall) koennte ein Client
+      hinter derselben Adresse wie ein anderer dessen Slot-Port selbst
+      eintragen; das verlangt den Ausweichweg, den Verlust der Tabelle
+      und einen boeswilligen Nachbarn hinter demselben NAT.
   In welcher Tabelle die Maps liegen, steht im Feld l2tp_tabelle der
   Statusdatei (BASE-050_070 Abschnitt 7.3); vpn-l2tp-slot schreibt dort
-  hinein (ANF-FW-14 b).
+  hinein (ANF-FW-14 b). vpn-fw-load schreibt das Feld, bevor es die
+  Sperre slots/.lock freigibt bzw. restore anstoesst (neu in v1.4,
+  F-G026-08 b).
 
 ================================================================================
 3) pre_raw — FRUEHE VERWERFUNG (vor conntrack und NAT)
@@ -206,9 +229,12 @@ LESART:
 
   (neu gefasst in v1.3, F-G025-01)
   IK-01  Quelle in ipsec_bekannt, je Quelle unter 10
-         Nachrichten je Sekunde, Spitze 50 (m_ike_bek_v4) -> return
+         Nachrichten je Sekunde, Spitze 50 (m_ike_bek_v4),
+         UND unter dem Budget bekannter Quellen (250 je
+         Sekunde, Spitze 1.000; neu in v1.4)              -> return
                                                              [c_ike_bekannt]
-  IK-02  Quelle in ipsec_bekannt (Grenze ueberschritten)  -> drop
+  IK-02  Quelle in ipsec_bekannt (eine Grenze
+         ueberschritten oder Speicher voll)               -> drop
                                                              [c_ike_bekannt_rate]
   IK-03  (unbekannte Quelle) ueber dem gemeinsamen Budget
          unbekannter Quellen (200 Nachrichten je Sekunde,
@@ -223,9 +249,10 @@ LESART:
     Flows: Viele IKE-SAs teilen einen Flow (ANF-LT-19). Die Grenzen fuer
     neue Flows (IW-02, IW-10) gelten zusaetzlich.
   - GETRENNT: Bekannte Quellen (ipsec_bekannt) haben einen eigenen
-    Speicher (IK-01) und einen eigenen Gesamtdeckel fuer neue Flows
-    (IW-10); sie zaehlen nicht zum Budget der unbekannten (IK-03) und
-    teilen mit ihnen nichts. Eine Flut gefaelschter Quellen - gleich in
+    Speicher und ein eigenes Budget (IK-01; Budget neu in v1.4,
+    F-G026-01) und einen eigenen Gesamtdeckel fuer neue Flows (IW-10);
+    sie zaehlen nicht zum Budget der unbekannten (IK-03) und teilen mit
+    ihnen nichts. Eine Flut gefaelschter Quellen - gleich in
     welcher Form an UDP 500 oder 4500 - verbraucht so allein Budget,
     Speicher und Deckel der unbekannten Quellen. v1.2 nahm nur erste
     Nachrichten des Main Mode in das Budget, und bekannte wie unbekannte
@@ -235,6 +262,22 @@ LESART:
     nur fuer die erste des Main Mode; die Erkennung der ersten Nachricht
     entfaellt (ANF-FW-14 a an BASE-030). 200 Nachrichten je Sekunde
     tragen etwa 40 Aufbauten je Sekunde (fuenf Nachrichten je Aufbau).
+  - BUDGET DER BEKANNTEN (neu in v1.4, F-G026-01): In IK-01 wird zuerst
+    die Grenze je Quelle geprueft, dann das Budget; eine Quelle ueber
+    ihrer Grenze verbraucht kein Budget. Bekannt wird auch, wer mit dem
+    oeffentlichen PSK von einer echten Adresse aus eine SA aufbaut und
+    L2TP spricht (Abschnitt 3b); solche Quellen konkurrieren mit den
+    Kunden nur in diesem Budget. 250 je Sekunde tragen den Neuaufbau
+    nach einem Neustart: 1.000 Kunden mit je fuenf Nachrichten in etwa
+    16 s (Spitze 1.000, danach 250 je Sekunde).
+  - SUMME BEIDER KLASSEN (neu in v1.4, F-G026-01): Nur die erste
+    Nachricht des Main Mode legt eine halboffene IKE-SA an; sie endet
+    nach 15 s (BASE-030_060 Abschnitt 5c). Selbst wenn jede
+    durchgelassene Nachricht eine erste waere, belegen unbekannte
+    Quellen hoechstens 200 x 15 + 400 = 3.400 und bekannte hoechstens
+    250 x 15 + 1.000 = 4.750 halboffene IKE-SAs, zusammen 8.150 - unter
+    init_limit_half_open 8.192 (LT-54). Keine Flut, gleich welcher
+    Klasse, belegt so die ganze Grenze von strongSwan.
   - KEIN UEBERLAUF: m_ike_v4 erhaelt Schluessel nur im Takt des Budgets
     (Spitze 400, dann 200 je Sekunde; Ablauf 60 s: hoechstens 12.400 von
     65.536).
@@ -251,20 +294,24 @@ LESART:
     Abschnitt 5)
 ================================================================================
 
-  l2tp_ein (nur aus PR-11)
-  LI-01  L2TP-Steuernachricht (T-Bit gesetzt): Quelle in
+  l2tp_ein (nur aus PR-11; neu gefasst in v1.4, F-G026-01)
+  LI-01  L2TP-Steuernachricht (T-Bit gesetzt): Quellport :=
+         Slot-Port aus l2tp_in zu Markierung und Quelle des
+         Pakets; gelingt die Zuordnung, Quelle in
          ipsec_bekannt aufnehmen bzw. ihren Ablauf auf
-         7 Tage setzen                                    (kein Urteil)
-  LI-02  Quellport := Slot-Port aus l2tp_in zur
-         Markierung des Pakets; gelingt die Zuordnung     -> goto l2tp_neu
+         7 Tage setzen                                    -> goto l2tp_neu
+                                                             [c_l2tp_platz]
+  LI-02  Quellport := Slot-Port aus l2tp_in zu Markierung
+         und Quelle; gelingt die Zuordnung                -> goto l2tp_neu
                                                              [c_l2tp_platz]
   LI-03  (keine Zuordnung)                                -> drop
                                                              [c_l2tp_ohne_platz]
 
-  l2tp_neu (nur aus LI-02; neu gefasst in v1.3, F-G025-05)
+  l2tp_neu (nur aus LI-01 und LI-02; neu gefasst in v1.3, F-G025-05)
   LN-01  keine Anfrage nach einer neuen Sitzung (ICRQ)     -> return
-  LN-02  ICRQ: je Quelle und Slot-Port unter 3 je Minute
-         (m_icrq_tun_v4) UND je Quelle unter 8 je Minute,
+  LN-02  ICRQ: je Quelle und Slot-Port unter 3 je Minute,
+         Spitze 3 (m_icrq_tun_v4; Spitze neu in v1.4)
+         UND je Quelle unter 8 je Minute,
          Spitze 16 (m_icrq_adr_v4)                        -> return
                                                              [c_l2tp_icrq_ok]
   LN-03  ICRQ (eine Grenze ueberschritten oder Speicher
@@ -285,8 +332,9 @@ LESART:
   Nachricht des Main Mode traegt Responder-SPI 0 und Austauschtyp 2.
 
   ERLAEUTERUNG
-  - LI-02 setzt den Quellport VOR dem Verbindungszustand (Prioritaet
-    raw): conntrack und accel-ppp sehen je SA einen eigenen Flow
+  - LI-01 und LI-02 setzen den Quellport VOR dem Verbindungszustand
+    (Prioritaet raw): conntrack und accel-ppp sehen je SA einen eigenen
+    Flow
     P:Slot-Port. Ohne Eintrag wird verworfen - Unterbrechung, nie
     Fehlzustellung (LT-37).
   - "goto" statt "jump": Nach l2tp_neu kehrt die Auswertung nach
@@ -299,10 +347,10 @@ LESART:
     waehlt Policy und SA der Markierung (E-LT-30). OUT-02 in output
     (Prioritaet filter) prueft danach, dass das Paket verschluesselt
     wird.
-  - Allein OA-01 setzt eine Markierung auf ein Paket; LI-02 setzt den
-    Quellport aus der Markierung (ANF-LT-11 a; Wortlaut berichtigt in
-    v1.3, F-G025-12 e). Die Paketmarke gehoert ganz den SA-Markierungen
-    (ANF-FW-09).
+  - Allein OA-01 setzt eine Markierung auf ein Paket; LI-01 und LI-02
+    setzen den Quellport aus Markierung und Quelle (ANF-LT-11 a; Wortlaut
+    berichtigt in v1.3, F-G025-12 e). Die Paketmarke gehoert ganz den
+    SA-Markierungen (ANF-FW-09).
   - LN-02 und LN-03 haben die Form "durchlassen solange unter Grenze":
     Ein voller Speicher verwirft ICRQ und oeffnet nichts. Bemessung:
     Schluessel entstehen nur aus ICRQ von SAs mit Platz; je 120 s ohne
@@ -317,10 +365,25 @@ LESART:
   - Ein verworfener Versuch kann das Kontingent je Tunnel schon
     verbraucht haben, wenn erst die Grenze je Quelle greift - strenger,
     nie offener.
-  - ipsec_bekannt fuellt allein LI-01: Ohne gueltige SA entschluesselt
-    der Kernel nichts; gefaelschte Quellen gelangen nie hinein. Ist die
-    Menge voll, wird die Quelle nicht aufgenommen und gilt als
-    unbekannt - strenger, nie offener.
+  - ZUORDNUNG UND BEKANNTE QUELLEN (neu gefasst in v1.4, F-G026-01):
+    Der Schluessel von l2tp_in ist die Markierung der SA UND die Adresse
+    P, an die vpn-l2tp-slot den Platz gebunden hat (ANF-FW-14 d). Nimmt
+    der Kernel ESP in UDP mit fremder Aussenquelle an (Annahme
+    E-FW-16), trifft ein solches Paket keinen Platz: LI-03 verwirft es,
+    es erreicht weder accel-ppp noch ipsec_bekannt. ipsec_bekannt fuellt
+    allein LI-01, und erst nach gelungener Zuordnung. "Bekannt" heisst
+    damit: Ueber eine SA mit gebundenem Platz lief von dieser Adresse
+    L2TP. Das erreicht auch, wer mit dem oeffentlichen PSK (BM-0039) von
+    einer echten Adresse aus eine SA aufbaut - nicht aber eine
+    gefaelschte Quelle ohne Rueckweg. Solche Quellen konkurrieren mit
+    den Kunden nur im Budget der bekannten (Abschnitt 3a); das
+    Restrisiko "viele echte Adressen verzoegern neue Anmeldungen" traegt
+    der Betreiber (BM-0042). Ist die Menge voll, scheitert in LI-01 die
+    Aufnahme; LI-02 ordnet das Paket trotzdem zu, und die Quelle gilt
+    als unbekannt - strenger, nie offener. Wechselt die Adresse eines
+    Clients waehrend der SA (NAT), findet er keinen Platz mehr; sein
+    L2TP-Weg endet wie in accel-ppp, dessen Tunnel an die Gegenstelle
+    gebunden ist, und der Client baut neu auf.
 
 ================================================================================
 4) nat_pre — DNS-ZWANG
@@ -367,7 +430,9 @@ LESART:
       IW-01, IW-10, IW-02 bis IW-09 - die Kennung IW-10 kam in v1.3 hinzu)
 
   IW-01  ICMP/ICMPv6 Echo-Anfrage, je Quelle unter
-         vpn_fw_wan_ping_rate_per_sec                     -> accept [c_in_wan_ping]
+         vpn_fw_wan_ping_rate_per_sec (m_wan_ping) UND
+         unter dem Gesamtdeckel des Echos (50 je Sekunde,
+         Spitze 100; neu in v1.4)                         -> accept [c_in_wan_ping]
          (Wert 0 = Regel entfaellt)
   IW-10  UDP Zielport 500 oder 4500, neu, Quelle in
          ipsec_bekannt, je Quelle unter Grenze
@@ -385,7 +450,9 @@ LESART:
          (m_wan_wg) UND unter dem Gesamtdeckel von
          WireGuard                                        -> accept [c_in_wg]
   IW-07  UDP Zielport mgmt_port, neu, je Quelle unter
-         Grenze (m_wan_mgmt)                              -> accept [c_in_mgmt_hs]
+         Grenze (m_wan_mgmt) UND unter dem Gesamtdeckel
+         des Notzugangs (20 je Sekunde, Spitze 40; neu
+         in v1.4)                                         -> accept [c_in_mgmt_hs]
   IW-08  UDP Zielport 500, 4500, wg_port, mgmt_port
          (Grenze ueberschritten)                          -> drop [c_in_wan_rate]
   IW-09  alles andere                                     -> drop [c_in_wan_other]
@@ -438,12 +505,16 @@ LESART:
     Flow an und fiele an IW-09 - die Verlaengerung der Adresse
     scheiterte. Ohne DHCP am WAN laeuft die Regel leer. Am Port 68
     lauscht nur der DHCP-Client des Servers.
-  - KLASSEN AM WAN (neu in v1.3, F-G025-01): Bekannte IKE-Quellen
-    (IW-10), unbekannte IKE-Quellen (IW-02), WireGuard (IW-06) und der
-    Notzugang (IW-07) haben je eigene Speicher; die ersten drei haben je
-    einen eigenen Gesamtdeckel (Werte: BASE-050_040 Abschnitt 3). Eine
-    Flut an einem Port verbraucht so nur Speicher und Deckel ihrer
-    Klasse; den Notzugang erreicht sie nicht.
+  - KLASSEN AM WAN (neu in v1.3, F-G025-01; ergaenzt in v1.4,
+    F-G026-02): Echo (IW-01), bekannte IKE-Quellen (IW-10), unbekannte
+    IKE-Quellen (IW-02), WireGuard (IW-06) und der Notzugang (IW-07)
+    haben je eigene Speicher und je einen eigenen Gesamtdeckel; jede
+    Regel, die am WAN neue verfolgte Flows annimmt, hat damit eine
+    Gesamtgrenze (Werte und Summe gegen conntrack: BASE-050_040
+    Abschnitt 3). Eine Flut an einem Port verbraucht so nur Speicher und
+    Deckel ihrer Klasse; den Notzugang erreicht eine Flut an einem
+    anderen Port nicht. Eine Flut an mgmt_port selbst belegt den Deckel
+    des Notzugangs; dann bleibt die Konsole (BASE-050_040 Abschnitt 6).
   - IV-01: Aus dem VPN sind lokal NUR Adressen des SERVICE_NET
     ansprechbar, nicht die WAN-Adresse des Servers. Die Gateway-Anker
     (SERVICE_GW_PPP, SERVICE_GW_WG) liegen im SERVICE_NET; sie weist
@@ -544,8 +615,10 @@ LESART:
     198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4,
     240.0.0.0/4
   nichtoeffentlich_v6 (fest):
-    ::/128, ::1/128, ::ffff:0:0/96, 100::/64, 2001:db8::/32, fc00::/7,
-    fe80::/10, ff00::/8
+    ::/128, ::1/128, ::ffff:0:0/96, 64:ff9b:1::/48, 100::/64,
+    2001:db8::/32, 3fff::/20, 5f00::/16, fc00::/7, fe80::/10, ff00::/8
+    (64:ff9b:1::/48, 3fff::/20 und 5f00::/16 ergaenzt in v1.4,
+    F-G026-10 c: lokale Uebersetzung, Dokumentation, SRv6)
 
   WIRKUNG (FD-18): Kein Client erreicht ueber das WAN ein Ziel, das kein
   Internet ist - nicht das Netz des Hosters (private Bereiche, Carrier-
@@ -604,7 +677,10 @@ LESART:
   GELOEST:     Kette ist leer (Ruecksprung ohne Wirkung)
 
   Die Kette wird nur aus IN-04 und FD-03 angesprungen und betrifft damit
-  ausschliesslich awg0. Zustandswechsel: BASE-050_070 Abschnitt 3.
+  ausschliesslich awg0. Zustandswechsel: BASE-050_070 Abschnitt 3. Ihren
+  Inhalt prueft vpn-fw-check gegen den Zustand: VERSIEGELT genau SE-01,
+  GELOEST leer; jede Abweichung fuehrt zu seal (BASE-050_070 Abschnitt
+  4; neu in v1.4, F-G026-05).
 
 ================================================================================
 9) PAKETWEGE (zur Kontrolle der Reihenfolge)

@@ -43,17 +43,19 @@ RENDERN UND SCHREIBWEG
 
   T-FW-02  [L] Zweimal rendern bei gleichen Eingaben: identischer Hash.
             Ein Setting entfernen bzw. ungueltig setzen: Rendern bricht
-            ab, active.nft und Kernel-Zustand unveraendert, Meldung
+            ab, das Buendel active und der Kernel-Zustand unveraendert,
+            Meldung
             vorhanden. [FW-03, FW-46]
 
   T-FW-81  [L] (neu in v1.2) Weitere Eingabefehler: registry.json fehlt
             oder ihre Pruefsumme stimmt nicht; Schema-Stand ungleich dem
             Soll; eine Regelgruppe (z. B. FK-a, FK-h) verletzt; eine
-            Portliste mit 33 Eintraegen. Jedes Mal entsteht weder
+            Portliste mit 33 Eintraegen; Gesamtdeckel am WAN ueber 40 %
+            von vpn_fw_conntrack_max (v1.4). Jedes Mal entsteht weder
             Kandidat noch Notfall-Riegel, die vorhandenen Dateien und der
             Kernel bleiben unveraendert, und die Meldung nennt Key bzw.
             Grund. "vpn-fw-render --check" schreibt nichts und meldet
-            eine geaenderte Eingabe als Abweichung zu active.nft.
+            eine geaenderte Eingabe als Abweichung zum Buendel active.
             [FW-03]
 
   T-FW-03  [K] Strukturpruefung des Kandidaten: alle Ordnungsbedingungen
@@ -99,13 +101,15 @@ LADEN, ZUSTAENDE, VERLUSTSCHUTZ
             accel-ppp, strongswan und awg-quick@awg0 starten nicht.
             systemctl stop nftables beendet die Tunnel-Units. [FW-07]
 
-  T-FW-11  [L] Ladekette: active.nft unbrauchbar -> lkg.nft wird geladen,
+  T-FW-11  [L] Ladekette: active/regelwerk.nft unbrauchbar ->
+            lkg/regelwerk.nft wird geladen,
             Meldung. Beide unbrauchbar -> Zustand RIEGEL, Unit
             gescheitert, Weiterleitung aus, vom WAN nur der Notzugang
             erreichbar. [FW-08]
 
-  T-FW-12  [L] Nach boot, nach recover und nach Handladen von active.nft
-            wird Verkehr von und zu awg0 verworfen (Zaehler c_seal). Nach
+  T-FW-12  [L] Nach boot, nach recover und nach Handladen von
+            active/regelwerk.nft wird Verkehr von und zu awg0 verworfen
+            (Zaehler c_seal). Nach
             erfolgreichem Abgleich ist das Siegel geloest. unseal ohne
             bestaetigte Vorbedingung wird abgelehnt. [FW-09]
 
@@ -135,7 +139,8 @@ LADEN, ZUSTAENDE, VERLUSTSCHUTZ
             blockiertem Lock: Bei fehlender Tabelle laedt recover dennoch
             sofort versiegelt, bei falscher Generation wartet es auf den
             Lock und prueft erneut (erweitert in v1.3). Variante mit
-            unbrauchbarem active.nft und lkg.nft: Riegel, Weiterleitung
+            unbrauchbarem active/regelwerk.nft und lkg/regelwerk.nft:
+            Riegel, Weiterleitung
             aus. Nach jedem Umschalten der Weiterleitung stimmen die
             Kernelparameter mit der Vorgabe ueberein. Gemessene Zeiten
             und Protokolleintraege liegen vor. [FW-11, FW-48, FW-06]
@@ -170,7 +175,11 @@ WAN
             geschlossene WAN-Ports, gefaelschte Quellen: Logvolumen
             bleibt begrenzt, das System bleibt bedienbar, die
             conntrack-Belegung bleibt unter dem rechnerischen Deckel.
-            [FW-16, FW-44]
+            Dazu je eine Flut mit gefaelschten Quellen auf Echo und auf
+            mgmt_port: Jede Klasse bleibt an ihrem Gesamtdeckel, die
+            conntrack-Belegung unter der Summe aus BASE-050_040
+            Abschnitt 3, und neue Flows anderer Klassen gelingen
+            (erweitert in v1.4, F-G026-02). [FW-16, FW-44]
 
   T-FW-22  [L] Unter derselben Flut laufen bestehende IPsec- und
             WireGuard-Tunnel weiter; ein neuer Verbindungsaufbau von
@@ -413,11 +422,16 @@ NOTZUGANG
             Lauf, der Notzugang erreichbar. Erst "vpn-fw-load boot" durch
             root fuehrt nach VERSIEGELT. [FW-08]
 
-  T-FW-84  [L] (neu in v1.3) boot endet im RIEGEL (active.nft und lkg.nft
-            unbrauchbar): Die folgenden Laeufe von vpn-fw-check laden
-            nicht erneut. Wird eine Regel des Riegels von Hand geaendert,
-            stellt "lockdown" den Riegel wieder her - nie das volle
-            Regelwerk. [FW-08, FW-11]
+  T-FW-84  [L] (neu in v1.3) boot endet im RIEGEL (active/regelwerk.nft
+            und lkg/regelwerk.nft unbrauchbar): Die folgenden Laeufe von
+            vpn-fw-check laden nicht erneut. Wird eine Regel des Riegels
+            von Hand geaendert, stellt "lockdown" den Riegel wieder her -
+            nie das volle Regelwerk. Wird die Tabelle im Riegel
+            geloescht, laedt recover wieder den Riegel; traegt eine
+            Tabelle einen fremden oder keinen Kommentar, laedt recover
+            unter dem Lock versiegelt; lockdown bei gehaltenem Lock laedt
+            nach hoechstens 2 s ohne ihn (erweitert in v1.4, F-G026-06).
+            [FW-08, FW-11]
 
   T-FW-64  [L] Ein Handshake auf rtmgmt0 erzeugt innerhalb eines
             Pruefintervalls ein Ereignis, auch bei gestoppter Datenbank.
@@ -491,12 +505,14 @@ PORTABBILDUNG UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN (neu in v1.2)
             mit Marker, neue Flows an UDP 4500 ohne Marker: Ein Client,
             dessen Adresse in ipsec_bekannt steht, verbindet jedes Mal;
             je Flutform ist das Ergebnis dokumentiert. Eine gefaelschte
-            Quelle gelangt nie in ipsec_bekannt. ipsec_bekannt bleibt
+            Quelle ohne eigene SA gelangt nie in ipsec_bekannt (mit
+            eigener SA: T-FW-91, T-FW-92). ipsec_bekannt bleibt
             ueber activate erhalten und ist nach boot und recover leer
             (erweitert in v1.3, F-G025-01). [FW-53, FW-16]
 
   T-FW-76  [L] Anfragen nach neuen L2TP-Sitzungen: je Tunnel die vierte
-            in einer Minute verworfen, je Adresse ueber 8 je Minute
+            in einer Minute verworfen (Spitze 3, festgelegt in v1.4),
+            je Adresse ueber 8 je Minute
             (Spitze 16); andere Steuernachrichten und Datenpakete und
             bestehende Sitzungen unberuehrt. Ein voller Speicher
             verwirft ICRQ und meldet FW_SPEICHER_FUELLSTAND ab 80 %
@@ -511,12 +527,18 @@ PORTABBILDUNG UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN (neu in v1.2)
             ip retrotunnel_l2tp in derselben Transaktion; T-FW-71 und
             T-FW-74 bis T-FW-76 bestehen auf beiden Wegen, und der Helfer
             schreibt in die Tabelle laut l2tp_tabelle (erweitert in v1.3);
-            die Erkennung von ICRQ trifft echte Clients (XP, Vista).
-            [FW-52, FW-53]
+            die Erkennung von ICRQ trifft echte Clients (XP, Vista). Im
+            Ausweichweg: Wird die Tabelle ip retrotunnel_l2tp geloescht,
+            erreicht kein Paket ohne Slot-Port accel-ppp, und
+            vpn-fw-check stellt beide Tabellen mit recover her; wechselt
+            eine Aktivierung den Weg, schreibt ein UP waehrend der
+            Aktivierung in die neue Tabelle (erweitert in v1.4,
+            F-G026-08). [FW-52, FW-53]
 
   T-FW-85  [L] (neu in v1.3) Je Tunnel und Rolle: 169.254.169.254,
-            10.0.0.1, 172.16.0.1, 192.168.0.1, 100.64.0.1, fc00::1 und
-            fe80::1 sind ueber das WAN nicht erreichbar (abgewiesen,
+            10.0.0.1, 172.16.0.1, 192.168.0.1, 100.64.0.1, fc00::1,
+            fe80::1, 3fff::1 und 64:ff9b:1::1 sind ueber das WAN nicht
+            erreichbar (abgewiesen,
             c_fwd_nichtoeffentlich zaehlt), auch nicht in einem Flow, der
             vor dem Aktivieren bestand; oeffentliche Ziele sind
             erreichbar; der Server selbst erreicht den Metadaten-Dienst
@@ -538,7 +560,8 @@ PORTABBILDUNG UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN (neu in v1.2)
             Takt von 5 s laeuft: kein recover und kein
             FW_GENERATION_FALSCH; status.json schreibt allein vpn-fw-load,
             check.json allein vpn-fw-check; letzte_aktivierung faellt nie
-            zurueck; reload laesst lkg.* unveraendert; nach unseal und
+            zurueck; reload laesst den Verweis lkg unveraendert; nach
+            unseal und
             einem Pruefintervall keine FW_STRUKTUR_ABWEICHUNG; ein Rest in
             allowed_l2tp zu einem verschwundenen Interface laesst die
             Konsistenzpruefung nicht scheitern. [FW-10, FW-45]
@@ -547,9 +570,60 @@ PORTABBILDUNG UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN (neu in v1.2)
             vpn-fw-render-check meldet FW_EINGABEN_GEAENDERT binnen 300 s,
             auch ohne Panel; nach Rendern und activate verschwindet die
             Meldung. Takt, Pruefwerte und Kernelparameter aendern sich
-            erst mit activate. Ein neuer wg_listen_port wird an awg0 erst
-            angewandt, nachdem die Firewall ihn oeffnet (ANF-FW-15).
+            erst mit activate. Ein neuer wg_listen_port und eine neue
+            wg_tunnel_mtu werden an awg0 erst angewandt, nachdem die
+            Firewall sie aktiviert hat (ANF-FW-15; MTU seit v1.4).
             [FW-03]
+
+  T-FW-90  [L] (neu in v1.4) Ladeprobe: Die Tabelle wird zwischen SG1 und
+            unseal geloescht; recover laedt ohne Lock; unseal endet mit
+            10 LADESTAND_ABWEICHEND, das Siegel bleibt, der Abgleich
+            beginnt neu und loest es danach. Ebenso scheitert eine
+            Freigabe in allowed_l2tp, deren Einschraenkung vor dem Laden
+            geschrieben wurde, als ganze Transaktion; nach dem Neubeginn
+            stimmen beide. [FW-56, FW-09]
+
+  T-FW-91  [L] (neu in v1.4) Ein Client mit eigener SA sendet ESP in UDP
+            4500 mit fremder Aussenquelle (E-FW-16): Das entschluesselte
+            L2TP trifft keinen Platz (c_l2tp_ohne_platz), erreicht
+            accel-ppp nicht, und die fremde Adresse kommt nicht in
+            ipsec_bekannt; der L2TP-Weg anderer Clients bleibt. [FW-52,
+            FW-53]
+
+  T-FW-92  [L] (neu in v1.4) 2.000 echte Adressen bauen mit dem
+            oeffentlichen PSK SAs auf, werden bekannt und fluten danach
+            IKE: Die bekannte Klasse bleibt am Budget von 250 je Sekunde
+            (Spitze 1.000), die halboffenen IKE-SAs bleiben unter 8.192,
+            Clients unbekannter Adressen verbinden; das Ergebnis fuer
+            bekannte Kunden ist dokumentiert. [FW-53]
+
+  T-FW-93  [L] (neu in v1.4) Ordnung und Sperrdateien: nftables.service
+            startet nach systemd-tmpfiles-setup.service; fehlt die
+            Lock-Datei, laeuft boot mit FW_SPERRDATEI_FEHLT, reload endet
+            mit EINGABE_FEHLT, recover bei fehlender Tabelle und lockdown
+            laufen; fehlt slots/.lock, laufen activate und reload ohne
+            diese Sperre und melden es. [FW-11]
+
+  T-FW-94  [L] (neu in v1.4) ipsec_bekannt mit 65.536 Elementen: Eine neue
+            Quelle wird nicht aufgenommen, ihr L2TP wird trotzdem
+            zugeordnet (LI-02), ihre IKE-Nachrichten zaehlen zum Budget
+            der unbekannten Quellen; FW_SPEICHER_FUELLSTAND ab 80 %.
+            [FW-53]
+
+  T-FW-95  [L] (neu in v1.4) Siegel: Im Zustand BETRIEB wird eine Regel in
+            seal eingefuegt -> FW_SIEGEL_ABWEICHUNG, seal, Zustand
+            VERSIEGELT, der Abgleich loest es wieder; im Zustand
+            VERSIEGELT wird seal geleert -> FW_SIEGEL_FEHLT, seal. Die
+            Abweichung bleibt hoechstens ein Pruefintervall bestehen.
+            [FW-09]
+
+  T-FW-96  [L] (neu in v1.4) Buendel: activate wird zwischen den beiden
+            Verweisen abgebrochen -> lkg und active zeigen auf dasselbe
+            alte, ganze Buendel; nach dem Fenster des Markers meldet
+            vpn-fw-check FW_GENERATION_FALSCH, und recover laedt das alte
+            Regelwerk versiegelt. Ein Marker nach einem Absturz wirkt
+            hoechstens 60 s. Ordner ohne Verweis entfernt das naechste
+            activate. [FW-10]
 
 ================================================================================
 CHANGELOG

@@ -61,6 +61,19 @@ ZWECK:
        connect_pending und allowed_l2tp (GR-05, POL-04). Reste nach
        Fehlern sind zulaessig, soweit sie SPERREND wirken, und werden vom
        Abgleich entfernt.
+  SV-7 LADEPROBE (neu in v1.4; DEC-FW-23; F-G026-03): Jedes Laden legt
+       die leere Menge lade_<Kennung> an, im Namen die Kennung des
+       Ladens (BASE-050_070 Abschnitt 7.3). Jede schreibende Transaktion
+       von vpn-policy-apply enthaelt "flush set inet retrotunnel
+       lade_<L0>" mit dem Ladestand L0, den der Schreiber zu Beginn
+       gelesen hat (BASE-080_040 L0); ebenso unseal (BASE-050_070
+       Abschnitt 3). Wurde seitdem geladen - auch ohne Lock durch
+       recover oder lockdown -, fehlt die Menge, und die GANZE
+       Transaktion scheitert: Kein Element landet in einem Regelwerk,
+       dessen Stand der Schreiber nicht kennt. Der Schreiber beginnt neu
+       (ANF-FW-03 i). Die Elemente der Maps (vpn-l2tp-slot) brauchen die
+       Probe nicht: Sie beschreiben eine bestehende SA, gelten in jedem
+       Regelwerk, und restore stellt sie nach jedem Laden her.
 
 ================================================================================
 2) connect_pending_v4 / _v6 — GATE DES WIREGUARD-PFADS
@@ -166,10 +179,13 @@ ZWECK:
 ================================================================================
 
   l2tp_in, l2tp_out — MAPS DER PORTABBILDUNG (ANF-LT-11; DEC-FW-21)
-    BEDEUTUNG: Zuordnung Markierung der CHILD_SA -> Slot-Port (Eingang,
-      LI-02) und Adresse . Slot-Port -> Markierung (Ausgang, OA-01).
-      Ohne Eintrag wird entschluesseltes bzw. ausgehendes L2TP verworfen
-      (LI-03, OA-02) - Unterbrechung, nie Fehlzustellung (LT-37).
+    BEDEUTUNG: Zuordnung Markierung der CHILD_SA . Adresse P der
+      Bindung -> Slot-Port (Eingang, LI-01 und LI-02; Adresse im
+      Schluessel seit v1.4, ANF-FW-14 d, F-G026-01) und Adresse .
+      Slot-Port -> Markierung (Ausgang, OA-01). Ohne Eintrag wird
+      entschluesseltes bzw. ausgehendes L2TP verworfen (LI-03, OA-02) -
+      Unterbrechung, nie Fehlzustellung (LT-37); ein Paket einer SA mit
+      fremder Aussenquelle hat keinen Eintrag (E-FW-16).
     SCHREIBER: allein vpn-l2tp-slot (BASE-030_060 Abschnitt 5a), mit nft,
       nur als Elemente dieser zwei Maps und unter seiner eigenen Sperre
       /run/retrotunnel/l2tp/slots/.lock - NICHT unter dem
@@ -182,23 +198,32 @@ ZWECK:
     GROESSE: je 8.192 Eintraege (Vorlage BASE-030_060 Abschnitt 5).
     TABELLE: inet retrotunnel, im Ausweichweg ip retrotunnel_l2tp
       (BASE-050_020 Abschnitt 2). Welche gilt, schreibt vpn-fw-load bei
-      jedem Laden in das Feld l2tp_tabelle der Statusdatei; vpn-l2tp-slot
-      liest es, bevor es schreibt (ANF-FW-14 b; neu in v1.3, F-G025-06).
+      jedem Laden in das Feld l2tp_tabelle der Statusdatei, bevor es
+      die Sperre slots/.lock freigibt bzw. restore anstoesst;
+      vpn-l2tp-slot liest es unter dieser Sperre, bevor es schreibt
+      (ANF-FW-14 b; neu in v1.3, F-G025-06; Zeitpunkt seit v1.4,
+      F-G026-08 b).
     BOOT UND recover: leer; vpn-fw-load stoesst danach
       "vpn-l2tp-slot --restore" an, ohne zu warten (BASE-050_070
       Abschnitt 3; ANF-LT-11 d). Bis dahin ist L2TP geschlossen.
 
   ipsec_bekannt — BEKANNTE IKE-QUELLEN (ANF-LT-19 b)
-    BEDEUTUNG: IPv4-Quellen, ueber die in den letzten 7 Tagen
-      entschluesseltes L2TP lief. Ihre erste Nachricht des Main Mode
-      zaehlt nicht zum gemeinsamen Budget (IK-01).
-    SCHREIBER: allein der Paketweg (LI-01). Ohne gueltige SA wird nichts
-      entschluesselt; gefaelschte Quellen gelangen nie hinein. Die Menge
-      liegt nur im Kernel, wird nicht gesichert und nicht protokolliert.
+    BEDEUTUNG: IPv4-Quellen, von denen in den letzten 7 Tagen L2TP
+      ueber eine SA mit gebundenem Platz lief. Ihre IKE-Nachrichten
+      zaehlen zum Budget der bekannten Quellen, nicht zu dem der
+      unbekannten (IK-01, IK-03; neu gefasst in v1.4).
+    SCHREIBER: allein der Paketweg (LI-01), erst nach der Zuordnung zum
+      Platz, deren Schluessel die Adresse der Bindung enthaelt; eine
+      gefaelschte Aussenquelle trifft keinen Platz (BASE-050_020
+      Abschnitt 3b; neu gefasst in v1.4, F-G026-01). Bekannt werden kann
+      jeder, der mit dem oeffentlichen PSK von einer echten Adresse aus
+      eine SA aufbaut; er konkurriert dann nur im Budget der bekannten
+      Quellen (BM-0042). Die Menge liegt nur im Kernel, wird nicht
+      gesichert und nicht protokolliert.
     GROESSE: hoechstens 65.536; Ablauf 7 Tage ab der letzten
       Steuernachricht. Voll: die Quelle gilt als unbekannt (strenger).
-    LEER (Boot, recover): alle ersten Nachrichten teilen das Budget -
-      geschlossener, nie offener.
+    LEER (Boot, recover): alle IKE-Nachrichten zaehlen zum Budget der
+      unbekannten Quellen - geschlossener, nie offener.
 
   Die Zaehlerspeicher (m_*) sind Zaehlerstand des Paketwegs, kein
   Vertrag; sie beginnen bei jeder Aktivierung neu (Abschnitt 8). Ihren
@@ -290,7 +315,10 @@ ZWECK:
                       gelesen VOR dem Nehmen von slots/.lock - die Menge
                       schreibt der Paketweg, nicht der Helfer, und bis
                       65.536 Elemente sollen die 2-s-Frist des Helfers
-                      nicht verbrauchen (neu in v1.3, F-G025-19 b)
+                      nicht verbrauchen (neu in v1.3, F-G025-19 b); was
+                      dazwischen hinzukommt, fehlt im neuen Regelwerk,
+                      bis die naechste Steuernachricht der Quelle es
+                      wieder aufnimmt (strenger, nie offener)
     Siegelzustand     unveraendert (versiegelt bleibt versiegelt)
   Nicht uebernommen werden die Zaehlerspeicher der Ratenbegrenzung und die
   Zaehlerstaende (sie beginnen neu; die Generation wechselt sichtbar).

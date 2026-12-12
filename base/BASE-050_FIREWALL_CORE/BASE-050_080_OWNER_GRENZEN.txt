@@ -90,8 +90,9 @@ ZWECK:
            wg_tunnel_mtu ueber den Settings-Kern; vpn_pool_config
     SCHREIBT: nichts. Zustand liegt in /run, Ereignisse gehen an MOD-007.
   DATEISYSTEM
-    SCHREIBT /etc/retrotunnel/firewall/ (Buendel candidate.*, active.*,
-             lkg.*, lockdown.nft), /etc/nftables.conf,
+    SCHREIBT /etc/retrotunnel/firewall/ (Buendel-Ordner unter buendel/,
+             Verweise candidate, active, lkg, lockdown.nft; seit v1.4),
+             /etc/nftables.conf,
              /etc/sysctl.d/60-retrotunnel-net.conf,
              /etc/systemd/system/vpn-fw-check.timer.d/50-takt.conf,
              /run/retrotunnel/fw/ (status.json allein vpn-fw-load,
@@ -174,7 +175,10 @@ ZWECK:
              IKE-Nachricht unbekannter Quellen, nicht nur fuer die erste
              des Main Mode, und bekannte Quellen haben eigene Speicher und
              einen eigenen Gesamtdeckel (IW-10) - so wirkt der Vorrang
-             gegen jede Flutform; c) LN-02, LN-03; feste Werte (DEC-FW-21;
+             gegen jede Flutform; ERWEITERT in v1.4 (F-G026-01): eigenes
+             Budget der bekannten Quellen (IK-01), Aufnahme in
+             ipsec_bekannt erst nach der Zuordnung zum Platz mit Markierung
+             UND Adresse; c) LN-02, LN-03; feste Werte (DEC-FW-21;
              BASE-050_020 Abschnitte 3a, 3b, 5.1; BASE-050_040 Abschnitt
              3a). FW-53. Den Wortlaut von ANF-LT-19 b und BASE-030_060
              Abschnitt 5c gleicht BASE-030 an (ANF-FW-14 a).
@@ -256,6 +260,15 @@ ZWECK:
        Deskriptor des gehaltenen Single-Writer-Locks); das Ergebnis 9
        LOCK_FEHLT ist ein Scheitern ohne Loesen (BASE-050_070
        Abschnitt 3; zu ANF-PA-08 a).
+    i) (neu in v1.4; F-G026-03; DEC-FW-23) LADEPROBE: Jede schreibende
+       Transaktion von vpn-policy-apply enthaelt "flush set inet
+       retrotunnel lade_<L0>" mit dem Ladestand L0, den der Lauf zu
+       Beginn gelesen hat (BASE-080_040 L0); scheitert sie daran, wurde
+       inzwischen geladen: Der Lauf bricht ab und beginnt neu wie nach
+       recover. unseal mit "--ladestand <L0>" aufrufen; das Ergebnis 10
+       LADESTAND_ABWEICHEND ist ein Scheitern ohne Loesen (BASE-050_030
+       SV-7, BASE-050_070 Abschnitt 3). Damit traegt die Unteilbarkeit
+       von SG1 bis SG3 auch gegen ein Laden ohne Lock.
 
   ANF-FW-04 (BASE-090)
     Katalogisierung aller vpn_fw_*-Keys mit Typ, Bereich, Wirkungsklasse
@@ -302,7 +315,8 @@ ZWECK:
 
   ANF-FW-10 (MOD-008)
     Sicherungsumfang: rtmgmt0.conf (verschluesselt, getrennt), die
-    Buendel active.* und lkg.* (seit v1.3 je vier Dateien).
+    Buendel hinter den Verweisen active und lkg (je ein Ordner mit vier
+    Dateien; seit v1.4).
     Wiederherstellung beginnt mit Regelwerk und Notzugang.
     Betriebsanleitung fuer Notzugang und Konsolenkonto.
     Update-Verfahren fuer nftables und Kernel mit Vorpruefung des
@@ -329,8 +343,9 @@ ZWECK:
        ohne Warten; Programm von BASE-030) und Haertung wie die
        Werkzeuge der Firewall (BASE-005_050 Abschnitt 5).
     c) (neu in v1.3; F-G025-08, -10, -11) REGISTRY DER DATEIEN: in
-       BASE-005_040 die Buendel candidate.*, active.*, lkg.* unter
-       /etc/retrotunnel/firewall/, den Drop-In
+       BASE-005_040 den Ordner buendel/ und die Verweise candidate,
+       active, lkg unter /etc/retrotunnel/firewall/ (seit v1.4), den
+       Drop-In
        /etc/systemd/system/vpn-fw-check.timer.d/50-takt.conf, unter
        /run/retrotunnel/fw/ check.json, render-check.json und
        aktivierung; Ordner /run/retrotunnel/l2tp/slots/ (root 0755) und
@@ -357,17 +372,41 @@ ZWECK:
        Restrisikos dort ist entsprechend zu fassen.
     b) vpn-l2tp-slot schreibt die Elemente in die Tabelle, die das Feld
        l2tp_tabelle von /run/retrotunnel/fw/status.json nennt (inet
-       retrotunnel oder im Ausweichweg ip retrotunnel_l2tp; F-G025-06).
+       retrotunnel oder im Ausweichweg ip retrotunnel_l2tp; F-G025-06),
+       und liest das Feld unter der Sperre slots/.lock (seit v1.4,
+       F-G026-08 b: vpn-fw-load schreibt es vor der Freigabe).
     c) Die Lock-Datei slots/.lock legt tmpfiles.d der Plattform an
        (ANF-FW-13 c); fehlt sie, bindet der Helfer nicht und meldet es.
+    d) (neu in v1.4; F-G026-01) Der Schluessel von l2tp_in ist
+       Markierung . Adresse P der Bindung (BASE-030_060 Abschnitt 5 e:
+       bisher Markierung allein): Der Helfer schreibt {m . P :
+       20000+s}. Ein entschluesseltes Paket einer SA mit fremder
+       Aussenquelle findet so keinen Platz (E-FW-16). In ANF-FW-14 a
+       ausserdem: den Satz "Gefaelschte Quellen werden nie bekannt" in
+       BASE-030_060 Abschnitt 5c durch die Regel ersetzen - bekannt wird
+       eine Adresse erst nach der Zuordnung zum Platz; jeder mit eigener
+       SA von einer echten Adresse aus kann bekannt werden und
+       konkurriert dann im Budget der bekannten Quellen (250 je Sekunde,
+       Spitze 1.000); beide Budgets zusammen bleiben unter den
+       halboffenen IKE-SAs von strongSwan.
 
-  ANF-FW-15 (BASE-040) (neu in v1.3; F-G025-10 c)
+  ANF-FW-15 (BASE-040) (neu in v1.3; F-G025-10 c; MTU seit v1.4,
+  F-G026-07)
     Ein neuer Wert von wg_listen_port oder wg_tunnel_mtu wird an awg0 erst
     angewandt, wenn das aktive Regelwerk ihn enthaelt: Vor dem Neustart
-    von awg0 prueft BASE-040 den Port in
-    /etc/retrotunnel/firewall/active.pruef.conf; weicht er ab, unterbleibt
-    der Neustart mit Meldung (BASE-040_020 Abschnitt 7). Sonst lauschte
-    awg0 an einem Port, den die Firewall nicht oeffnet.
+    von awg0 prueft BASE-040 Port UND MTU in
+    /etc/retrotunnel/firewall/active/pruef.conf; weicht einer ab,
+    unterbleibt der Neustart mit Meldung (BASE-040_020 Abschnitt 7).
+    Sonst lauschte awg0 an einem Port, den die Firewall nicht oeffnet,
+    oder die MSS der Firewall (FD-12) passte nicht zur MTU.
+
+  ANF-FW-16 (BASE-090) (neu in v1.4; F-G026-02)
+    Regelgruppe im Katalog (BASE-090_060 Abschnitt 7): Die Gesamtdeckel
+    am WAN belegen hoechstens 40 % von vpn_fw_conntrack_max - also
+    3 x (vpn_fw_wan_new_global_rate_per_sec x 30 +
+    vpn_fw_wan_new_global_burst) + 2.545 <= 0,4 x vpn_fw_conntrack_max
+    (Rechnung BASE-050_040 Abschnitt 3). Bis dahin prueft der Renderer
+    die Regel selbst (BASE-050_070 R-e).
 
   STAND DER ANTWORTEN (erfasst 2026-12-12; neu in v1.2)
     ANF-FW-01   BASE-005_010: a, c bis h ERFUELLT; b ERFUELLT mit
@@ -375,6 +414,7 @@ ZWECK:
     ANF-FW-02   BASE-030_INDEX Abschnitt 8: a bis f ERFUELLT (e
                 vorbehaltlich E-LT-13)
     ANF-FW-03   BASE-080_080 Abschnitt 5: a bis g beantwortet; h neu
+                in v1.2, i neu in v1.4 - offen (M2-080)
     ANF-FW-04   BASE-090_080: ERFUELLT mit Abweichung (FAIL_CLOSED;
                 Ausloeser beim Eigentuemer) - hier nachgezogen (ANF-ST-03)
     ANF-FW-05   offen: BASE-060 ist noch nicht geschrieben (M2-060)
@@ -387,8 +427,11 @@ ZWECK:
     ANF-FW-13   neu in v1.2, in v1.3 um c bis f erweitert, offen (BASE-005
                 ist TRAGFAEHIG und zieht nach, sobald es wieder beruehrt
                 wird; REVIEW_STANDARD 10.6)
-    ANF-FW-14   neu in v1.3, offen (BASE-030 ist TRAGFAEHIG; ebenso)
-    ANF-FW-15   neu in v1.3, offen (BASE-040 ist TRAGFAEHIG; ebenso)
+    ANF-FW-14   neu in v1.3, in v1.4 um d erweitert, offen (BASE-030 ist
+                TRAGFAEHIG; ebenso)
+    ANF-FW-15   neu in v1.3, in v1.4 um die MTU erweitert, offen
+                (BASE-040 ist TRAGFAEHIG; ebenso)
+    ANF-FW-16   neu in v1.4, offen (BASE-090: Block M2-090)
 
 ================================================================================
 7) AN DER ZIELPLATTFORM ZU BESTAETIGEN (E-FW)
@@ -494,7 +537,25 @@ ZWECK:
            Dienst und das Netz des Hosters ueber output weiter.
            SOLL: T-FW-85. AUSWEICH: keiner noetig; brauchte ein Hoster
            fuer Clients doch ein privates Ziel, waere das eine Aenderung
-           dieses Moduls (DEC-FW-22).
+           dieses Moduls (DEC-FW-22). Manche Hoster bieten interne Dienste
+           auch auf Adressen ausserhalb der Sonderbereiche an (etwa eine
+           feste virtuelle Adresse); an der Zielplattform ist das zu
+           pruefen und eine solche Adresse in die feste Liste
+           aufzunehmen - eine Erweiterung der Sperre, keine Ausnahme
+           (ergaenzt in v1.4, F-G026-10 c).
+  E-FW-16  (neu in v1.4; F-G026-01) Linux nimmt ESP in UDP 4500 an, auch
+           wenn die Aussenquelle nicht die der SA ist; es meldet dann nur
+           eine neue Zuordnung an strongSwan (Mapping), und charon kann
+           die SA bei einer Gegenstelle hinter NAT auf die neue Adresse
+           verlegen. Wer eine SA besitzt, koennte so entschluesseltes L2TP
+           mit beliebiger Quelladresse einspeisen.
+           SOLL: Der Schluessel von l2tp_in enthaelt die Adresse der
+           Bindung (ANF-FW-14 d); ein solches Paket trifft keinen Platz
+           und wird von LI-03 verworfen - es erreicht weder accel-ppp
+           noch ipsec_bekannt (T-FW-91). Verlegt charon die SA, bleibt
+           die Bindung beim Helfer unveraendert; der L2TP-Weg dieser SA
+           endet, und der Client baut neu auf. AUSWEICH: keiner noetig;
+           geschlossener, nie offener.
 
 ================================================================================
 CHANGELOG
