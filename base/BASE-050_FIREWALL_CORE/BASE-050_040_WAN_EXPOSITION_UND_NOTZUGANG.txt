@@ -81,8 +81,9 @@ ZWECK:
 3) UEBERLASTSCHUTZ DER ENDPUNKTE
 ================================================================================
 
-  SETTINGS (Kandidaten fuer BASE-090; Wirkung RENDER, Fehler STRICT;
-  Bedeutung der Klassen: BASE-050_070 Abschnitt 1)
+  SETTINGS (katalogisiert in BASE-090_060 Abschnitt 3; Wirkung RENDER,
+  Fehlerklasse FAIL_CLOSED; Regelgruppen FK-a, FK-b; Bedeutung und
+  Vorgang, der bei einem Fehler unterbleibt: BASE-050_070 Abschnitt 1)
 
     KEY                                    TYP / BEREICH     VORSCHLAG
     -------------------------------------- ----------------- ---------
@@ -111,7 +112,11 @@ ZWECK:
   - Bei einer Flut mit gefaelschten Quellen konkurrieren echte neue
     Verbindungsversuche mit der Flut um den Gesamtdeckel. Bestehende
     Tunnel laufen weiter; NEUE Verbindungen koennen in dieser Zeit
-    scheitern. Das ist ohne Schutz durch den Hoster nicht vermeidbar.
+    scheitern. Fuer L2TP/IPsec mindern das seit v1.2 die Mittel aus
+    Abschnitt 3a: Kunden, die sich in den letzten 7 Tagen von derselben
+    Adresse verbunden haben, verbinden weiter. Eine Flut, die die
+    Leitung selbst fuellt, wehrt nur der Anbieter ab; das verbleibende
+    Restrisiko traegt der Betreiber (BM-0042; BASE-030_060 Abschnitt 5c).
   - Mehrere Clients hinter einer gemeinsamen oeffentlichen Adresse teilen
     sich die Grenze je Quelle; der Vorschlag ist dafuer bemessen.
   - Die Dienste haben eigene Schutzmechanismen, die bestehen bleiben:
@@ -119,6 +124,51 @@ ZWECK:
     IKE-SAs (ANF-FW-02).
 
   ABNAHMEBEZUG: B063 9.1 DoD-1..3 -> T-FW-21..23.
+
+================================================================================
+3a) SCHUTZ NEUER IPSEC- UND L2TP-VERBINDUNGEN (neu in v1.2; ANF-LT-19,
+    DEC-FW-21)
+================================================================================
+
+  Warum zusaetzlich zu Abschnitt 3: IW-02 begrenzt neue FLOWS. Viele
+  IKE-SAs teilen aber einen Flow, und der PSK ist oeffentlich (BM-0039):
+  Jeder kann IKE und eine IPsec-SA aufbauen; ins Netz kommt nur, wer sich
+  danach in PPP anmeldet (BASE-030_060 Abschnitt 5c).
+
+  MITTEL (Regeln BASE-050_020 Abschnitte 3a, 3b; feste Werte)
+    GRENZE                          WERT                 REGEL
+    ------------------------------- -------------------- ------------
+    IKE-Nachrichten je Quelle       10/s, Spitze 50      IK-02, IK-03
+    (UDP 500; UDP 4500 mit
+    Non-ESP-Marker)
+    erste Nachricht des Main Mode   gemeinsam 200/s,     IK-01
+    unbekannter Quellen             Spitze 400
+    Anfragen nach neuen L2TP-       3 je Minute          LN-01
+    Sitzungen je Tunnel (Quelle
+    und Slot-Port)
+    dieselben je Quelle             8 je Minute,         LN-02
+                                    Spitze 16
+
+  SPEICHER
+    ipsec_bekannt    IPv4, hoechstens 65.536, Ablauf 7 Tage (LI-01)
+    m_ike_v4         hoechstens 65.536 Quellen, Ablauf 60 s ohne Paket;
+                     voll -> verwerfen (IK-03)
+    m_icrq_tun_v4,   je 16.384 Schluessel, Ablauf 120 s ohne Paket;
+    m_icrq_adr_v4    geschlossener Schluesselraum (nur Pakete mit SA und
+                     Platz), kann nicht ueberlaufen
+
+  NICHT BETROFFEN: ESP, auch in UDP 4500; NAT-Keepalives; Datenpakete
+  und andere Steuernachrichten von L2TP; bestehende Sitzungen.
+
+  BEMESSUNG (BASE-030_060 Abschnitt 5c; Tests T-LT-70, -85, -86): Ein
+  Aufbau braucht fuenf Nachrichten des Clients, 16 Clients hinter einer
+  Adresse nach einem Neustart also 80 (Spitze 50 plus 10/s). XP und
+  Vista fragen je Tunnel eine Sitzung an. Eine Flut gefaelschter erster
+  Nachrichten belegt hoechstens das Budget und etwa 3.400 der 8.192
+  halboffenen IKE-SAs von strongSwan (LT-54).
+
+  SICHTBARKEIT: nur Zaehler (c_ike_*, c_l2tp_*), keine Logzeilen; die
+  WAN-Kennzeichen bleiben im Vorschlag aus (BASE-050_070 Abschnitt 7.2).
 
 ================================================================================
 4) L2TP NUR UEBER IPSEC
@@ -151,6 +201,11 @@ ZWECK:
   TLS/Zertifikate des Panels              -                        BASE-110,
                                                                    MOD-004
   Halboffene IKE-Verbindungen             -                        BASE-030
+  IKE-Nachrichten, erste Nachrichten      Abschnitt 3a             -
+  unbekannter Quellen, neue L2TP-
+  Sitzungen (ANF-LT-19)
+  Verwaltungsschnittstelle von accel-ppp  OUT-04                   BASE-030
+  nur fuer root (ANF-LT-04)                                        (AD-5)
 
 ================================================================================
 6) NOTZUGANG rtmgmt0 (DEC-FW-16)
@@ -203,7 +258,8 @@ ZWECK:
                       KEIN Requires auf nftables.service (der Notzugang muss
                       auch starten, wenn das volle Regelwerk nicht laedt).
                       Startbedingung: vpn-fw-load bestaetigt, dass irgendein
-                      Regelwerk geladen ist; ohne Regelwerk kein rtmgmt0.
+                      Regelwerk geladen ist (has-ruleset: volles Regelwerk
+                      oder Notfall-Riegel); ohne Regelwerk kein rtmgmt0.
 
   6.5 SCHLUESSEL
     - Private Schluessel der Peers entstehen auf dem Geraet des Betreibers

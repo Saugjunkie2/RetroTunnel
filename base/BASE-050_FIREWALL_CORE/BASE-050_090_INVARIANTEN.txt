@@ -4,11 +4,13 @@ BASE-050 — INVARIANTEN (Firewall-Kern)
 DATEI: BASE-050_090_INVARIANTEN.txt
 STATUS: ACTIVE
 
-Harter Vertrag. Jede Verletzung ist ein Fehler. Kennungen FW-01..FW-51.
-Regelkennungen in Klammern (PR-, NP-, IN-, IW-, IV-, SA-, SD-, IM-, FD-,
-FL-, FR-, OUT-, NQ-, PG-) verweisen auf BASE-050_020.
+Harter Vertrag. Jede Verletzung ist ein Fehler. Kennungen FW-01..FW-54.
+Regelkennungen in Klammern (PR-, IK-, LI-, LN-, NP-, IN-, IW-, IV-, SA-,
+SD-, IM-, FD-, FL-, FR-, OA-, OUT-, NQ-, PG-) verweisen auf BASE-050_020.
 Herkunft je Invariante: Rueckverfolgungs-Records unter
 governance/register/trace/ (Feld erfuellt_in) bzw. NEU_BEGRUENDET.yaml.
+Seit v1.2 steht die Begruendung jeder neu begruendeten Invariante auch
+hier (BEGRUENDUNG; BF-0084); das Register verweist auf die Stelle.
 
 ================================================================================
 ARCHITEKTUR UND SCHREIBWEG
@@ -17,17 +19,28 @@ ARCHITEKTUR UND SCHREIBWEG
   FW-01  Der gesamte nftables-Zustand des Systems liegt in der Tabelle
          "inet retrotunnel". Es gibt keine weitere Tabelle. Interface-
          Hooks, awg0.conf, Panel-Code und Fremdwerkzeuge enthalten und
-         setzen keine Regeln.
+         setzen keine Regeln. Einzige Ausnahme: im Ausweichweg die
+         Tabelle ip retrotunnel_l2tp als Teil des gerenderten Solls
+         (DEC-FW-21; E-FW-13).
 
   FW-02  Die Struktur des Regelwerks entsteht nur durch vpn-fw-render und
          wird nur durch vpn-fw-load aktiviert. Inhalte dynamischer Sets
          schreibt nur vpn-policy-apply mit seinen registrierten Helfern.
          Jeder Schreibzugriff erfolgt unter dem Single-Writer-Lock.
+         Ausnahmen sind allein die Maps der Portabbildung und die Menge
+         ipsec_bekannt (FW-52, FW-53).
 
   FW-03  Rendern ist deterministisch: gleiche Eingaben ergeben ein
          bytegleiches Regelwerk mit gleicher Generation. Fehlt eine
          Eingabe oder ist sie ungueltig, entsteht kein Kandidat und das
-         aktive Regelwerk bleibt in Kraft.
+         aktive Regelwerk bleibt in Kraft (Fehlerklasse FAIL_CLOSED,
+         BASE-050_070 Abschnitt 1).
+         BEGRUENDUNG: Nur ein deterministischer Renderer macht die
+         Generation zur Identitaet des Regelwerks, an der Verlust und
+         Drift erkannt werden (FW-11); und nur FAIL_CLOSED verhindert,
+         dass ein fehlendes Setting im Sicherheitskern still durch einen
+         Standardwert ersetzt wird (DP-02, DP-04). In keiner Quelle fuer
+         das Regelwerk festgelegt.
 
   FW-04  Alle Regeln nennen Interfaces per Name. Das Regelwerk ist
          ladbar, bevor WAN- oder Tunnel-Interfaces existieren. Es gibt
@@ -36,12 +49,19 @@ ARCHITEKTUR UND SCHREIBWEG
   FW-46  Schwellen, Ports und Listen stammen aus Settings (vpn_fw_*),
          der Registry oder der Pool-Konfiguration. Feste Werte im
          Regelwerk sind nur: die feste Abuse-Liste, die Protokoll-
-         konstanten 500, 4500, 1701, 53 und 853 sowie die festgelegten
-         conntrack-Eigenschaften.
+         konstanten 500, 4500, 1701, 53 und 853, die festgelegten
+         conntrack-Eigenschaften, die aus den Tunnel-MTUs abgeleiteten
+         MSS-Werte und seit v1.2 die Werte aus DEC-FW-21 (Slot-Bereich,
+         Groessen der Maps und Mengen, Grenzen fuer IKE-Nachrichten und
+         neue L2TP-Sitzungen, 127.0.0.1:2001).
 
   FW-47  Die Firewall trifft keine Entscheidung ueber Connections und
          veraendert keine Set-Inhalte; einzige Ausnahme ist die
          unveraenderte Uebernahme bei einer Aktivierung.
+         BEGRUENDUNG: Entscheidungen ueber Connections gehoeren BASE-010,
+         BASE-080 und MOD-005 (PATTERN-01, R-15). Eine Firewall, die aus
+         Zaehlern selbst sperrt oder Set-Inhalte korrigiert, waere ein
+         zweiter Schreiber mit eigener Wahrheit.
 
 ================================================================================
 LADEN, ZUSTAENDE, VERLUSTSCHUTZ
@@ -66,16 +86,25 @@ LADEN, ZUSTAENDE, VERLUSTSCHUTZ
          ausser lo, bestehendem Server-Verkehr, Neighbor Discovery und
          Notzugang; die Weiterleitung ist aus; nftables.service gilt als
          gescheitert.
+         BEGRUENDUNG: "Kein Regelwerk" darf nie "offener Host" bedeuten,
+         und der Betreiber muss den Fehler aus der Ferne beheben koennen
+         (SZ-2, SZ-10). Der Changelog v2.1.14 nennt einen "Fallback" nur
+         als Stichwort; der Wortlaut ist nicht ueberliefert (BF-0010).
 
   FW-09  Ein Regelwerk, das ohne uebernommene Set-Inhalte aktiviert wird,
          ist versiegelt: aller Verkehr von und zu awg0 wird in input und
          forward verworfen. Das Siegel loest nur vpn-policy-apply nach
-         bestaetigter Vorbedingung.
+         bestaetigter Vorbedingung und nur unter dem Single-Writer-Lock,
+         den es haelt und an unseal vererbt; einen freien oder fremden
+         Lock erkennt unseal und lehnt ab.
 
   FW-10  Eine Aktivierung zur Laufzeit uebernimmt die Elemente aller
          dynamischen Sets und den Siegelzustand in derselben
-         Transaktion. Kann der Ist-Zustand nicht gelesen werden, wird
-         nicht aktiviert.
+         Transaktion, dazu die Maps der Portabbildung unter der Sperre
+         ihres Helfers und ipsec_bekannt mit Restlaufzeit. Kann der
+         Ist-Zustand nicht gelesen werden, wird nicht aktiviert. Elemente,
+         die zwischen Lesen und Pruefen regulaer ablaufen, gelten nicht
+         als Abweichung.
 
   FW-11  Fehlt das Regelwerk oder traegt es eine falsche Generation,
          wird das spaetestens nach vpn_fw_check_interval_seconds erkannt.
@@ -85,6 +114,11 @@ LADEN, ZUSTAENDE, VERLUSTSCHUTZ
 
   FW-12  Laden, Pruefen, Systemstart, Notfall-Riegel und Notzugang
          benoetigen keine Datenbank.
+         BEGRUENDUNG: Die Firewall muss gerade dann laden und sich
+         pruefen koennen, wenn die Datenbank fehlt (Start vor MariaDB,
+         Stoerung, Wiederherstellung). Eine Abhaengigkeit des Ladewegs
+         von SQL machte aus Fail-Closed einen Totalausfall ohne
+         Verwaltungszugang (SZ-2, SZ-10).
 
 ================================================================================
 WAN
@@ -149,6 +183,10 @@ ADMISSION UND GATE
          Einfuegen in connect_pending wirken ab dem naechsten Paket in
          beide Richtungen, unabhaengig davon, ob der Tunnel-Dienst die
          Verbindung beendet.
+         BEGRUENDUNG: Die Quellen machen den Hard-Cut vom Erfolg des
+         conntrack-Flushes bzw. vom Beenden der Sitzung durch den
+         Tunnel-Dienst abhaengig. Die Sperre im Kernel wirkt dagegen ohne
+         Mitwirkung des Daemons (SZ-1, SZ-2; DEC-FW-09).
 
 ================================================================================
 ZUSTANDS-ENFORCEMENT
@@ -170,6 +208,10 @@ ZUSTANDS-ENFORCEMENT
          Adressen aus SERVICE_NET, mgmt_net oder des Servers. Die
          Sperrliste wirkt am WAN und an VPN-Interfaces, nicht an lo und
          nicht am Notzugang.
+         BEGRUENDUNG: Die Quellen nennen das Sperr-Set nur dem Namen
+         nach. Eine Sperre darf nie dauerhaft haengen bleiben (Ablauf
+         Pflicht) und nie den Betreiber oder die eigenen Dienste
+         aussperren (SZ-10).
 
   FW-25  Jeder Schutz dieses Moduls existiert fuer IPv6 gleichwertig zu
          IPv4. Es gibt keinen IPv6-Weg, der einer Schutzstufe entgeht;
@@ -255,10 +297,19 @@ NAT, LECK-SCHUTZ, CONNTRACK
   FW-38  Ungueltige Pakete werden verworfen (IN-03, FD-01). TCP wird nur
          ab Verbindungsaufbau verfolgt. Es werden keine conntrack-Helfer
          geladen; ESP wird nicht verfolgt.
+         BEGRUENDUNG: Ein deterministischer Hard-Cut verlangt, dass eine
+         TCP-Verbindung nach geloeschtem Zustand nicht von selbst wieder
+         auflebt; ungueltige Pakete umgingen zudem NAT. Ohne Helfer und
+         ohne Verfolgung von ESP sind Angriffsflaeche und Tabellenlast
+         kleiner. In keiner Quelle geregelt.
 
   FW-39  Fuer 10.77.0.0/16 und fd77:0:0::/48 existieren dauerhaft
          Rueckfallrouten vom Typ "unreachable"; fehlen sie, wird das
          gemeldet und sie werden wiederhergestellt.
+         BEGRUENDUNG: Ohne Rueckfallroute liefen Pakete an gerade nicht
+         verbundene Tunneladressen ueber die Standardroute ins WAN
+         (Adressleck). Uebernimmt WT-11 von BASE-040 als Pflicht der
+         Plattform und ergaenzt Pruefung und Wiederherstellung.
 
 ================================================================================
 NOTZUGANG
@@ -277,6 +328,9 @@ NOTZUGANG
 
   FW-42  Jede Nutzung des Notzugangs erzeugt ein Ereignis auf einem
          Meldeweg, der nicht an der Datenbank haengt.
+         BEGRUENDUNG: Der Notzugang ist ein Weg zu root und im
+         Normalbetrieb ungenutzt. Jede Nutzung muss sichtbar werden -
+         gerade bei ausgefallener Datenbank, dem typischen Einsatzfall.
 
 ================================================================================
 BEOBACHTBARKEIT
@@ -293,11 +347,58 @@ BEOBACHTBARKEIT
 
   FW-45  status.json nennt Zustand, Generation und Befunde, ist ohne
          Datenbank lesbar und enthaelt keine Client-Adressen und keine
-         Secrets.
+         Secrets. Die Kennung des letzten Ladens (letzte_aktivierung)
+         aendert sich bei jedem Laden, auch bei gleicher Generation.
 
   FW-48  Jeder Zustandswechsel der Firewall (Aktivierung, Siegel gesetzt
          oder geloest, Notfall-Riegel, erkannter Verlust) wird mit
          Zeitpunkt und Generation protokolliert.
+         BEGRUENDUNG: Zustandswechsel der Firewall sind
+         sicherheitsrelevant. Ohne Protokoll mit Generation liessen sich
+         Zaehlerstaende nicht deuten und Vorfaelle nicht nachvollziehen
+         (SZ-9).
+
+================================================================================
+PORTABBILDUNG UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN (neu in v1.2)
+================================================================================
+
+  FW-52  Entschluesseltes L2TP erhaelt vor dem Verbindungszustand den
+         Slot-Port seiner SA aus der Map l2tp_in oder wird verworfen;
+         ausgehendes L2TP von Port 1701 erhaelt die Markierung seiner SA
+         aus l2tp_out und den Zielport 1701 oder wird verworfen. Keine
+         andere Regel setzt eine Markierung. Die Elemente beider Maps
+         schreibt allein vpn-l2tp-slot unter seiner Sperre slots/.lock;
+         sie sind kein Drift (LI-02, LI-03, OA-01, OA-02).
+         BEGRUENDUNG: Mehrere L2TP-Clients hinter einer Adresse senden
+         alle von P:1701; ohne eigene Markierung je SA verschluesselte der
+         Kernel Pakete fuer A unter der SA von B (BASE-030 LT-37;
+         BM-0037, BM-0038). Ein fehlender Eintrag darf nur unterbrechen,
+         nie fehlzustellen. Die Ausnahme vom Single-Writer-Lock folgt aus
+         DEC-FW-21: Die Eintraege haben keine Quelle in SQL.
+
+  FW-53  Am WAN sind IKE-Nachrichten je Quelle begrenzt; ein voller
+         Zaehlerspeicher fuehrt zum Verwerfen. Erste Nachrichten des Main
+         Mode von Quellen ausserhalb von ipsec_bekannt teilen ein
+         gemeinsames Budget. ipsec_bekannt enthaelt nur Quellen, ueber
+         die entschluesseltes L2TP lief. Anfragen nach neuen
+         L2TP-Sitzungen sind je Tunnel und je Quelle begrenzt. ESP,
+         NAT-Keepalives und bestehende Sitzungen sind nicht betroffen
+         (IK-01 bis IK-03, LI-01, LN-01, LN-02).
+         BEGRUENDUNG: Der PSK ist oeffentlich (BM-0039); jeder kann IKE
+         sprechen. Der Betreiber verlangte, das Restrisiko fuer neue
+         L2TP-Verbindungen zu minimieren (BM-0041); diese Grenzen sind
+         der Teil, den der Server selbst leisten kann - bekannte Kunden
+         verbinden auch waehrend einer Flut gefaelschter Quellen
+         (BASE-030_060 Abschnitt 5c; Rest getragen, BM-0042).
+
+  FW-54  TCP-Verbindungen zur Verwaltungsschnittstelle von accel-ppp
+         (127.0.0.1:2001) werden nur von Prozessen des Benutzers root
+         angenommen; alle anderen werden verworfen (OUT-04).
+         BEGRUENDUNG: Ueber diese Schnittstelle lassen sich Sitzungen
+         beenden und auslesen; ihr Kennwort ist die einzige andere
+         Schranke (BASE-030 AD-5). Die Regel nimmt allen Konten ausser
+         root den Zugang, auch bei bekanntem Kennwort; gegen CAP_NET_RAW
+         hilft sie nicht (E-LT-17).
 
 ================================================================================
 CHANGELOG

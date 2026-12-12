@@ -6,7 +6,7 @@ STATUS: ACTIVE
 
 ZWECK:
   Komponenten des Firewall-Kerns, die tragenden Schutzziele und die
-  Entscheidungen DEC-FW-01..20 mit Alternativen und Begruendung. Schliesst
+  Entscheidungen DEC-FW-01..21 mit Alternativen und Begruendung. Schliesst
   die im Bestand offenen Punkte zur Firewall (Abschnitt 5).
 
 ================================================================================
@@ -64,7 +64,10 @@ ZWECK:
   Schreibende Akteure auf den dynamischen Sets sind ausschliesslich
   vpn-policy-apply (BASE-080) und die dort registrierten Helfer, immer
   unter dem Single-Writer-Lock /run/vpn-policy-apply.lock.
-  vpn-fw-load nimmt denselben Lock.
+  vpn-fw-load nimmt denselben Lock. Einzige Ausnahme: Die Elemente der
+  zwei Maps der Portabbildung schreibt vpn-l2tp-slot (BASE-030) unter
+  seiner eigenen Sperre; die Menge ipsec_bekannt fuellt der Paketweg
+  (DEC-FW-21; BASE-050_030 Abschnitt 4a).
 
   DATENFLUSS
     SQL (Pools, Settings) --+
@@ -95,6 +98,10 @@ DEC-FW-01  EIN REGELWERK, EIN SCHREIBWEG (loest BF-0006)
     Reihenfolgefragen zwischen Tabellen.
   Folge: awg0.conf, accel-ppp-Hooks, Panel-Code und Fail2ban enthalten
     keine nft-/iptables-Aufrufe. Jede fremde Tabelle ist Drift.
+  Ausnahme (neu in v1.2, DEC-FW-21): vpn-l2tp-slot schreibt Elemente der
+    Maps l2tp_in und l2tp_out - nur diese, nie Regeln, Ketten oder andere
+    Sets. Im Ausweichweg ist die Tabelle ip retrotunnel_l2tp Teil des
+    gerenderten Solls und keine fremde Tabelle.
 
 DEC-FW-02  EINSTUFIGES FRUEHES LADEN (uebernimmt F-001, Changelog v2.1.14)
   Entscheidung: Das vollstaendige Regelwerk wird durch nftables.service
@@ -198,9 +205,12 @@ DEC-FW-10  RESTRICTED BLEIBT DENY-SET, ABGESICHERT DURCH SIEGEL UND
 DEC-FW-11  DIENSTKLASSEN IM SERVICE_NET (schliesst OPEN-NET-04)
   Entscheidung: Drei Klassen. ALLE (jede zugelassene Connection, auch
     RESTRICTED): DNS, Web, NTP, Echo an SERVICE_WEB. ADMIN_VERWALTUNG:
-    AdGuard-Oberflaeche, SSH, phpMyAdmin - nur fuer Adressen, die im
-    ADMIN-Pool liegen UND im Set admin_panel_allowed stehen (DP-07,
-    zwei Quellen). SERVER_INTERN: nur ueber lo (Unbound, MariaDB, RADIUS).
+    AdGuard-Oberflaeche, SSH - nur fuer Adressen, die im ADMIN-Pool
+    liegen UND im Set admin_panel_allowed stehen (DP-07, zwei Quellen).
+    SERVER_INTERN: nur ueber lo (Unbound, MariaDB, RADIUS).
+    SERVICE_PMA ist reserviert, ohne Dienst und ohne Regel (BASE-005_030
+    Abschnitt 2; geaendert in v1.2, ANF-PF-11 b; v1.1 fuehrte phpMyAdmin
+    in ADMIN_VERWALTUNG).
   MODERATOR erhaelt KEINE zusaetzlichen Kernel-Freigaben; seine Rechte
     liegen in der Panel-Anwendung. Begruendung: Jede Freigabe einer
     Verwaltungsoberflaeche vergroessert die Angriffsflaeche; ein
@@ -241,7 +251,9 @@ DEC-FW-14  NAT UEBER DEN GESAMTEN ADRESSRAUM, LECK-WAECHTER DANACH
     Pakete, die NAT umgehen, verlassen den Host nicht (NETWORK_MODEL 6.1).
 
 DEC-FW-15  RATENBEGRENZUNG: MODELL UND GRENZEN
-  Entscheidung: Vier Klassen, alle Schwellen als Settings vpn_fw_*:
+  Entscheidung: Vier Klassen, alle Schwellen als Settings vpn_fw_*
+    (dazu seit v1.2 die festen Grenzen fuer IKE-Nachrichten und neue
+    L2TP-Sitzungen, DEC-FW-21):
     (a) WAN-Handshake-Ports: neue Flows je Quelladresse + Gesamtdeckel;
     (b) Client-Ausgang: neue Flows je Tunneladresse, gleichzeitige Flows
         je Tunneladresse, ICMP-Echo je Tunneladresse;
@@ -276,6 +288,20 @@ DEC-FW-16  NOTZUGANG rtmgmt0 (BF-0011, VB-0008)
   Abgrenzung: rtmgmt0 ist KEIN Client-Endpunkt (kein Accounting, kein
     Pool, kein Panel-Zugang, keine Weiterleitung). DEC-WT-07 und WT-01
     (genau ein WireGuard-Endpunkt fuer Clients) bleiben bestehen.
+  Vorgaengerregel (neu in v1.2; BF-0086 c): XPN B050 Abschnitt 8 (Z.127,
+    128) verlangt "Keine Break-Glass Accounts via RADIUS, keine
+    Fallback-Allowlist bei DB-Down" und "Recovery/Access erfolgt
+    out-of-band (SSH/Console/Provider), nicht ueber VPN". Der erste Teil
+    gilt unveraendert: rtmgmt0 beruehrt weder RADIUS noch die Datenbank,
+    und der AAA-Dienst bleibt bei Datenbankstoerung fail-closed fuer alle
+    (BASE-020). Den zweiten Teil setzt (d) ANGEPASST um: Der Notzugang
+    ist zwar technisch ein WireGuard-Tunnel, aber kein Produkt-Tunnel -
+    eigenes Interface, eigener Port, Schluessel aus einer root-Datei,
+    einziges Ziel SSH, unabhaengig von AAA, Datenbank, Regelwerks-Siegel
+    und Tunnel-Diensten. Damit ist er "out-of-band" im Sinn der Regel:
+    Die Wiederherstellung haengt an nichts, was gestoert sein kann. SSH
+    am WAN (wie im Vorgaenger erreichbar) wuerde SZ-3 verletzen; die
+    Konsole des Hosters bleibt die letzte Ebene.
 
 DEC-FW-17  ICMP UND ANTWORTVERHALTEN
   Entscheidung: Am WAN wird nichts abgewiesen, nur verworfen; ausgehende
@@ -312,6 +338,45 @@ DEC-FW-20  ZAEHLER SIND DIE WAHRHEIT, LOGS SIND STICHPROBEN
     ratenbegrenzt und enthalten nur Kopfdaten (keine Nutzdaten, keine
     DNS-Namen). Fuer umgeleitete DNS-Anfragen werden nur Zaehler gefuehrt.
 
+DEC-FW-21  PORTABBILDUNG JE SA UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN
+           IM REGELWERK (neu in v1.2; ANF-LT-11, ANF-LT-19, ANF-LT-04)
+  Ausgangslage: BASE-030 laesst mehrere L2TP-Clients hinter einer
+    oeffentlichen Adresse zu (BM-0037, BM-0038) und trennt sie ueber eine
+    Portabbildung je SA; der PSK ist oeffentlich (BM-0039). Der Betreiber
+    verlangte, das Restrisiko fuer neue L2TP-Verbindungen zu minimieren
+    (BM-0041), und traegt den Rest (BM-0042). Regeln und Maps dafuer
+    gehoeren in dieses Regelwerk.
+  Alternativen: (a) Regeln im Regelwerk, Eintraege der Maps von
+    vpn-policy-apply unter dem Single-Writer-Lock; (b) Regeln im
+    Regelwerk, Eintraege allein vom Helfer vpn-l2tp-slot unter seiner
+    eigenen Sperre; (c) eigene Tabelle des Helfers mit eigenen Regeln.
+  Entscheidung: (b). Regeln und Maps rendert vpn-fw-render in die Tabelle
+    inet retrotunnel (BASE-050_020 Abschnitte 3a, 3b; Ausweichweg mit
+    eigener Tabelle ip retrotunnel_l2tp nur, wenn der Kernel den Typ route
+    in inet nicht laedt, E-FW-13). Die Eintraege schreibt allein
+    vpn-l2tp-slot - begruendete Ausnahme von DEC-FW-01, FW-02 und L-1
+    (BASE-050_070 Abschnitt 3). Die Grenzen fuer IKE-Nachrichten und
+    neue L2TP-Sitzungen sind FESTE Werte des Regelwerks, keine Settings.
+    Bei der Aktivierung werden beide Maps unter der Sperre des Helfers
+    und ipsec_bekannt mit Restlaufzeit uebernommen. Dazu verwirft das
+    Regelwerk Verbindungen zur Verwaltungsschnittstelle von accel-ppp
+    (127.0.0.1:2001), die nicht von root kommen (OUT-04; ANF-LT-04).
+  Begruendung: (a) verlangte eine Quelle in SQL, die es nicht gibt (die
+    Eintraege folgen dem Lebenslauf der SAs in strongSwan), und eine
+    zweite Sperrenordnung zwischen strongSwan-Ereignissen und dem
+    Single-Writer-Lock; eine SA muss beim Aufbau sofort ihren Eintrag
+    haben. (c) waere ein zweites Regelwerk mit eigenem Lebenszyklus
+    (DEC-FW-01, Grund b). Die festen Werte folgen dem Protokoll (fuenf
+    Nachrichten je Aufbau, eine Sitzung je Tunnel bei XP und Vista;
+    E-LT-41) und sind im Labor gemessen; als Setting waeren sie eine
+    Stellschraube, die gerade unter Angriff falsch gesetzt wuerde. Die
+    Uebernahme von ipsec_bekannt verhindert, dass ein Neurendern
+    bekannten Kunden den Vorrang nimmt.
+  Folge: Elemente der Maps sind kein Drift; ipsec_bekannt ist kein Set von
+    vpn-policy-apply; die Konsistenzpruefung nach der Aktivierung
+    beruecksichtigt beides (BASE-050_030 Abschnitt 8). Kein anderer Teil
+    des Regelwerks setzt Paketmarkierungen (ANF-FW-09).
+
 ================================================================================
 4) BEWERTUNG GEGEN DEN VORGAENGER (XPN) UND DEN BESTAND
 ================================================================================
@@ -328,7 +393,12 @@ DEC-FW-20  ZAEHLER SIND DIE WAHRHEIT, LOGS SIND STICHPROBEN
   - DNAT-Kriterium: Interface statt Quellnetz (DEC-FW-12)
   - DoT/DoQ und Restricted-WAN: Abweisung statt stillem Verwerfen
   - Admin-Dienste: konkrete Adressen aus zwei Quellen statt ganzer Pool
-  - SSH-Port 27812 statt 22; Unbound auf 5353; SERVICE_PMA neu
+  - SSH-Port 27812 statt 22; Unbound auf 5353; SERVICE_PMA reserviert,
+    ohne Dienst (seit v1.2)
+  - Wiederherstellung "out-of-band, nicht ueber VPN" (B050 Abschnitt 8,
+    Z.127-128): als Notzugang rtmgmt0 ohne AAA und ohne Datenbank, neben
+    der Konsole des Hosters; keine Break-Glass-Konten und keine
+    Allowlist im AAA-Dienst (DEC-FW-16; BF-0086 c)
   ERSETZT
   - Segmentmodell LEGACY/MODERN/ADMIN durch vier Rollen-Pools; IKEv2-Pfad
     durch awg0; connect_pending fuer L2TP durch das Freigabe-Set
@@ -339,6 +409,9 @@ DEC-FW-20  ZAEHLER SIND DIE WAHRHEIT, LOGS SIND STICHPROBEN
     Bindung der L2TP-Freigabe an die Interface-Instanz, strikte
     Rueckwegpruefung, Leck-Waechter, Verlusterkennung im Sekundentakt,
     Notzugang
+  - Portabbildung je SA, Grenzen fuer IKE-Nachrichten und neue
+    L2TP-Sitzungen, Vorrang bekannter Adressen, Verwaltungsschnittstelle
+    von accel-ppp nur fuer root (DEC-FW-21; seit v1.2)
 
 ================================================================================
 5) GESCHLOSSENE OFFENE PUNKTE
@@ -362,6 +435,7 @@ DEC-FW-20  ZAEHLER SIND DIE WAHRHEIT, LOGS SIND STICHPROBEN
 
   Weiterhin offen und anderswo zu entscheiden:
   - Lebenszyklus des L2TP-Freigabe-Sets im Detail            -> BASE-080
+    (dort beantwortet: BASE-080_030 Abschnitt 6, ANF-FW-03 a)
   - Portfreigaben fuer Kunden                                -> VB-0009
   - HTTP-Umleitung auf das Portal fuer RESTRICTED            -> MOD-002
 

@@ -15,6 +15,8 @@ LESART:
   WAN    = Name des WAN-Interfaces aus der Plattform-Registry (A-03: ens18)
   L2TP   = Namensmuster "ppp*"          WG   = "awg0"
   VPN    = L2TP oder WG                 MGMT = "rtmgmt0"
+  SLOT   = Portbereich 20001-21024 der Portabbildung je SA (BASE-030_060
+           Abschnitt 5; ANF-LT-11)
   "->"   = Wirkung: accept | drop | reject | jump <Kette> | dnat | masquerade
   [c_x]  = benannter Zaehler (Katalog: BASE-050_070 Abschnitt 7)
   Jede Regel gilt fuer IPv4 und IPv6, sofern nicht anders angegeben; wo
@@ -57,6 +59,16 @@ LESART:
     banned_v4 / _v6              Sperrliste mit Ablauf
     admin_panel_allowed_v4 / _v6 Verwaltungsfreigabe (zwei Quellen)
 
+    Dazu Inhalte, die NICHT vpn-policy-apply schreibt (neu in v1.2;
+    Vertrag: BASE-050_030 Abschnitt 4a; ANF-LT-11, ANF-LT-19):
+    l2tp_in                      Map Markierung -> Slot-Port; Eintraege
+                                 nur von vpn-l2tp-slot (BASE-030)
+    l2tp_out                     Map Adresse . Slot-Port -> Markierung;
+                                 ebenso
+    ipsec_bekannt                IPv4-Quellen mit entschluesseltem L2TP
+                                 (aus dem Paketweg, Ablauf 7 Tage,
+                                 hoechstens 65.536)
+
   1.3 ZAEHLERSPEICHER FUER RATENBEGRENZUNG (vom Paketpfad gefuellt)
 
     m_wan_new_v4/_v6      je WAN-Quelladresse, neue Flows zu Handshake-Ports
@@ -65,7 +77,14 @@ LESART:
     m_cli_flows_v4/_v6    je Tunneladresse, gleichzeitige Flows
     m_cli_icmp_v4/_v6     je Tunneladresse, Echo Richtung WAN
     m_cli_svc_v4/_v6      je Tunneladresse, neue Flows zum SERVICE_NET
-    Alle mit Ablaufzeit und fester Maximalgroesse (BASE-050_060 Abschn. 4).
+    m_ike_v4              je WAN-Quelladresse, IKE-Nachrichten (IK-02)
+    m_icrq_tun_v4         je Quelladresse und Slot-Port, Anfragen nach
+                          einer neuen L2TP-Sitzung (LN-01)
+    m_icrq_adr_v4         je Quelladresse, dieselben Anfragen (LN-02)
+    Alle mit Ablaufzeit und fester Maximalgroesse (BASE-050_060 Abschn. 4;
+    die drei neuen: BASE-050_040 Abschnitt 3a). Das Budget der ersten
+    IKE-Nachrichten unbekannter Quellen (IK-01) ist EIN gemeinsamer
+    Zaehler, kein Zaehlerspeicher.
 
 ================================================================================
 2) KETTEN
@@ -77,6 +96,7 @@ LESART:
     input       input        filter (0)         DROP
     forward     forward      filter (0)         DROP
     out_raw     output       raw (-300)         accept
+    out_route   output       mangle (-150)      accept     Typ route
     output      output       filter (0)         accept
     nat_post    postrouting  srcnat (100)       accept     Typ nat
     post_guard  postrouting  srcnat + 50 (150)  accept
@@ -88,10 +108,22 @@ LESART:
     svc_admin   Dienstklasse ADMIN_VERWALTUNG
     fwd_limits  Ratenbegrenzung neuer Client-Flows
     fwd_roles   Rollen-Durchlass Richtung WAN
+    ike_in      IKE-Nachrichten am WAN (Abschnitt 3a)
+    l2tp_in     entschluesseltes L2TP: Portabbildung (Abschnitt 3b)
+    l2tp_neu    Anfragen nach neuen L2TP-Sitzungen (Abschnitt 3b)
     ext_dnat, ext_fwd   reservierte Erweiterungspunkte (leer, DEC-FW-19)
 
   Es gibt KEINE weiteren Tabellen und Ketten. Die Tabelle traegt einen
   Kommentar mit Generation (Hash des gerenderten Inhalts) und Renderzeit.
+  EINZIGE AUSNAHME (Ausweichweg, DEC-FW-21; ANF-LT-11 a; E-FW-13): Laedt
+  der Kernel der Zielplattform die Kette vom Typ route in der Familie
+  inet nicht, liegen die Maps l2tp_in und l2tp_out, die Regeln LI-02 und
+  LI-03 (als eigene Kette am Haken prerouting mit Prioritaet raw - 1,
+  also vor pre_raw) und out_route in einer eigenen Tabelle
+  ip retrotunnel_l2tp (nur IPv4). LI-01 und l2tp_neu bleiben in
+  inet retrotunnel; sie sehen den Slot-Port dann schon gesetzt. Beide
+  Tabellen entstehen im selben Kandidaten und werden in EINER
+  Transaktion aktiviert.
 
 ================================================================================
 3) pre_raw — FRUEHE VERWERFUNG (vor conntrack und NAT)
@@ -109,6 +141,11 @@ LESART:
          Interface                                        -> drop [c_rpf]
   PR-08  iifname WAN oder VPN, Quelle in banned           -> drop [c_banned]
   PR-09  iifname WAN, Protokoll ESP                       -> notrack
+  PR-10  iifname WAN, IPv4, UDP Zielport 500, oder UDP
+         Zielport 4500 mit Non-ESP-Marker (vier Null-Bytes
+         am Beginn der Nutzlast)                          -> jump ike_in
+  PR-11  iifname WAN, IPv4, UDP Zielport 1701 MIT
+         IPsec-Kontext                                    -> jump l2tp_in
 
   ERLAEUTERUNG
   - PR-07 ist die strikte Rueckwegpruefung ("fib saddr . iif oif missing").
@@ -124,6 +161,103 @@ LESART:
     generische conntrack-Timeout ist lang; gefaelschte ESP-Pakete koennten
     die Tabelle fuellen. Unbekannte SPI verwirft der Kernel selbst.
     Der Gegenweg ist in output entsprechend markiert (OUT-01).
+  - PR-10 und PR-11 (neu in v1.2): Sie stehen nach PR-07 und PR-08 -
+    gefaelschte und gesperrte Quellen sind schon verworfen und zaehlen
+    keine Grenze. ESP in UDP 4500 (SPI statt Marker) und NAT-Keepalives
+    (ein Byte) treffen PR-10 nicht. Entschluesseltes L2TP durchlaeuft
+    prerouting im Transportmodus ein zweites Mal, jetzt mit
+    IPsec-Kontext; dabei trifft es PR-11 (Annahme E-FW-13).
+
+================================================================================
+3a) ike_in — IKE-NACHRICHTEN AM WAN (neu in v1.2; ANF-LT-19 a, b)
+================================================================================
+
+  IK-01  erste Nachricht des Main Mode (UDP 500,
+         Responder-SPI 0, Austauschtyp 2), Quelle NICHT in
+         ipsec_bekannt, ueber dem gemeinsamen Budget
+         (200 je Sekunde, Spitze 400)                     -> drop
+                                                             [c_ike_unbekannt]
+  IK-02  je Quelle unter 10 Nachrichten je Sekunde,
+         Spitze 50 (Zaehlerspeicher m_ike_v4)             -> return [c_ike_ok]
+  IK-03  (Grenze ueberschritten oder Speicher voll)       -> drop [c_ike_rate]
+
+  ERLAEUTERUNG
+  - Es zaehlt jede IKE-Nachricht, nicht nur das erste Paket eines
+    Flows: Viele IKE-SAs teilen einen Flow (ANF-LT-19). Die Grenze fuer
+    neue Flows (IW-02) gilt zusaetzlich.
+  - IK-01 vor IK-02: Eine Flut erster Nachrichten mit gefaelschten
+    Quellen belegt hoechstens das Budget und fuellt m_ike_v4 nur in
+    dessen Takt. Bekannte Quellen (ipsec_bekannt) zaehlen nicht zum
+    Budget, nur zu IK-02 und IW-02.
+  - IK-02 hat die Form "durchlassen solange unter Grenze": Ein voller
+    Zaehlerspeicher fuehrt zu IK-03 (DEC-FW-15, offener Schluesselraum).
+  - Die Werte sind feste Konfiguration des Regelwerks, keine Settings
+    (DEC-FW-21; Bemessung BASE-030_060 Abschnitt 5c).
+
+================================================================================
+3b) l2tp_in, l2tp_neu — PORTABBILDUNG JE SA UND NEUE SITZUNGEN
+    (neu in v1.2; ANF-LT-11 a, ANF-LT-19 b, c; Vorlage BASE-030_060
+    Abschnitt 5)
+================================================================================
+
+  l2tp_in (nur aus PR-11)
+  LI-01  L2TP-Steuernachricht (T-Bit gesetzt): Quelle in
+         ipsec_bekannt aufnehmen bzw. ihren Ablauf auf
+         7 Tage setzen                                    (kein Urteil)
+  LI-02  Quellport := Slot-Port aus l2tp_in zur
+         Markierung des Pakets; gelingt die Zuordnung     -> goto l2tp_neu
+                                                             [c_l2tp_platz]
+  LI-03  (keine Zuordnung)                                -> drop
+                                                             [c_l2tp_ohne_platz]
+
+  l2tp_neu (nur aus LI-02)
+  LN-01  Anfrage nach einer neuen Sitzung (ICRQ), je
+         Quelle und Slot-Port ueber 3 je Minute           -> drop
+                                                             [c_l2tp_icrq_tunnel]
+  LN-02  ICRQ, je Quelle ueber 8 je Minute, Spitze 16     -> drop
+                                                             [c_l2tp_icrq_adresse]
+  (Ende der Kette: das Paket laeuft in pre_raw weiter)
+
+  out_route (Basiskette vom Typ route, Haken output, Prioritaet mangle)
+  OA-01  IPv4, UDP Quellport 1701, Zielport im SLOT:
+         Markierung := l2tp_out[Ziel . Zielport],
+         Zielport := 1701                                 -> accept [c_l2tp_aus]
+  OA-02  IPv4, UDP Quellport 1701                         -> drop
+                                                             [c_l2tp_aus_ohne_platz]
+
+  ERKENNUNG IM KOPF (E-LT-41, Labor BASE-030): ICRQ ist eine
+  Steuernachricht von L2TP mit T-, L- und S-Bit, ohne O- und P-Bit,
+  Version 2 und der Nachrichtenart 10 in der ersten AVP; die erste
+  Nachricht des Main Mode traegt Responder-SPI 0 und Austauschtyp 2.
+
+  ERLAEUTERUNG
+  - LI-02 setzt den Quellport VOR dem Verbindungszustand (Prioritaet
+    raw): conntrack und accel-ppp sehen je SA einen eigenen Flow
+    P:Slot-Port. Ohne Eintrag wird verworfen - Unterbrechung, nie
+    Fehlzustellung (LT-37).
+  - "goto" statt "jump": Nach l2tp_neu kehrt die Auswertung nach
+    pre_raw zurueck, nicht zu LI-03. Ein Paket ohne Zuordnung erreicht
+    l2tp_neu nie und wird von LI-03 verworfen - auch wenn sein
+    Quellport schon im SLOT liegt.
+  - OA-01 aendert Markierung und Zielport NACH dem Verbindungszustand
+    (Prioritaet mangle): conntrack bleibt beim Slot-Port. Die Kette vom
+    Typ route loest die Neuwahl des Wegs samt IPsec aus; der Kernel
+    waehlt Policy und SA der Markierung (E-LT-30). OUT-02 in output
+    (Prioritaet filter) prueft danach, dass das Paket verschluesselt
+    wird.
+  - Keine andere Regel des Regelwerks setzt eine Markierung auf ein
+    Paket (ANF-LT-11 a); Shaping bringt Paketmarken nur als Aenderung
+    dieses Moduls ein (ANF-FW-09).
+  - Die Schluesselraeume von m_icrq_* sind geschlossen: Nur Pakete mit
+    gueltiger SA und Platz erreichen l2tp_neu; die Zahl der IKE-SAs
+    begrenzt strongSwan (ikesa_limit 12.000; LT-54). Die
+    Zaehlerspeicher fassen 16.384 Schluessel und koennen nicht
+    ueberlaufen; die Form "verwerfen ueber Grenze" ist deshalb sicher
+    (DEC-FW-15).
+  - ipsec_bekannt fuellt allein LI-01: Ohne gueltige SA entschluesselt
+    der Kernel nichts; gefaelschte Quellen gelangen nie hinein. Ist die
+    Menge voll, wird die Quelle nicht aufgenommen und gilt als
+    unbekannt - strenger, nie offener.
 
 ================================================================================
 4) nat_pre — DNS-ZWANG
@@ -199,7 +333,9 @@ LESART:
   svc_admin
   SD-01  Ziel SVC_DNS, TCP AdGuard-UI-Port (2000)         -> accept [c_svc_adm_ui]
   SD-02  Ziel SVC_SSH, TCP SSH-Port (27812)               -> accept [c_svc_adm_ssh]
-  SD-03  Ziel SVC_PMA, TCP PMA-Port (80)                  -> accept [c_svc_adm_pma]
+  (SD-03 entfallen in v1.2: SERVICE_PMA ist reserviert, ohne Dienst und
+  ohne Regel; BASE-005_030 Abschnitt 2, ANF-PF-11 b. Die Kennung wird
+  nicht neu vergeben.)
 
   5.3 in_mgmt
 
@@ -290,9 +426,10 @@ LESART:
     Die Regel ist die Sicherung fuer den Fall, dass die Umleitung fehlt.
   - FD-12 MUSS vor FD-13 stehen (LT-28): Antwort-SYN-Pakete aus dem
     Internet wuerden sonst ungeklemmt durchgelassen. Tunnelwerte:
-    L2TP: PPP-MTU 1400 - 40 = 1360. WG: wg_tunnel_mtu - 40 (IPv4) bzw.
-    - 60 (IPv6); bei 1380 also 1340 bzw. 1320. Die Werte werden beim
-    Rendern ABGELEITET; es gibt keine eigenen MSS-Settings.
+    L2TP: PPP-MTU 1360 - 40 = 1320 (LT-27; ANF-LT-14, neu in v1.2; v1.1:
+    1400 - 40 = 1360). WG: wg_tunnel_mtu - 40 (IPv4) bzw. - 60 (IPv6);
+    bei 1380 also 1340 bzw. 1320. Die Werte werden beim Rendern
+    ABGELEITET; es gibt keine eigenen MSS-Settings.
   - Neue Flows sind nur in Richtung VPN -> WAN moeglich (FD-15/16).
     Vom WAN zu Clients gibt es ausschliesslich Antwortverkehr (FD-13).
   - Rollen unterscheiden sich im forward nur durch Zaehler und den
@@ -310,6 +447,9 @@ LESART:
   OUT-02  oifname WAN, UDP Quellport 1701 OHNE
           IPsec-Transformation auf dem Ausgangsweg        -> drop [c_out_l2tp_clear]
   OUT-03  oifname WAN, ICMP/ICMPv6 "port unreachable"     -> drop [c_out_unreach]
+  OUT-04  oifname lo, Ziel 127.0.0.1, TCP Zielport 2001,
+          Absender nicht root (Benutzerkennung des
+          sendenden Prozesses ungleich 0)                 -> drop [c_out_cli]
 
   nat_post
   NQ-01  oifname WAN, Quelle in rt_net_v4                 -> masquerade [c_nat_v4]
@@ -329,6 +469,11 @@ LESART:
     Moeglichkeit erhalten (Vertraeglichkeit mit Spielen, VoIP, P2P).
   - PG-01 greift, wenn ein Paket NAT umgangen hat; PG-02 ergaenzt die
     "unreachable"-Rueckfallrouten (BASE-050_070 Abschnitt 5).
+  - OUT-04 (neu in v1.2; ANF-LT-04): Die Verwaltungsschnittstelle von
+    accel-ppp lauscht auf 127.0.0.1:2001 (BASE-030_010 Abschnitt 7,
+    AD-5). Nur Prozesse von root erreichen sie; Antworten von accel-ppp
+    (Quellport 2001) trifft die Regel nicht. Grenze: Ein Prozess mit
+    CAP_NET_RAW umgeht sie (E-LT-17; ANF-LT-10 a).
 
 ================================================================================
 8) seal — SIEGEL
@@ -370,6 +515,17 @@ LESART:
      FD-06 drop.
   k) Nachbar im Rechenzentrum sendet an 10.77.0.5:27812 ueber das WAN:
      PR-04 drop.
+  l) Zwei L2TP-Clients hinter derselben Adresse P (beide senden von
+     P:1701): PR-11 -> LI-02 setzt je SA den eigenen Slot-Port; accel-ppp
+     sieht P:20001 und P:20002 als zwei Tunnel. Antwort an P:20002:
+     out_route OA-01 setzt Markierung und Zielport 1701; der Kernel
+     verschluesselt unter der SA dieser Markierung; OUT-02 laesst es
+     durch.
+  m) Flut erster IKE-Nachrichten mit gefaelschten Quellen: IK-01
+     verwirft ueber dem Budget; ein Kunde, der sich in den letzten
+     7 Tagen von seiner Adresse verbunden hat, unterliegt nur IK-02 und
+     IW-02 und verbindet weiter.
+  n) Ein Prozess ohne root oeffnet 127.0.0.1:2001: OUT-04 drop.
 
 ================================================================================
 CHANGELOG

@@ -9,7 +9,9 @@ ZWECK:
   Element hinein- und herauskommt, was ein leeres oder verlorenes Set
   bewirkt, und welche Reihenfolgen zwischen den Sets einzuhalten sind.
   BASE-050 besitzt die DEFINITION und die WIRKUNG der Sets; ihren INHALT
-  bestimmt SQL und schreibt vpn-policy-apply (BASE-080).
+  bestimmt SQL und schreibt vpn-policy-apply (BASE-080). Ausnahmen sind
+  die Maps der Portabbildung (Inhalt von vpn-l2tp-slot) und die Menge
+  ipsec_bekannt (Inhalt aus dem Paketweg); Abschnitt 4a.
 
 ================================================================================
 1) UEBERSICHT
@@ -40,21 +42,22 @@ ZWECK:
     admin_panel_      Freigabe-Set  leer = Verwaltungsdienste zu
     allowed                         (geschlossen); Notzugang bleibt.
 
-  GEMEINSAME REGELN
-  G-1  Alle Sets liegen in der Tabelle "inet retrotunnel" und existieren in
+  GEMEINSAME REGELN (Kennungen SV-n seit v1.2, vorher G-n; BF-0056 a)
+  SV-1 Alle Sets liegen in der Tabelle "inet retrotunnel" und existieren in
        JEDEM aktivierten Regelwerk, auch im frueh geladenen (ANF-WT-01).
-  G-2  Sets enthalten nur einzelne Adressen, keine Bereiche.
-  G-3  Schreibzugriffe erfolgen ausschliesslich unter dem Single-Writer-
+  SV-2 Sets enthalten nur einzelne Adressen, keine Bereiche.
+  SV-3 Schreibzugriffe erfolgen ausschliesslich unter dem Single-Writer-
        Lock und ausschliesslich durch vpn-policy-apply oder einen dort
        registrierten Helfer (R-11, POL-02). Kein Hook, kein Panel-Code und
-       kein Fremdprogramm ruft nft direkt auf.
-  G-4  Aenderungen, die IPv4 und IPv6 derselben Connection betreffen,
+       kein Fremdprogramm ruft nft direkt auf. Einzige Ausnahme: die
+       Elemente der Maps l2tp_in und l2tp_out (Abschnitt 4a, DEC-FW-21).
+  SV-4 Aenderungen, die IPv4 und IPv6 derselben Connection betreffen,
        erfolgen in EINER nft-Transaktion (POL-07).
-  G-5  Die Maximalgroesse jedes Sets ist mindestens die Zahl der
+  SV-5 Die Maximalgroesse jedes Sets ist mindestens die Zahl der
        vergebbaren Adressen aller Pools der Familie. Scheitert ein
        Einfuegen, gilt die aufrufende Operation als fehlgeschlagen; es gibt
        keinen stillen Teilerfolg.
-  G-6  Offline-Connections haben im Regelbetrieb keine Elemente in
+  SV-6 Offline-Connections haben im Regelbetrieb keine Elemente in
        connect_pending und allowed_l2tp (GR-05, POL-04). Reste nach
        Fehlern sind zulaessig, soweit sie SPERREND wirken, und werden vom
        Abgleich entfernt.
@@ -143,9 +146,13 @@ ZWECK:
     Sitzung, nach "Policy vor Freigabe" (Abschnitt 3). Eingetragen wird
     das im Hook genannte Interface; existiert es nicht (mehr), scheitert
     das Einfuegen und die Sitzung bleibt gesperrt.
-  ENTFERNEN: beim Sitzungsende (LT-20); als Hard-Cut, wenn die Connection
-    DISABLED wird oder die Sitzung getrennt werden soll - das Entfernen
-    wirkt sofort und unabhaengig davon, ob accel-ppp die Sitzung beendet.
+  ENTFERNEN: durch das Sitzungsende (ip-down, LT-20), wenn die
+    Schnittstelle dann schon fehlt, sonst durch die Aufsicht von BASE-080
+    in ihrem naechsten Durchgang (BASE-080_030 Abschnitte 6.4, 6.5;
+    Annahme E-PA-10; neu gefasst in v1.2, ANF-PA-08 f); als Hard-Cut,
+    wenn die Connection DISABLED wird oder die Sitzung getrennt werden
+    soll - das Entfernen wirkt sofort und unabhaengig davon, ob accel-ppp
+    die Sitzung beendet.
   ABGLEICH: Elemente, deren Interface nicht mehr existiert oder dessen
     Gegenstellen-Adresse nicht zur Elementadresse passt, sind Reste und
     werden entfernt. Fehlende Elemente bestehender, zugelassener Sitzungen
@@ -153,6 +160,44 @@ ZWECK:
 
   KEIN IPv6: L2TP ist IPv4-only (LT-17); ein v6-Gegenstueck existiert
   nicht, IPv6 an ppp* wird in PR-05 verworfen.
+
+================================================================================
+4a) INHALTE AUSSERHALB VON vpn-policy-apply (neu in v1.2)
+================================================================================
+
+  l2tp_in, l2tp_out — MAPS DER PORTABBILDUNG (ANF-LT-11; DEC-FW-21)
+    BEDEUTUNG: Zuordnung Markierung der CHILD_SA -> Slot-Port (Eingang,
+      LI-02) und Adresse . Slot-Port -> Markierung (Ausgang, OA-01).
+      Ohne Eintrag wird entschluesseltes bzw. ausgehendes L2TP verworfen
+      (LI-03, OA-02) - Unterbrechung, nie Fehlzustellung (LT-37).
+    SCHREIBER: allein vpn-l2tp-slot (BASE-030_060 Abschnitt 5a), mit nft,
+      nur als Elemente dieser zwei Maps und unter seiner eigenen Sperre
+      /run/retrotunnel/l2tp/slots/.lock - NICHT unter dem
+      Single-Writer-Lock, den der Helfer nie nimmt (keine zweite
+      Sperrenordnung). Grund der Ausnahme: Die Eintraege haben keine
+      Quelle in SQL, folgen dem Lebenslauf der SAs in strongSwan und
+      muessen beim Aufbau einer SA sofort stehen.
+    ABGRENZUNG: vpn-fw-check wertet ihren Inhalt nicht als Drift und
+      entfernt nichts (GF-1); vpn-policy-apply schreibt sie nie.
+    GROESSE: je 8.192 Eintraege (Vorlage BASE-030_060 Abschnitt 5).
+    BOOT UND recover: leer; vpn-fw-load stoesst danach
+      "vpn-l2tp-slot --restore" an, ohne zu warten (BASE-050_070
+      Abschnitt 3; ANF-LT-11 d). Bis dahin ist L2TP geschlossen.
+
+  ipsec_bekannt — BEKANNTE IKE-QUELLEN (ANF-LT-19 b)
+    BEDEUTUNG: IPv4-Quellen, ueber die in den letzten 7 Tagen
+      entschluesseltes L2TP lief. Ihre erste Nachricht des Main Mode
+      zaehlt nicht zum gemeinsamen Budget (IK-01).
+    SCHREIBER: allein der Paketweg (LI-01). Ohne gueltige SA wird nichts
+      entschluesselt; gefaelschte Quellen gelangen nie hinein. Die Menge
+      liegt nur im Kernel, wird nicht gesichert und nicht protokolliert.
+    GROESSE: hoechstens 65.536; Ablauf 7 Tage ab der letzten
+      Steuernachricht. Voll: die Quelle gilt als unbekannt (strenger).
+    LEER (Boot, recover): alle ersten Nachrichten teilen das Budget -
+      geschlossener, nie offener.
+
+  Die Zaehlerspeicher (m_*) sind Zaehlerstand des Paketwegs, kein
+  Vertrag; sie beginnen bei jeder Aktivierung neu (Abschnitt 8).
 
 ================================================================================
 5) banned_v4 / _v6 — SPERRLISTE MIT ABLAUF
@@ -223,15 +268,43 @@ ZWECK:
     banned            mit der jeweils verbleibenden Ablaufzeit
     admin_panel_      vollstaendig
     allowed
+    l2tp_in,          vollstaendig, unter der Sperre slots/.lock (unten;
+    l2tp_out          neu in v1.2, ANF-LT-11 c)
+    ipsec_bekannt     mit der jeweils verbleibenden Ablaufzeit (neu in
+                      v1.2; Entscheidung dieses Moduls: eine Aktivierung
+                      soll bekannten Kunden den Vorrang nicht nehmen)
     Siegelzustand     unveraendert (versiegelt bleibt versiegelt)
   Nicht uebernommen werden die Zaehlerspeicher der Ratenbegrenzung und die
   Zaehlerstaende (sie beginnen neu; die Generation wechselt sichtbar).
 
-  ABBRUCHREGEL: Kann ein Set nicht gelesen werden, wird nicht aktiviert.
-  KONSISTENZREGEL: Nach der Aktivierung prueft vpn-fw-load, dass die
-    Elementzahlen je Set dem gelesenen Stand entsprechen; bei Abweichung
-    gilt die Aktivierung als fehlgeschlagen und es folgt die
-    Wiederherstellung (BASE-050_070 Abschnitt 4).
+  SPERRE DER PORTABBILDUNG (ANF-LT-11 c): vpn-fw-load nimmt bei activate
+    und reload NACH dem Single-Writer-Lock die Sperre
+    /run/retrotunnel/l2tp/slots/.lock und haelt sie vom Lesen (Schritt 2)
+    bis nach der Pruefung (Schritt 4). So aendert kein UP oder DOWN die
+    Maps dazwischen. Erhaelt vpn-fw-load sie nicht binnen 2 s, aktiviert
+    es nicht (Ergebnis GESPERRT, ohne Aenderung) und wiederholt beim
+    naechsten Anlass. Ein UP, das waehrend der Aktivierung laenger als
+    2 s wartet, bindet nicht; der Abgleich von BASE-030 beendet seine SA,
+    und der Client baut neu auf (BASE-030_060 Abschnitt 5b, C2). Die
+    Reihenfolge der Sperren ist fest: erst Single-Writer-Lock, dann
+    slots/.lock; vpn-l2tp-slot nimmt nie den Single-Writer-Lock.
+  ABBRUCHREGEL: Kann ein Set oder eine Map nicht gelesen werden, wird
+    nicht aktiviert.
+  KONSISTENZREGEL (neu gefasst in v1.2): Nach der Aktivierung prueft
+    vpn-fw-load je Set und Map:
+    a) ohne Ablauf (connect_pending, restricted, allowed_l2tp,
+       admin_panel_allowed, l2tp_in, l2tp_out): dieselben Elemente wie
+       gelesen - es schreibt in dieser Zeit niemand (beide Sperren
+       gehalten);
+    b) banned: jedes gelesene Element, dessen Restlaufzeit beim Lesen
+       laenger war als die seither verstrichene Zeit plus 1 s, ist
+       vorhanden, und es gibt kein Element, das nicht gelesen wurde.
+       Elemente, die in dieser Zeit regulaer abgelaufen sind, sind kein
+       Fehler (v1.1 zaehlte nur und haette dann recover ausgeloest);
+    c) ipsec_bekannt wird nicht geprueft: Der Paketweg fuegt in dieser
+       Zeit Elemente hinzu, und ein fehlendes Element macht nur strenger.
+    Bei Abweichung gilt die Aktivierung als fehlgeschlagen, und es folgt
+    die Wiederherstellung (BASE-050_070 Abschnitt 4).
   Die Uebernahme stellt den INHALT nicht gegen SQL richtig; das ist
   Aufgabe des Abgleichs (BASE-080).
 
@@ -257,9 +330,12 @@ ZWECK:
   Sperre durch MOD-005          banned + (mit Ablauf)
   Admin-Freigabe geaendert      admin_panel_allowed: Gesamtaustausch
   Vollstaendiger Abgleich       Neuaufbau restricted und allowed_l2tp aus
-                                SQL und Laufzeit ; pending nur bestaetigt
-                                harmlose Reste entfernen ; danach Siegel
-                                loesen
+                                SQL und Laufzeit ; Siegel loesen ; danach
+                                pending nur bestaetigt harmlose Reste
+                                entfernen (Siegel vor Hygiene, DEC-PA-10;
+                                neu gefasst in v1.2, ANF-PA-08 e)
+  UP/DOWN einer CHILD_SA        l2tp_in/l2tp_out +/- (nur vpn-l2tp-slot,
+  (L2TP)                        Abschnitt 4a)
 
   "+" = einfuegen, "-" = entfernen. Schritte in eckigen Klammern gehoeren
   dem Tunnelmodul. Die genaue Ablaufsteuerung, Fehlerzweige und
@@ -287,6 +363,11 @@ ZWECK:
   Einfuegen scheitert               Set voll / Interface fehlt Operation gilt als
                                                                gescheitert, Sperre
                                                                bleibt
+  L2TP-Client mit SA, kein Verkehr  Eintrag fehlt in l2tp_in   c_l2tp_ohne_platz
+                                    bzw. l2tp_out              steigt; Abgleich
+                                                               von BASE-030 (C1)
+  activate ohne Wirkung            Sperre slots/.lock belegt  Ergebnis GESPERRT;
+                                                               naechster Anlass
 
 ================================================================================
 11) PANEL-CONSUMABILITY (R-17)

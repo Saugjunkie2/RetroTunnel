@@ -19,12 +19,43 @@ ZWECK:
     RENDER   wirkt, sobald ein neues Regelwerk gerendert UND aktiviert ist.
              Bestehende Verbindungen laufen weiter (Abschnitt 3).
     SYSCTL   wird als Kernelparameter geschrieben und wirkt sofort.
-  FEHLERVERHALTEN: fuer ALLE Firewall-Settings STRICT. Fehlt ein Wert oder
-    ist er ungueltig, bricht das Rendern ab; das aktive Regelwerk bleibt
-    unveraendert in Kraft. Es gibt keinen stillen Standardwert (DP-02).
+  FEHLERKLASSE (neu gefasst in v1.2; ANF-ST-03, BF-0041): Alle Keys dieses
+    Moduls sind im Katalog FAIL_CLOSED (BASE-090_060 Abschnitt 3; v1.1
+    nannte das "STRICT"). Der Renderer loest jeden Key ueber den
+    Settings-Kern auf (BASE-090_030); er setzt keinen eigenen Ersatzwert
+    ein und liest nie einen Wert aus einer gerenderten Datei zurueck
+    (BASE-090_030 VB-1, VB-2). Es gibt keinen stillen Standardwert (DP-02).
+  VORGANG, DER UNTERBLEIBT (BASE-090_040 FC-1 bis FC-3): Fehlt ein Wert,
+    ist er ungueltig oder verletzt er eine Regelgruppe, entsteht KEIN
+    Kandidat - kein neues Regelwerk (RENDER), keine neue Datei der
+    Kernelparameter (SYSCTL), kein neuer Takt in der Timer-Unit
+    (vpn_fw_check_interval_seconds). BESTEHEN bleibt alles Aktive: das
+    geladene Regelwerk mit Siegel, Sets und Maps, die geschriebenen
+    Kernelparameter, der laufende Takt; Laden, Pruefen, Booten und der
+    Notzugang arbeiten mit den vorhandenen Dateien weiter (FW-12). Es
+    unterbleibt nur das Rendern (FC-2), und das alte, mit gueltigen
+    Werten gebaute Regelwerk bleibt in Kraft - nichts oeffnet sich
+    (FC-3). Meldung FW_RENDER_ABGEBROCHEN mit dem Key und dem Grund.
+  ABWEICHUNG VON TRUTH_MODEL 7.4 UND B057 13.10 (BASE-090_060 Anmerkung
+    *3): Dort sind die Raten neuer Verbindungen FAIL_SAFE_HARDCAP mit dem
+    Notwert 1 bzw. 0. Ein Notwert von einer neuen Verbindung je Sekunde
+    wuerde bei einem einzigen fehlerhaften Wert alle Kunden drosseln;
+    FAIL_CLOSED laesst das aktive Regelwerk in Kraft und lockert nichts.
+    Die Altnamen (conn_new_rate_per_sec, vpn_conn_new_rate_per_sec,
+    conn_new_burst, vpn_conn_new_burst, conn_new_log_rate_per_sec,
+    conn_new_rate_admin_multiplier) fuehrt BASE-090_060 Abschnitt 8.
+  REGELGRUPPEN (Kennungen des Katalogs, BASE-090_060 Abschnitt 7):
+    FK-a bis FK-g  je Paar Rate <= Spitze (WAN je Quelle, WAN gesamt,
+                   SERVICE_NET, Abweisungen, neue Flows, Echo, Logzeilen)
+    FK-h           Zusatzlisten ohne 53, 80, 123, 443 und 853
+    FK-i           Ports der Endpunkte am WAN paarweise verschieden
+                   (zugleich Pflicht R-e unten)
+    Portlisten haben hoechstens 32 Eintraege (BASE-090_060 Anmerkung *4;
+    uebernommen in v1.2).
 
   GESAMTLISTE DER FIREWALL-SETTINGS (24 Keys; Typ, Bereich und Vorschlag
-  stehen am jeweils genannten Ort; Katalogisierung: BASE-090, ANF-FW-04)
+  stehen am jeweils genannten Ort; Katalog: BASE-090_060 Abschnitt 3,
+  ANF-FW-04 dort ERFUELLT)
 
     KEY                                         KLASSE   DEFINIERT IN
     ------------------------------------------- -------- ------------------
@@ -60,11 +91,20 @@ ZWECK:
   EINGABEN (nur lesend)
     a) Plattform-Registry in maschinenlesbarer Form: Name des
        WAN-Interfaces, Dienstadressen und -ports mit Dienstklasse
-       (ANF-FW-01)
+       (ANF-FW-01): /usr/local/share/retrotunnel/platform/registry.json.
+       Vor dem Gebrauch prueft der Renderer die Pruefsumme gegen
+       registry.sha256; fehlt eine der Dateien oder stimmt die Summe
+       nicht, verwendet er sie nicht, erzeugt weder Kandidat noch
+       Notfall-Riegel und meldet es (BASE-005_030 Abschnitt 6; neu in
+       v1.2, ANF-PF-11 c). Das geladene Regelwerk bleibt.
     b) vpn_pool_config: Pool-Bereiche aller Rollen, IPv4 und IPv6
     c) Settings: vpn_fw_* (dieses Modul), wg_listen_port, wg_tunnel_mtu
     d) Notzugangs-Datei /etc/wireguard/rtmgmt0.conf (nur ListenPort und
        Address)
+    Zugang zur Datenbank fuer b) und c): Konto system (BASE-005_060 D-5),
+    nur lesend. Vorher liest der Renderer den Schema-Stand; ungleich dem
+    Soll oder unbestimmt -> Abbruch ohne Kandidat, Meldung SCHEMA_MISMATCH
+    (BASE-000_010 SS-5; neu in v1.2).
 
   AUSGABEN
     /etc/retrotunnel/firewall/candidate.nft   Kandidat (root:root 0600)
@@ -89,15 +129,28 @@ ZWECK:
          - post_guard hat eine hoehere Prioritaet als nat_post
          - am WAN gibt es keine weiteren accept-Regeln als IW-01..IW-07
            und IN-02
+         - PR-10 und PR-11 sind vorhanden; LI-03 folgt unmittelbar auf
+           LI-02, OA-02 unmittelbar auf OA-01; out_route ist vom Typ
+           route mit Prioritaet mangle; OUT-04 ist vorhanden; keine
+           Regel ausser LI-02 und OA-01 setzt eine Markierung (neu in
+           v1.2)
          - jede Regel mit Urteil traegt ihren Zaehler
     R-e  Plausibilitaet der Eingaben: Pools ueberschneiden sich nicht,
          liegen im RetroTunnel-Adressraum und nicht im SERVICE_NET oder
          mgmt_net; Ports der WAN-Endpunkte sind paarweise verschieden.
     Scheitert eine Pflicht, entsteht KEIN Kandidat.
 
-  AUSLOESER: Aenderung eines Eingabewerts. Das Panel zeigt den Zustand
-    "gerendert weicht von aktiv ab", bis aktiviert wurde. Rendern braucht
-    die Datenbank; Laden, Pruefen und Booten brauchen sie nicht.
+  AUSLOESER (neu gefasst in v1.2): Das Rendern loest der Betreiber aus -
+    root oder das Panel ueber den Auftragsweg von BASE-110 (ANF-FW-06).
+    Es gibt kein automatisches Rendern und kein automatisches Aktivieren:
+    Eine Aenderung am Regelwerk bleibt eine bewusste Handlung
+    (Abschnitt 9). Die Aenderung eines Eingabewerts erkennt
+    "vpn-fw-render --check": Es rendert in den Speicher, vergleicht die
+    Generation mit candidate.nft und active.nft und schreibt nichts; das
+    Panel zeigt damit "Eingaben geaendert, nicht gerendert" bzw.
+    "gerendert weicht von aktiv ab" (BASE-090: Die Aenderung erkennt der
+    Eigentuemer an seinen Eingaben). Rendern braucht die Datenbank;
+    Laden, Pruefen und Booten brauchen sie nicht.
 
 ================================================================================
 2) DATEIEN UND ZUSTAENDE
@@ -141,13 +194,21 @@ ZWECK:
   Alle Operationen laufen als root unter dem Single-Writer-Lock
   /run/vpn-policy-apply.lock (R-11). Jede Aenderung am Kernel ist EINE
   nft-Transaktion. unseal erwirbt den Lock nicht selbst: Es laeuft unter
-  dem Lock, den sein Aufrufer vpn-policy-apply haelt (unten).
+  dem Lock, den sein Aufrufer vpn-policy-apply haelt (unten). activate
+  und reload nehmen danach zusaetzlich die Sperre der Portabbildung
+  /run/retrotunnel/l2tp/slots/.lock (BASE-050_030 Abschnitt 8; neu in
+  v1.2, ANF-LT-11 c). Wo eine Operation "vpn-l2tp-slot --restore"
+  anstoesst, startet sie es als fluechtige Unit, ohne zu warten
+  ("systemd-run --no-block --collect --unit=vpn-l2tp-slot-restore");
+  besteht die Unit schon, genuegt das (neu in v1.2, ANF-LT-11 d).
 
   boot      (ExecStart von nftables.service)
     1  Weiterleitung aus (IPv4 und IPv6)
     2  active.nft VERSIEGELT und mit leeren dynamischen Sets aktivieren
     3  pruefen: Tabelle vorhanden, Generation stimmt -> Soll-Abbild
-       schreiben, Weiterleitung an, Zustand VERSIEGELT, Ende mit Erfolg
+       schreiben, Weiterleitung an, Zustand VERSIEGELT,
+       "vpn-l2tp-slot --restore" anstossen (laeuft strongSwan noch
+       nicht, findet es nichts), Ende mit Erfolg
     4  bei Fehler: dasselbe mit lkg.nft (Meldung FW_LKG_GELADEN)
     5  bei Fehler: lockdown.nft aktivieren, Weiterleitung bleibt aus,
        Zustand RIEGEL, Ende mit FEHLER (die Unit gilt als gescheitert;
@@ -157,12 +218,16 @@ ZWECK:
 
   activate  (neuen Kandidaten in Betrieb nehmen)
     1  Kandidat pruefen (Syntax; Generation passt zur Datei)
-    2  Elemente aller dynamischen Sets und den Siegelzustand aus dem
-       Kernel lesen (BASE-050_030 Abschnitt 8); bei Lesefehler ABBRUCH
-       ohne Aenderung
+    2  Sperre slots/.lock nehmen (hoechstens 2 s, sonst Ergebnis
+       GESPERRT ohne Aenderung); Elemente aller dynamischen Sets, beider
+       Maps und von ipsec_bekannt sowie den Siegelzustand aus dem Kernel
+       lesen (BASE-050_030 Abschnitt 8); bei Lesefehler ABBRUCH ohne
+       Aenderung
     3  eine Transaktion: alles entfernen + Kandidat + gelesene Elemente +
        gelesener Siegelzustand
-    4  pruefen: Generation, Elementzahlen, Siegelzustand
+    4  pruefen: Generation, Elemente nach der Konsistenzregel
+       (BASE-050_030 Abschnitt 8), Siegelzustand; danach - auch wenn
+       Schritt 3 oder 4 scheitert - die Sperre slots/.lock freigeben
     5  bei Erfolg: active.nft -> lkg.nft, Kandidat -> active.nft,
        Soll-Abbild neu schreiben
     6  lehnt der Kernel die Transaktion ab, bleibt der alte Zustand
@@ -175,18 +240,22 @@ ZWECK:
             Zweck: Soll-Zustand bekraeftigen, Fremdobjekte entfernen.
 
   recover   (nach erkanntem Verlust, Abschnitt 4)
-    1  active.nft VERSIEGELT mit leeren Sets aktivieren (wie boot 2-5)
+    1  active.nft VERSIEGELT mit leeren Sets und leeren Maps aktivieren
+       (wie boot 2-5, einschliesslich des Anstosses von "vpn-l2tp-slot
+       --restore" in boot 3; neu in v1.2, ANF-LT-11 d)
     2  ist der Lock nicht binnen 2 Sekunden zu erhalten oder laesst sich
        kein volles Regelwerk laden: Weiterleitung aus (dieser Schritt
        wartet NICHT auf den Lock)
     3  nach erfolgreichem Laden eines vollen Regelwerks: Weiterleitung an
-    4  vollstaendigen Abgleich bei BASE-080 anstossen: eine leere Datei
-       mit eindeutigem Namen unter
-       /run/retrotunnel/policy/reconcile.request.d/ ablegen und die Unit
-       des Abgleichs starten, ohne auf sie zu warten (BASE-080_040
-       Abschnitt 2)
-    Die Set-Inhalte sind verloren; deshalb Siegel. Bis zum Abgleich ist
-    WireGuard gesperrt und L2TP ohne Freigaben - beides geschlossen.
+    4  vollstaendigen Abgleich bei BASE-080 anstossen: die leere Datei
+       recover unter /run/retrotunnel/policy/reconcile.request.d/
+       ablegen - der Name nennt den Anlass; liegt sie schon, bleibt es
+       bei ihr - und die Unit des Abgleichs starten, ohne auf sie zu
+       warten (BASE-080_040 Abschnitt 2; neu gefasst in v1.2,
+       ANF-PA-08 b; v1.1: "eine leere Datei mit eindeutigem Namen")
+    Die Set-Inhalte und die Maps sind verloren; deshalb Siegel. Bis zum
+    Abgleich ist WireGuard gesperrt und L2TP ohne Freigaben, bis zum
+    Wiederherstellen der Maps ohne Portabbildung - alles geschlossen.
     Begruendung der Reihenfolge: Das versiegelte Laden schliesst den
     Zustand sofort und vollstaendig; das Umschalten der Weiterleitung hat
     Nebenwirkungen (L-2) und bleibt dem Fall vorbehalten, dass nicht
@@ -210,6 +279,15 @@ ZWECK:
     der Vorbedingung und dem Loesen kommt so kein anderer Schreiber zum
     Zug. Ohne uebergebenen Lock wird die Operation abgelehnt (BASE-080
     ANF-PA-08; BASE-080_040 Schritt SG3).
+    PRUEFUNG DES LOCKS (neu in v1.2, ANF-PA-08 a): Der Aufrufer nennt den
+    vererbten Dateideskriptor (--lock-fd N). unseal prueft (a) N zeigt
+    auf /run/vpn-policy-apply.lock (Geraet und Inode); (b) eine NEUE
+    Oeffnung der Datei erhaelt den exklusiven flock ohne Warten NICHT -
+    jemand haelt ihn; (c) der exklusive flock ohne Warten auf N GELINGT
+    - der Halter ist die vererbte Oeffnung. Nur dann wird geloest.
+    Scheitert (a), (b) oder (c), lehnt unseal ab (Ergebnis LOCK_FEHLT)
+    und aendert nichts. So erkennt unseal auch einen Lock, der frei war
+    und eben erst erworben worden waere.
 
   stop      (ExecStop) Weiterleitung aus, dann alles entfernen. Die
             Tunnel-Units enden ueber ihre Requires-Bindung.
@@ -220,24 +298,31 @@ ZWECK:
 
   has-ruleset  (nur lesend) Erfolg, wenn die Tabelle des vollen Regelwerks
             oder des Notfall-Riegels vorhanden ist (Startbedingung des
-            Notzugangs).
+            Notzugangs). Mit --voll (neu in v1.2): Erfolg nur im Zustand
+            VERSIEGELT oder BETRIEB; im Zustand RIEGEL Ergebnis 7, ohne
+            Regelwerk 8 (Startbedingung der Plattform, ANF-FW-13 a).
 
   ERGEBNISCODES
     0 OK | 2 EINGABE_FEHLT | 3 SYNTAX | 4 KERNEL_ABGELEHNT |
-    5 GESPERRT (Lock belegt) | 6 PRUEFUNG_GESCHEITERT | 7 RIEGEL_GELADEN |
-    8 KEIN_REGELWERK
+    5 GESPERRT (Lock oder Sperre slots/.lock belegt) |
+    6 PRUEFUNG_GESCHEITERT | 7 RIEGEL_GELADEN | 8 KEIN_REGELWERK |
+    9 LOCK_FEHLT (unseal ohne vererbten, gehaltenen Lock; neu in v1.2)
 
   REGELN
     L-1  Es gibt keinen anderen Weg, das Regelwerk zu aendern. Insbesondere
          kein "systemctl restart nftables" im Betrieb (Abschnitt 9) und
-         kein direktes nft durch andere Komponenten.
+         kein direktes nft durch andere Komponenten. Einzige Ausnahme:
+         vpn-l2tp-slot schreibt Elemente der Maps l2tp_in und l2tp_out
+         (DEC-FW-21; BASE-050_030 Abschnitt 4a).
     L-2  Weiterleitung ist nur in den Zustaenden VERSIEGELT und BETRIEB
          eingeschaltet. vpn-fw-load schaltet sie VOR jedem Entfernen aus
          und erst NACH erfolgreicher Pruefung ein (DEC-FW-06).
          Das Umschalten setzt im Kernel einzelne Netzparameter zurueck
          (unter anderem die Annahme von Umleitungen) und beeinflusst die
          Behandlung von Router Advertisements; vpn-fw-load stellt deshalb
-         nach JEDEM Umschalten die Parameter aus Abschnitt 6 wieder her
+         nach JEDEM Umschalten die Parameter aus Abschnitt 6 wieder her,
+         dazu accept_ra des WAN aus /etc/sysctl.d/50-retrotunnel-
+         platform.conf (BASE-005_020 Abschnitt 4; ergaenzt in v1.2)
          (Bestaetigung an der Zielplattform: E-FW-10).
     L-3  Eine Aktivierung ohne uebernommene Set-Inhalte ist immer
          versiegelt (DEC-FW-04).
@@ -262,9 +347,12 @@ ZWECK:
   Generation = active.nft?       FW_GENERATION_FALSCH    recover
                                  (KRITISCH)
   Kernel-Zustand = Soll-Abbild   FW_STRUKTUR_ABWEICHUNG  reload
-  (ohne Set-Inhalte, Zaehler)?   (WARNUNG)
+  (ohne Inhalte von Sets, Maps   (WARNUNG)
+  und Zaehlerspeichern, ohne
+  Zaehler)?
   fremde Tabellen/Ketten?        FW_FREMDOBJEKT          reload (entfernt sie)
-                                 (WARNUNG)
+  (ip retrotunnel_l2tp gehoert   (WARNUNG)
+  im Ausweichweg zum Soll)
   Weiterleitung passt zum        FW_WEITERLEITUNG        an Zustand angleichen;
   Zustand?                       (KRITISCH, wenn an      Meldung
                                  ohne Regelwerk)
@@ -312,7 +400,9 @@ ZWECK:
 
   ABGRENZUNG
     vpn-fw-check vergleicht STRUKTUR und Zulaessigkeit. Ob der INHALT der
-    Sets zu SQL passt, prueft der Abgleich von BASE-080 (PF-18, POL-05).
+    Sets zu SQL passt, prueft der Abgleich von BASE-080 (PF-18, POL-05);
+    ob die Maps der Portabbildung zum Zustand des Helfers passen, prueft
+    der Abgleich von BASE-030 (BASE-030_060 Abschnitt 5b, L2TP_SLOT_DRIFT).
 
 ================================================================================
 5) RUECKFALLROUTEN
@@ -362,10 +452,13 @@ ZWECK:
     (schaltet ausschliesslich vpn-fw-load, DEC-FW-06).
   HINWEIS IPv6 AM WAN: Bei eingeschalteter IPv6-Weiterleitung nimmt der
     Kernel Router Advertisements nur an, wenn das fuer das WAN-Interface
-    ausdruecklich erlaubt ist. Ob das WAN seine Standardroute statisch
-    oder per Router Advertisement erhaelt, ist eine Plattformfrage
-    (ANF-FW-01); die Firewall laesst die noetigen ICMPv6-Typen zu
-    (PR-02, IN-02).
+    ausdruecklich erlaubt ist. Die Plattform haelt die Betriebsart fest:
+    Standardroute per Router Advertisement mit accept_ra = 2 in
+    /etc/sysctl.d/50-retrotunnel-platform.conf, bei statischer Vorgabe
+    des Hosters accept_ra = 0 (BASE-005_020 Abschnitt 4; ANF-FW-01 f
+    ERFUELLT). vpn-fw-load stellt den Wert nach jedem Umschalten wieder
+    her (L-2); die Firewall laesst die noetigen ICMPv6-Typen zu (PR-02,
+    IN-02).
 
   VERBOT WEITERER FIREWALL-WERKZEUGE
     Auf dem System werden keine anderen Werkzeuge betrieben, die
@@ -387,7 +480,8 @@ ZWECK:
     Gruppen: c_spoof_*, c_rpf, c_banned (frueh); c_in_* (lokal);
     c_svc_* (Dienste); c_fwd_* (Weiterleitung); c_dnat53_* (DNS-Zwang);
     c_nat_* (NAT); c_guard_* (Leck-Waechter); c_out_* (Ausgang);
-    c_seal (Siegel); c_mgmt_* (Notzugang).
+    c_seal (Siegel); c_mgmt_* (Notzugang); seit v1.2 c_ike_* (IKE am WAN)
+    und c_l2tp_* (Portabbildung und neue L2TP-Sitzungen).
     Aus den Zaehlern muss fuer jeden nicht funktionierenden Verkehr
     ableitbar sein, an welcher Stufe und in welcher Zone er scheitert
     (B063 9.6 DoD-1).
@@ -419,6 +513,10 @@ ZWECK:
       ohne Anlass gespeichert.
     - Ziel: Kernel-Log -> Journal. Aufbewahrungsdauer, Auswertung und
       Datenschutzbehandlung der enthaltenen Adressen: MOD-007.
+    - Die Regeln der Abschnitte 3a und 3b von BASE-050_020 und OUT-04
+      haben kein Kennzeichen; sie sind ueber ihre Zaehler sichtbar (neu
+      in v1.2). So entsteht kein neuer Wert fuer vpn_fw_log_labels, und
+      oeffentliche Quelladressen werden nicht ohne Anlass gespeichert.
 
   7.3 STATUS (/run/retrotunnel/fw/status.json, von vpn-fw-check und
       vpn-fw-load geschrieben, ohne Datenbank lesbar)
@@ -427,14 +525,26 @@ ZWECK:
       letzter_check_ok, befunde[], set_groessen{}, conntrack_anzahl,
       conntrack_max, notzugang{aktiv, peers, letzter_handshake}.
       Die Datei enthaelt keine Adressen von Clients und keine Secrets.
+    letzte_aktivierung (neu gefasst in v1.2, ANF-PA-08 c) ist die
+      KENNUNG DES LETZTEN LADENS: der Zeitpunkt in UTC mit Nanosekunden,
+      neu gesetzt bei JEDEM Laden (boot, activate, reload, recover,
+      lockdown) - auch wenn die Generation gleich bleibt - und streng
+      steigend: Ist die Uhr nicht weiter als der gespeicherte Wert, gilt
+      dieser plus 1 ns. unseal laedt nicht und laesst sie unveraendert.
+      Zusammen mit generation_aktiv ist sie der Ladestand, den der
+      Abgleich vor dem Loesen des Siegels vergleicht (BASE-080_040,
+      Schritte V0 und SG1).
+    set_groessen{} nennt auch l2tp_in, l2tp_out und ipsec_bekannt (nur
+      Zahlen).
 
 ================================================================================
 8) BOOT-REIHENFOLGE
 ================================================================================
 
   Kanonische Startfolge aus Sicht der Firewall. Sie setzt die Entscheidung
-  F-001 (Changelog v2.1.14) um; BASE-005_080 Abschnitt 3 wird daran
-  angeglichen (ANF-FW-01).
+  F-001 (Changelog v2.1.14) um und folgt seit v1.2 BASE-005_080
+  Abschnitt 3: Die Dienste mit Datenbank startet der Start der Plattform
+  nach PRUEFEN, nicht systemd (ANF-PF-11 a; ANF-FW-01 b).
 
   PHASE 0  FRUEH (sysinit, vor network-pre.target)
     - Kernelparameter (Abschnitt 6)
@@ -443,29 +553,37 @@ ZWECK:
     - vpn-fw-check.timer aktiv
   PHASE 1  NETZ
     - network-online
-    - wg-quick@rtmgmt0 (Notzugang; nur ordnend nach nftables.service)
+    - wg-quick@rtmgmt0 (Notzugang; nur ordnend nach nftables.service;
+      ExecStartPre=vpn-fw-load has-ruleset)
+    - ssh.service (bindet an SERVICE_SSH)
   PHASE 2  DATENBANK
     - mariadb
-  PHASE 3  ANMELDUNG UND TUNNEL (alle mit Requires= und After= auf
-           nftables.service)
-    - freeradius
-    - strongswan, accel-ppp
-    - awg-quick@awg0 (startet ohne Peers), vpn-wg-controller
-  PHASE 4  DIENSTE
-    - unbound, AdGuardHome, Zeitdienst, openresty, php-fpm
-  PHASE 5  ABGLEICH
-    - vollstaendiger Abgleich (vpn-policy-apply --reconcile-all):
-      Sets aus SQL, WG-Peers ueber Gate; danach unseal -> Zustand BETRIEB
-  PHASE 6  TIMER
-    - periodischer Abgleich, weitere Jobs
+  PHASE 3  TUNNEL (alle mit Requires= und After= auf nftables.service)
+    - strongswan (vorher "vpn-l2tp-slot --reset"), accel-ppp
+    - awg-quick@awg0 (startet ohne Peers: niemand kann sich verbinden)
+  PHASE 4  DIENSTE OHNE DATENBANK
+    - unbound, AdGuardHome, Zeitdienst, openresty
+  PHASE 5  START DER PLATTFORM (vpn-platform-start, BASE-005_080)
+    - S-0 Zeit; S-0b Regelwerk ("vpn-fw-load has-ruleset --voll",
+      ANF-FW-13 a); PRUEFEN des Schema-Stands
+    - S-4 in dieser Folge: vpn-sessiond, freeradius, vpn-wg-controller,
+      php-fpm, boot-reconcile (vollstaendiger Abgleich, vpn-policy-apply
+      --reconcile-all: Sets aus SQL, WG-Peers ueber Gate; danach unseal
+      -> Zustand BETRIEB)
+  PHASE 6  ZEITGEBER
+    - periodischer Abgleich und weitere Laeufe (startet der Start der
+      Plattform nach boot-reconcile)
 
   EIGENSCHAFTEN
     - Zu keinem Zeitpunkt existiert ein Tunnel-Interface ohne geladenes
       Regelwerk; zu keinem Zeitpunkt ist die Weiterleitung ohne Regelwerk
       eingeschaltet.
     - Ist die Datenbank beim Start nicht erreichbar, bleibt der Zustand
-      VERSIEGELT: WireGuard gesperrt, L2TP ohne Anmeldung (RADIUS lehnt
-      ab), Notzugang und Verwaltung ueber lo verfuegbar.
+      VERSIEGELT: WireGuard gesperrt, L2TP ohne Anmeldung (FreeRADIUS
+      laeuft nicht), Notzugang und Verwaltung ueber lo verfuegbar.
+    - Im Zustand RIEGEL starten keine Tunnel (Requires=); mit ANF-FW-13 a
+      startet der Start der Plattform auch keinen Dienst mit Datenbank,
+      bis ein volles Regelwerk geladen ist (Exit 75, Wiederholung).
     - Bereitschaft FIREWALL_RULESET_READY (einstufig): Zustand VERSIEGELT
       oder BETRIEB und Generation = active.nft.
 
@@ -479,6 +597,9 @@ ZWECK:
     wg-quick@rtmgmt0      Drop-In: After=nftables.service lo-service-ips.
                           service; ExecStartPre=vpn-fw-load has-ruleset;
                           kein Requires auf nftables.service
+    vpn-l2tp-slot-restore fluechtige Unit (systemd-run, Abschnitt 3);
+                          gestartet von vpn-fw-load nach boot und
+                          recover; Programm von BASE-030 (ANF-FW-13 b)
     Tunnel-Units          Requires= und After= nftables.service
                           (Owner der Units: BASE-030, BASE-040)
 
@@ -490,6 +611,12 @@ ZWECK:
     1 rendern -> 2 Kandidat ansehen/vergleichen (Panel zeigt Unterschied
     zu aktiv) -> 3 activate -> 4 Kontrolle durch vpn-fw-check.
     Rueckweg: lkg.nft als Kandidat aktivieren.
+  AUS DEM ZUSTAND RIEGEL (neu in v1.2): Ursache ueber den Notzugang
+    beheben, rendern, "vpn-fw-load boot" (oder "systemctl restart
+    nftables" als angekuendigte Wartung) -> VERSIEGELT; danach die
+    Tunnel-Units starten (sie waren wegen Requires= nicht gestartet).
+    Der Start der Plattform setzt nach S-0b von selbst fort, und sein
+    boot-reconcile loest das Siegel.
   WAS NIE IM BETRIEB GESCHIEHT
     - "systemctl restart nftables" oder "stop": entfernt das Regelwerk und
       beendet bzw. startet wegen der Requires-Bindung alle Tunnel neu.
@@ -512,7 +639,13 @@ ZWECK:
   -------------------------------- ----------------------- --------------------
   Nach Neustart kein VPN,          Regelwerk nicht ladbar  Zustand RIEGEL;
   Notzugang geht                   (auch LKG nicht)        Ursache beheben,
-                                                           rendern, boot
+                                                           rendern, boot,
+                                                           Tunnel starten
+                                                           (Abschnitt 9)
+  activate meldet GESPERRT         Lock oder slots/.lock   nichts geaendert;
+                                   belegt                  erneut ausloesen
+  L2TP nach recover kurz ohne      Maps leer bis           laeuft von selbst
+  Verkehr                          --restore               (Abschnitt 3)
   WireGuard verbunden, kein        Zustand VERSIEGELT;     Datenbank/Abgleich
   Verkehr, L2TP geht               Abgleich laeuft nicht   pruefen
   Rendern bricht ab                Setting fehlt/ungueltig aktives Regelwerk
@@ -535,8 +668,9 @@ ZWECK:
     Weiterleitung, Befunde von vpn-fw-check mit Zeit, Zaehler und
     Set-Groessen, conntrack-Fuellstand, das aktivierte Regelwerk
     (nur lesen).
-  STEUERN (ADMIN, mit erneuter Bestaetigung): rendern, aktivieren,
-    Rueckweg auf LKG, reload. NICHT im Panel: stop, lockdown, unseal.
+  STEUERN (ADMIN, mit erneuter Bestaetigung, ueber den Auftragsweg von
+    BASE-110): rendern, aktivieren, Rueckweg auf LKG, reload. NICHT im
+    Panel: stop, lockdown, unseal.
   EINSTELLEN: alle vpn_fw_*-Settings mit Angabe der Wirkungsklasse.
   ALARMIEREN: alle Befunde der Stufen KRITISCH und ALARM; die Meldung
     haengt nicht an der Datenbank.

@@ -6,16 +6,19 @@ STATUS: ACTIVE
 
 ZWECK:
   Abgrenzung nach PATTERN-01: was BASE-050 fachlich besitzt und was nicht,
-  Antworten auf die Anforderungen aus BASE-040 (ANF-WT-01..06), eigene
-  Anforderungen an Nachbarmodule (ANF-FW-01..12) und die Punkte, die erst
-  an der Zielplattform bestaetigt werden koennen (E-FW-01..12).
+  Antworten auf die Anforderungen anderer Module (Abschnitt 5), eigene
+  Anforderungen an Nachbarmodule (ANF-FW-01..13) mit dem Stand ihrer
+  Antworten und die Punkte, die erst an der Zielplattform bestaetigt
+  werden koennen (E-FW-01..14).
 
 ================================================================================
 1) BASE-050 OWNT
 ================================================================================
 
   a) die Tabelle "inet retrotunnel": Objekte, Ketten, Hooks, Prioritaeten,
-     Regelreihenfolge, Zaehler, Logkennzeichen
+     Regelreihenfolge, Zaehler, Logkennzeichen - einschliesslich der Regeln
+     und Maps der Portabbildung je SA und der Grenzen fuer neue
+     IPsec-/L2TP-Verbindungen (DEC-FW-21; die Eintraege der Maps nicht)
   b) DEFINITION und WIRKUNG aller dynamischen Sets
   c) Render-Vertrag, Lade-Operationen, Zustaende der Firewall, Siegel,
      Notfall-Riegel, Kopplung der Weiterleitung
@@ -34,7 +37,8 @@ ZWECK:
      Schreibvorgaenge darauf, vpn-policy-apply, Single-Writer-Lock,
      Abgleich gegen SQL, conntrack-Flush                     -> BASE-080
   b) Peer-Logik, awg0, Add-/Remove-Sequenzen                 -> BASE-040
-  c) accel-ppp, strongSwan, Hooks, PPP-Interfaces            -> BASE-030
+  c) accel-ppp, strongSwan, Hooks, PPP-Interfaces; der Helfer
+     vpn-l2tp-slot und der Inhalt der Maps l2tp_in, l2tp_out  -> BASE-030
   d) Pools, Adressvergabe, Connection-Zustaende              -> BASE-010/-070
   e) Dienste selbst (AdGuard, Unbound, Zeitdienst)           -> BASE-060
   f) Panel, Verwaltungs-Abgleich der zwei Quellen            -> BASE-110
@@ -53,14 +57,17 @@ ZWECK:
 
   GF-1  BASE-050 veraendert Set-Inhalte nicht. Einzige Ausnahme ist die
         unveraenderte Uebernahme bei einer Aktivierung; vpn-fw-check
-        entfernt nie ein Element.
+        entfernt nie ein Element. Das gilt auch fuer die Maps der
+        Portabbildung und fuer ipsec_bekannt.
   GF-2  BASE-050 trifft keine Entscheidung ueber Connections: kein
         op_status, keine Sperre aus Zaehlern oder Logzeilen.
   GF-3  Kein anderes Modul definiert Regeln, Ketten, Sets oder
         Prioritaeten. Bedarf wird als Aenderung dieses Moduls eingebracht
         oder nutzt einen reservierten Erweiterungspunkt.
   GF-4  Keine Komponente ausser vpn-fw-load und vpn-policy-apply (mit
-        registrierten Helfern) ruft nft schreibend auf (R-11).
+        registrierten Helfern) ruft nft schreibend auf (R-11). Einzige
+        Ausnahme: vpn-l2tp-slot fuer Elemente der Maps l2tp_in und
+        l2tp_out (DEC-FW-21).
   GF-5  Zwei Schichten, keine ersetzt die andere: Dienste binden nur an
         ihre Dienstadresse und authentisieren selbst; die Firewall
         begrenzt unabhaengig davon die Erreichbarkeit.
@@ -69,25 +76,38 @@ ZWECK:
         Ueberwachung.
 
 ================================================================================
-4) LESE- UND SCHREIBGRENZEN
+4) LESE-/SCHREIBGRENZEN (Zusammenfassung)
 ================================================================================
 
+  (Ueberschrift wie im Vorbild seit v1.2; BF-0056 c.)
   DATENBANK
-    LIEST (nur vpn-fw-render): Settings vpn_fw_*, wg_listen_port,
-           wg_tunnel_mtu; vpn_pool_config
+    LIEST (nur vpn-fw-render, Konto system, nach der Pruefung des
+           Schema-Stands): Settings vpn_fw_*, wg_listen_port,
+           wg_tunnel_mtu ueber den Settings-Kern; vpn_pool_config
     SCHREIBT: nichts. Zustand liegt in /run, Ereignisse gehen an MOD-007.
   DATEISYSTEM
     SCHREIBT /etc/retrotunnel/firewall/, /etc/nftables.conf,
              /etc/sysctl.d/60-retrotunnel-net.conf, /run/retrotunnel/fw/
-    LIEST    Plattform-Registry, /etc/wireguard/rtmgmt0.conf (nur Port und
-             Adresse; nie Schluessel in Ausgaben)
+             und die Anforderung recover in /run/retrotunnel/policy/
+             reconcile.request.d/ (Abschnitt 5, ANF-PA-08 b)
+    LIEST    Plattform-Registry (registry.json mit Pruefsumme),
+             /etc/wireguard/rtmgmt0.conf (nur Port und Adresse; nie
+             Schluessel in Ausgaben),
+             /etc/sysctl.d/50-retrotunnel-platform.conf (accept_ra, L-2)
+  SPERREN
+    nimmt den Single-Writer-Lock (BASE-080) und bei activate/reload
+    danach slots/.lock (BASE-030); haelt beide nie laenger als eine
+    Aktivierung
   KERNEL
     nftables-Struktur (vpn-fw-load), Schalter der Weiterleitung
-    (vpn-fw-load), Rueckfallrouten (Wiederherstellung durch vpn-fw-check)
+    (vpn-fw-load), Rueckfallrouten (Wiederherstellung durch vpn-fw-check);
+    die Elemente der Maps l2tp_in/l2tp_out schreibt vpn-l2tp-slot
 
 ================================================================================
-5) ANTWORTEN AUF ANFORDERUNGEN AUS BASE-040
+5) ANTWORTEN AUF ANFORDERUNGEN ANDERER MODULE
 ================================================================================
+
+  AUS BASE-040 (geprueft gegen BASE-040 v1.7; unveraendert):
 
   ANF-WT-01  UEBERNOMMEN und erweitert. connect_pending_v4/_v6 existieren
              in jedem Regelwerk ab dem fruehen Laden, Elemente ohne Ablauf;
@@ -110,11 +130,57 @@ ZWECK:
              MSS-Absenkung auf awg0 in beiden Richtungen, Werte aus
              wg_tunnel_mtu abgeleitet. (NQ-02, FD-12; FW-36, FW-34)
 
-  ANTWORT AUF EINE ANFORDERUNG AUS BASE-080:
-  ANF-PA-08  UEBERNOMMEN. unseal laeuft unter dem vom Aufrufer gehaltenen
-             Single-Writer-Lock und erwirbt ihn nicht neu; recover fordert
-             den Abgleich ueber das Anforderungsverzeichnis an und startet
-             seine Unit, ohne zu warten. (BASE-050_070 Abschnitt 3)
+  AUS BASE-080:
+  ANF-PA-08  a) UEBERNOMMEN: unseal laeuft unter dem vom Aufrufer
+             gehaltenen und vererbten Lock und prueft ihn in drei
+             Schritten; sonst LOCK_FEHLT (BASE-050_070 Abschnitt 3; neu
+             gefasst in v1.2). b) UEBERNOMMEN: Die Anforderung nach
+             recover heisst recover; liegt sie, bleibt es bei ihr (ebd.,
+             recover Schritt 4). c) UEBERNOMMEN: letzte_aktivierung ist
+             die Kennung des letzten Ladens, bei jedem Laden neu und
+             streng steigend (BASE-050_070 Abschnitt 7.3). d)
+             zurueckgenommen, nichts zu tun. e) UEBERNOMMEN: Siegel vor
+             Hygiene (BASE-050_030 Abschnitt 9). f) UEBERNOMMEN: Wortlaut
+             ENTFERNEN (BASE-050_030 Abschnitt 4). FW-09, FW-45.
+
+  AUS BASE-030 (neu in v1.2):
+  ANF-LT-04  UEBERNOMMEN. OUT-04 verwirft TCP zu 127.0.0.1:2001 von
+             Prozessen, die nicht root sind; Grenze CAP_NET_RAW benannt.
+             (BASE-050_020 Abschnitt 7; FW-54)
+  ANF-LT-11  UEBERNOMMEN. a) Maps l2tp_in, l2tp_out; LI-02/LI-03 in pre_raw
+             (vor dem Verbindungszustand), out_route vom Typ route mit
+             OA-01/OA-02; Zaehler je Regel; keine anderen Markierungen;
+             Ausweichweg Tabelle ip retrotunnel_l2tp (BASE-050_020
+             Abschnitte 2, 3b). b) Ausnahmen zu DEC-FW-01, FW-02, L-1 und
+             im Ausweichweg FW-01, FREMDOBJEKT, DEC-FW-03 (DEC-FW-21;
+             BASE-050_030 Abschnitt 4a; BASE-050_070 Abschnitte 3, 4).
+             c) Uebernahme unter slots/.lock von Schritt 2 bis 4, sonst
+             GESPERRT (BASE-050_030 Abschnitt 8). d) restore nach boot und
+             recover (BASE-050_070 Abschnitt 3). FW-52, FW-10.
+  ANF-LT-14  UEBERNOMMEN. MSS fuer L2TP 1320 (FD-12; BASE-050_060
+             Abschnitt 6; FW-34).
+  ANF-LT-19  UEBERNOMMEN. a) IK-02/IK-03; b) ipsec_bekannt (LI-01) und
+             IK-01; c) LN-01, LN-02; feste Werte (DEC-FW-21; BASE-050_020
+             Abschnitte 3a, 3b; BASE-050_040 Abschnitt 3a). FW-53.
+
+  AUS BASE-005 (neu in v1.2):
+  ANF-PF-11  a) UEBERNOMMEN: Startfolge (BASE-050_070 Abschnitt 8).
+             b) UEBERNOMMEN: SERVICE_PMA ohne Regel, SD-03 entfallen
+             (BASE-050_050 Abschnitt 2; T-FW-42, -43, -62). c) UEBERNOMMEN:
+             Pruefsumme von registry.json (BASE-050_070 Abschnitt 1).
+
+  AUS BASE-090 (neu in v1.2):
+  ANF-ST-03  UEBERNOMMEN. FAIL_CLOSED statt STRICT, Abweichung von
+             TRUTH_MODEL 7.4 mit Altnamen, FK-a bis FK-i, hoechstens 32
+             Ports je Liste, Vorgang je FC-1 (BASE-050_070 Abschnitt 1;
+             BASE-050_040, _050, _060). Zugleich der Anteil von BASE-050
+             an BF-0041.
+
+  AUS MOD-010 (neu in v1.2):
+  ANF-PL-11  ERFUELLT (Anteil BASE-050). Das Panel auf SERVICE_WEB gehoert
+             zur Klasse ALLE und ist im Zustand RESTRICTED erreichbar
+             (BASE-050_050 DK-5; SA-02; FW-27). Der Anteil von MOD-002
+             (Portal-Umleitung) bleibt dort.
 
 ================================================================================
 6) ANFORDERUNGEN AN NACHBARMODULE
@@ -170,6 +236,10 @@ ZWECK:
     f) Behandlung der Ergebniscodes von vpn-fw-load; kein Apply, solange
        der Zustand RIEGEL oder KEIN_REGELWERK ist.
     g) conntrack-Flush bleibt Teil jedes Hard-Cuts (POL-09..12).
+    h) (neu in v1.2) unseal mit "--lock-fd <N>" aufrufen (vererbter
+       Deskriptor des gehaltenen Single-Writer-Locks); das Ergebnis 9
+       LOCK_FEHLT ist ein Scheitern ohne Loesen (BASE-050_070
+       Abschnitt 3; zu ANF-PA-08 a).
 
   ANF-FW-04 (BASE-090)
     Katalogisierung aller vpn_fw_*-Keys mit Typ, Bereich, Wirkungsklasse
@@ -223,6 +293,36 @@ ZWECK:
     WireGuard-Endpunkt FUER CLIENTS" praezisieren; der Notzugang ist kein
     Client-Endpunkt. (Mit dieser Aenderung bereits nachgezogen.)
 
+  ANF-FW-13 (BASE-005) (neu in v1.2)
+    a) START DER PLATTFORM IM RIEGEL: S-0b prueft mit "vpn-fw-load
+       has-ruleset --voll". Im Zustand RIEGEL (Ergebnis 7) startet der
+       Start keine Unit mit Datenbank und endet wie ohne Regelwerk mit
+       Exit 75 (Wiederholung): Ohne Tunnel waeren sie nutzlos, und der
+       Abgleich wuerde im RIEGEL ohnehin abgelehnt (ANF-FW-03 f). Den
+       Namen des Ergebnisses legt BASE-005 fest.
+    b) FLUECHTIGE UNIT vpn-l2tp-slot-restore: Eintrag im Inventar
+       (BASE-005_070; gestartet von vpn-fw-load nach boot und recover,
+       ohne Warten; Programm von BASE-030) und Haertung wie die
+       Werkzeuge der Firewall (BASE-005_050 Abschnitt 5).
+
+  STAND DER ANTWORTEN (erfasst 2026-12-12; neu in v1.2)
+    ANF-FW-01   BASE-005_010: a, c bis h ERFUELLT; b ERFUELLT mit
+                ausgewiesener Abweichung, hier nachgezogen (ANF-PF-11 a)
+    ANF-FW-02   BASE-030_INDEX Abschnitt 8: a bis f ERFUELLT (e
+                vorbehaltlich E-LT-13)
+    ANF-FW-03   BASE-080_080 Abschnitt 5: a bis g beantwortet; h neu
+    ANF-FW-04   BASE-090_080: ERFUELLT mit Abweichung (FAIL_CLOSED;
+                Ausloeser beim Eigentuemer) - hier nachgezogen (ANF-ST-03)
+    ANF-FW-05   offen: BASE-060 ist noch nicht geschrieben (M2-060)
+    ANF-FW-06   offen: BASE-110 und MOD-006 noch nicht bearbeitet
+    ANF-FW-07   offen: MOD-005    ANF-FW-08   offen: MOD-007
+    ANF-FW-09   offen: MOD-003    ANF-FW-10   offen: MOD-008
+    ANF-FW-11   offen: MOD-002
+    ANF-FW-12   BASE-040: ERFUELLT (WT-01, DEC-WT-07, T-WT-02; dazu
+                DEC-WT-02, BF-0098)
+    ANF-FW-13   neu in v1.2, offen (BASE-005 ist TRAGFAEHIG und zieht nach,
+                sobald es wieder beruehrt wird; REVIEW_STANDARD 10.6)
+
 ================================================================================
 7) AN DER ZIELPLATTFORM ZU BESTAETIGEN (E-FW)
 ================================================================================
@@ -275,6 +375,23 @@ ZWECK:
            Abweisung von Port 853 auf Port 53 zurueck.
   E-FW-12  WireGuard des Kernels (rtmgmt0) und AmneziaWG (awg0)
            arbeiten nebeneinander.
+  E-FW-13  (neu in v1.2) Portabbildung und Erkennung im Kopf auf dem
+           Kernel der Zielplattform: Kette vom Typ route in der Familie
+           inet; entschluesseltes L2TP durchlaeuft prerouting mit
+           IPsec-Kontext; LI-02 wirkt vor dem Verbindungszustand, OA-01
+           loest die Neuwahl samt IPsec aus; die Merkmale von ICRQ und der
+           ersten Nachricht des Main Mode werden erkannt (Annahmen
+           E-LT-30, E-LT-41 von BASE-030; Labor dort mit Kernel 6.18).
+           SOLL: T-FW-82. AUSWEICH: Tabelle ip retrotunnel_l2tp
+           (BASE-050_020 Abschnitt 2); scheitert auch das, entscheidet
+           der Betreiber (BASE-030 OP-LT-06); ohne Erkennung des Kopfes
+           die Ausweichwege von E-LT-41.
+  E-FW-14  (neu in v1.2) vpn-fw-load legt waehrend boot (sysinit) und
+           recover die fluechtige Unit vpn-l2tp-slot-restore an, ohne zu
+           warten; "vpn-l2tp-slot --restore" endet ohne Fehler, wenn
+           strongSwan noch nicht laeuft. SOLL: T-FW-73. AUSWEICH: den
+           Anstoss in die Startfolge von strongswan.service legen
+           (ExecStartPost) und nach recover von vpn-fw-check ausfuehren.
 
 ================================================================================
 CHANGELOG
