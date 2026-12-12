@@ -6,7 +6,7 @@ STATUS: ACTIVE
 
 ZWECK:
   Komponenten des Firewall-Kerns, die tragenden Schutzziele und die
-  Entscheidungen DEC-FW-01..21 mit Alternativen und Begruendung. Schliesst
+  Entscheidungen DEC-FW-01..22 mit Alternativen und Begruendung. Schliesst
   die im Bestand offenen Punkte zur Firewall (Abschnitt 5).
 
 ================================================================================
@@ -142,6 +142,11 @@ DEC-FW-05  LADEKETTE MIT NOTFALL-RIEGEL ("fail to lockdown")
     und laesst nftables.service fehlschlagen, sodass kein Tunnel startet.
   Begruendung: "Kein Regelwerk" darf nie "offener Host" bedeuten; zugleich
     muss der Betreiber den Fehler aus der Ferne beheben koennen (SZ-10).
+  Praezisierung (neu in v1.3, F-G025-02): Der Riegel ist im Kernel am
+    Kommentar der Tabelle erkennbar ("RIEGEL ..."). Verlassen wird er
+    nur durch boot, den root ausloest; der Waechter vpn-fw-check hebt ihn
+    nie auf - sonst verfehlte ein von Hand gesetzter Riegel bei einer
+    Kompromittierung sein Ziel.
 
 DEC-FW-06  WEITERLEITUNG IST AN DAS REGELWERK GEKOPPELT
   Entscheidung: net.ipv4.ip_forward und net.ipv6.conf.all.forwarding
@@ -254,7 +259,9 @@ DEC-FW-15  RATENBEGRENZUNG: MODELL UND GRENZEN
   Entscheidung: Vier Klassen, alle Schwellen als Settings vpn_fw_*
     (dazu seit v1.2 die festen Grenzen fuer IKE-Nachrichten und neue
     L2TP-Sitzungen, DEC-FW-21):
-    (a) WAN-Handshake-Ports: neue Flows je Quelladresse + Gesamtdeckel;
+    (a) WAN-Handshake-Ports: neue Flows je Quelladresse + Gesamtdeckel,
+        seit v1.3 je Klasse getrennt - bekannte und unbekannte IKE-Quellen,
+        WireGuard, Notzugang (DEC-FW-21; F-G025-01);
     (b) Client-Ausgang: neue Flows je Tunneladresse, gleichzeitige Flows
         je Tunneladresse, ICMP-Echo je Tunneladresse;
     (c) Zugriff auf SERVICE_NET: eigener, grosszuegiger Zaehler je
@@ -358,7 +365,11 @@ DEC-FW-21  PORTABBILDUNG JE SA UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN
     (BASE-050_070 Abschnitt 3). Die Grenzen fuer IKE-Nachrichten und
     neue L2TP-Sitzungen sind FESTE Werte des Regelwerks, keine Settings.
     Bei der Aktivierung werden beide Maps unter der Sperre des Helfers
-    und ipsec_bekannt mit Restlaufzeit uebernommen. Dazu verwirft das
+    und ipsec_bekannt mit Restlaufzeit uebernommen. KLASSEN (neu gefasst
+    in v1.3, F-G025-01): Bekannte Quellen (ipsec_bekannt) teilen mit
+    unbekannten an keiner Stelle Budget, Zaehlerspeicher oder
+    Gesamtdeckel; das Budget gilt fuer alle IKE-Nachrichten unbekannter
+    Quellen, nicht nur fuer die erste des Main Mode. Dazu verwirft das
     Regelwerk Verbindungen zur Verwaltungsschnittstelle von accel-ppp
     (127.0.0.1:2001), die nicht von root kommen (OUT-04; ANF-LT-04).
   Begruendung: (a) verlangte eine Quelle in SQL, die es nicht gibt (die
@@ -368,14 +379,37 @@ DEC-FW-21  PORTABBILDUNG JE SA UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN
     haben. (c) waere ein zweites Regelwerk mit eigenem Lebenszyklus
     (DEC-FW-01, Grund b). Die festen Werte folgen dem Protokoll (fuenf
     Nachrichten je Aufbau, eine Sitzung je Tunnel bei XP und Vista;
-    E-LT-41) und sind im Labor gemessen; als Setting waeren sie eine
-    Stellschraube, die gerade unter Angriff falsch gesetzt wuerde. Die
-    Uebernahme von ipsec_bekannt verhindert, dass ein Neurendern
-    bekannten Kunden den Vorrang nimmt.
+    E-LT-41); das Laden der Regeln und die Zuordnung erzeugter Pakete
+    sind im Labor von BASE-030 geprueft, die Werte selbst werden erst
+    gemessen (T-LT-70, -85, -86; T-FW-74 bis -76; berichtigt in v1.3,
+    F-G025-13). Als Setting waeren sie eine Stellschraube, die gerade
+    unter Angriff falsch gesetzt wuerde. Die Uebernahme von ipsec_bekannt
+    verhindert, dass ein Neurendern bekannten Kunden den Vorrang nimmt.
+    v1.2 teilte bekannte und unbekannte Quellen Speicher und Deckel; dann
+    traf eine Flut anderer Form auch bekannte Kunden - der Vorrang galt
+    nur gegen Fluten erster Nachrichten.
   Folge: Elemente der Maps sind kein Drift; ipsec_bekannt ist kein Set von
     vpn-policy-apply; die Konsistenzpruefung nach der Aktivierung
     beruecksichtigt beides (BASE-050_030 Abschnitt 8). Kein anderer Teil
     des Regelwerks setzt Paketmarkierungen (ANF-FW-09).
+
+DEC-FW-22  KEIN WEG IN NICHT-OEFFENTLICHE NETZE (neu in v1.3; F-G025-04)
+  Ausgangslage: Fuer neue Flows VPN -> WAN pruefte v1.2 nur Interface und
+    Rolle; jedes Ziel ausser rt_net war erreichbar - auch das Netz des
+    Hosters (private Bereiche, 100.64.0.0/10) und sein Metadaten-Dienst
+    unter 169.254.0.0/16, bei vielen Anbietern mit Zugangsdaten und
+    Startdaten der Instanz. DEC-FW-13 schuetzt die Dienstadressen vor den
+    Nachbarn im Rechenzentrum, aber nicht die Nachbarn vor den Kunden.
+  Alternativen: (a) keine Sperre (v1.2); (b) feste Liste der
+    Sonderbereiche nach den IANA-Registern, IPv4 und IPv6; (c) Liste als
+    Setting; (d) Ausnahmen aus der Registry.
+  Entscheidung: (b) ohne Ausnahmen, als FD-18 vor dem Durchlass
+    bestehender Flows, Abweisung begrenzt (BASE-050_020 Abschnitt 6a).
+  Begruendung: Die Bereiche sind Protokollfakten, kein Betriebswert; ein
+    Setting koennte das Netz des Hosters versehentlich oeffnen (SZ-7).
+    Ein Client des Full-Tunnels braucht kein privates Ziel hinter dem
+    Server, also auch keine Ausnahme; eine Ausnahme waere eine Aenderung
+    dieses Moduls. Der Server selbst (output) ist nicht betroffen.
 
 ================================================================================
 4) BEWERTUNG GEGEN DEN VORGAENGER (XPN) UND DEN BESTAND
@@ -412,6 +446,8 @@ DEC-FW-21  PORTABBILDUNG JE SA UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN
   - Portabbildung je SA, Grenzen fuer IKE-Nachrichten und neue
     L2TP-Sitzungen, Vorrang bekannter Adressen, Verwaltungsschnittstelle
     von accel-ppp nur fuer root (DEC-FW-21; seit v1.2)
+  - Sperre nicht-oeffentlicher Ziele fuer Clients (DEC-FW-22; seit v1.3);
+    die Vorgaenger (B120, B063 9.4) kannten sie nicht
 
 ================================================================================
 5) GESCHLOSSENE OFFENE PUNKTE

@@ -180,6 +180,10 @@ ZWECK:
     ABGRENZUNG: vpn-fw-check wertet ihren Inhalt nicht als Drift und
       entfernt nichts (GF-1); vpn-policy-apply schreibt sie nie.
     GROESSE: je 8.192 Eintraege (Vorlage BASE-030_060 Abschnitt 5).
+    TABELLE: inet retrotunnel, im Ausweichweg ip retrotunnel_l2tp
+      (BASE-050_020 Abschnitt 2). Welche gilt, schreibt vpn-fw-load bei
+      jedem Laden in das Feld l2tp_tabelle der Statusdatei; vpn-l2tp-slot
+      liest es, bevor es schreibt (ANF-FW-14 b; neu in v1.3, F-G025-06).
     BOOT UND recover: leer; vpn-fw-load stoesst danach
       "vpn-l2tp-slot --restore" an, ohne zu warten (BASE-050_070
       Abschnitt 3; ANF-LT-11 d). Bis dahin ist L2TP geschlossen.
@@ -197,15 +201,19 @@ ZWECK:
       geschlossener, nie offener.
 
   Die Zaehlerspeicher (m_*) sind Zaehlerstand des Paketwegs, kein
-  Vertrag; sie beginnen bei jeder Aktivierung neu (Abschnitt 8).
+  Vertrag; sie beginnen bei jeder Aktivierung neu (Abschnitt 8). Ihren
+  Fuellstand prueft vpn-fw-check (FW_SPEICHER_FUELLSTAND ab 80 %;
+  BASE-050_070 Abschnitt 4; neu in v1.3, F-G025-05).
 
 ================================================================================
 5) banned_v4 / _v6 — SPERRLISTE MIT ABLAUF
 ================================================================================
 
   BEDEUTUNG: Pakete mit dieser Quelladresse werden am WAN und an den
-  VPN-Interfaces frueh verworfen (PR-08). Nicht an lo und nicht am
-  Notzugang.
+  VPN-Interfaces frueh verworfen (PR-08). Nicht an lo, nicht an rtmgmt0
+  und nicht der Handshake an mgmt_port am WAN: Auch eine gesperrte
+  Adresse des Betreibers erreicht den Notzugang (Aussperrschutz; neu
+  gefasst in v1.3, F-G025-03).
 
   SCHREIBER: der in BASE-080 registrierte Sperr-Helfer von MOD-005.
   ELEMENTE: tragen IMMER eine Ablaufzeit; ein Eintrag ohne Ablauf wird
@@ -264,15 +272,25 @@ ZWECK:
   Sets aus dem Kernel gelesen und in dieselbe Transaktion aufgenommen:
     connect_pending   vollstaendig
     restricted        vollstaendig
-    allowed_l2tp      nur Elemente, deren Interface noch existiert
+    allowed_l2tp      nur Elemente, deren Interface noch existiert:
+                      Ein Element einer verschwundenen Interface-
+                      Instanz wirkt auf kein Paket mehr (SV-6) und
+                      laesst sich nicht neu anlegen; es entfaellt bei
+                      der Uebernahme - die EINZIGE Aenderung an
+                      Set-Inhalten durch die Firewall (GF-1, FW-47)
     banned            mit der jeweils verbleibenden Ablaufzeit
     admin_panel_      vollstaendig
     allowed
     l2tp_in,          vollstaendig, unter der Sperre slots/.lock (unten;
-    l2tp_out          neu in v1.2, ANF-LT-11 c)
+    l2tp_out          neu in v1.2, ANF-LT-11 c), aus der Tabelle laut
+                      l2tp_tabelle
     ipsec_bekannt     mit der jeweils verbleibenden Ablaufzeit (neu in
                       v1.2; Entscheidung dieses Moduls: eine Aktivierung
-                      soll bekannten Kunden den Vorrang nicht nehmen)
+                      soll bekannten Kunden den Vorrang nicht nehmen);
+                      gelesen VOR dem Nehmen von slots/.lock - die Menge
+                      schreibt der Paketweg, nicht der Helfer, und bis
+                      65.536 Elemente sollen die 2-s-Frist des Helfers
+                      nicht verbrauchen (neu in v1.3, F-G025-19 b)
     Siegelzustand     unveraendert (versiegelt bleibt versiegelt)
   Nicht uebernommen werden die Zaehlerspeicher der Ratenbegrenzung und die
   Zaehlerstaende (sie beginnen neu; die Generation wechselt sichtbar).
@@ -290,12 +308,13 @@ ZWECK:
     slots/.lock; vpn-l2tp-slot nimmt nie den Single-Writer-Lock.
   ABBRUCHREGEL: Kann ein Set oder eine Map nicht gelesen werden, wird
     nicht aktiviert.
-  KONSISTENZREGEL (neu gefasst in v1.2): Nach der Aktivierung prueft
-    vpn-fw-load je Set und Map:
+  KONSISTENZREGEL (neu gefasst in v1.2 und v1.3): Nach der Aktivierung
+    prueft vpn-fw-load je Set und Map:
     a) ohne Ablauf (connect_pending, restricted, allowed_l2tp,
-       admin_panel_allowed, l2tp_in, l2tp_out): dieselben Elemente wie
-       gelesen - es schreibt in dieser Zeit niemand (beide Sperren
-       gehalten);
+       admin_panel_allowed, l2tp_in, l2tp_out): genau die UEBERNOMMENEN
+       Elemente - bei allowed_l2tp also die gelesenen ohne die
+       entfallenen Reste (berichtigt in v1.3, F-G025-08 e); es schreibt
+       in dieser Zeit niemand (beide Sperren gehalten);
     b) banned: jedes gelesene Element, dessen Restlaufzeit beim Lesen
        laenger war als die seither verstrichene Zeit plus 1 s, ist
        vorhanden, und es gibt kein Element, das nicht gelesen wurde.
@@ -356,7 +375,7 @@ ZWECK:
   Eingeschraenkter hat Internet     Element fehlt in           Drift; Abgleich +
                                     restricted                 Flush; Zaehler
                                                                c_fwd_ok_* pruefen
-  Admin erreicht SSH/PMA nicht      admin_panel_allowed leer   Abgleich BASE-110;
+  Admin erreicht SSH nicht          admin_panel_allowed leer   Abgleich BASE-110;
                                     oder Adresse fehlt         Notzugang
   Client dauerhaft ausgesperrt      Element in banned ohne     darf nicht vorkommen
                                     Ablauf                     (Helfer lehnt ab)

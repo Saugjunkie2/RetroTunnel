@@ -2,7 +2,7 @@
 BASE-050 — FIREWALL CORE (INDEX)
 ================================================================================
 DATEI: BASE-050_INDEX.txt
-VERSION: v1.2
+VERSION: v1.3
 DATUM: 2026-12-12
 STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
 
@@ -49,6 +49,7 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
   - Regeln und Maps der Portabbildung je SA, Grenzen fuer IKE-Nachrichten
     und neue L2TP-Sitzungen, Schutz der Verwaltungsschnittstelle von
     accel-ppp (DEC-FW-21)
+  - Sperre nicht-oeffentlicher Ziele fuer Clients (DEC-FW-22; seit v1.3)
   - Zaehler, Logkennzeichen, Status
 
   NICHT IN SCOPE (Owner anderswo):
@@ -74,7 +75,7 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
 
   BASE-050_INDEX.txt                                 Dieses Dokument
   BASE-050_010_ARCHITEKTUR_UND_ENTSCHEIDUNGEN.txt    Schutzziele, Komponenten,
-                                                     DEC-FW-01..21
+                                                     DEC-FW-01..22
   BASE-050_020_REGELWERK_STRUKTUR.txt                Objekte, Ketten,
                                                      Regelreihenfolge
   BASE-050_030_SETS_UND_ZUSTANDS_ENFORCEMENT.txt     Vertrag der dynamischen
@@ -87,10 +88,10 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
   BASE-050_070_RENDERN_LADEN_UND_VERLUSTSCHUTZ.txt   Rendern, Laden, Boot,
                                                      Verlust, Kernelparameter,
                                                      Zaehler
-  BASE-050_080_OWNER_GRENZEN.txt                     PATTERN-01, ANF-FW-01..13,
-                                                     E-FW-01..14
-  BASE-050_090_INVARIANTEN.txt                       FW-01..FW-54
-  BASE-050_095_TESTS.txt                             T-FW-01..T-FW-82
+  BASE-050_080_OWNER_GRENZEN.txt                     PATTERN-01, ANF-FW-01..15,
+                                                     E-FW-01..15
+  BASE-050_090_INVARIANTEN.txt                       FW-01..FW-55
+  BASE-050_095_TESTS.txt                             T-FW-01..T-FW-89
   entwuerfe/                                         Vorstudien (KR-01, nicht
                                                      normativ; durch dieses
                                                      Modul abgeloest bzw.
@@ -139,6 +140,9 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
      vpn-l2tp-slot-restore     fluechtig (systemd-run), von vpn-fw-load
                                nach boot und recover gestartet, ohne zu
                                warten (Programm BASE-030; ANF-FW-13 b)
+     vpn-fw-render-check       .service oneshot mit Datenbank und .timer
+                               alle 300 s; Start PLATTFORM, Phase 6
+                               (neu in v1.3; ANF-FW-13 d)
      WERKZEUGE (/usr/local/bin, root:root 0755): vpn-fw-render (root;
      Panel ueber den Auftragsweg von BASE-110), vpn-fw-load (die Units,
      vpn-fw-check, vpn-policy-apply fuer unseal, root von Hand),
@@ -151,16 +155,23 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
      vpn-fw-render - den Socket der Datenbank.
   d) PFADE (BASE-005_040)
      /etc/nftables.conf                         zeigt auf active.nft
-     /etc/retrotunnel/firewall/active.nft       aktiviertes Regelwerk
-     /etc/retrotunnel/firewall/lkg.nft          letztes funktionierendes
-     /etc/retrotunnel/firewall/candidate.nft    gerenderter Kandidat
+     /etc/retrotunnel/firewall/active.*         aktiviertes Buendel
+                                                (.nft, .pruef.conf,
+                                                .takt.conf, .sysctl.conf)
+     /etc/retrotunnel/firewall/lkg.*            letztes funktionierendes
+     /etc/retrotunnel/firewall/candidate.*      gerenderter Kandidat
      /etc/retrotunnel/firewall/lockdown.nft     Notfall-Riegel
      /etc/sysctl.d/60-retrotunnel-net.conf      Netz-Kernelparameter
+     /etc/systemd/system/vpn-fw-check.timer.d/50-takt.conf
+                                                Takt (neu in v1.3)
      /etc/wireguard/rtmgmt0.conf                Notzugang (0600 root)
      /usr/local/share/retrotunnel/platform/registry.json und .sha256
                                                 Eingabe, nur lesen
      /usr/local/bin/vpn-fw-render, vpn-fw-load, vpn-fw-check
      /run/retrotunnel/fw/                       status.json,
+                                                check.json,
+                                                render-check.json,
+                                                aktivierung,
                                                 expected.sha256
      Logs: Kernel-Log mit Kennzeichen "RTFW " und Journal der Units.
   e) SECRETS (BASE-005_060 B-6): Privater Schluessel und PresharedKeys
@@ -168,7 +179,8 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
      Panel; Leser wg-quick). vpn-fw-render liest daraus nur ListenPort
      und Address.
   f) DEPENDENCIES (BASE-005_080 Abschnitt 3)
-     nftables.service:   sysinit, vor network-pre.target und vor allen
+     nftables.service:   sysinit, nach systemd-tmpfiles-setup.service
+                         (v1.3), vor network-pre.target und vor allen
                          Tunnel-Units
      Tunnel-Units:       Requires=+After=nftables.service (Owner BASE-030,
                          BASE-040)
@@ -176,6 +188,7 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
                          kein Requires; ExecStartPre=vpn-fw-load
                          has-ruleset
      vpn-fw-check:       After=nftables.service; keine Datenbank
+     vpn-fw-render-check: nach der Datenbank, Start PLATTFORM (v1.3)
      Start der Plattform: S-0b mit "vpn-fw-load has-ruleset --voll"
                          (ANF-FW-13 a)
   g) READINESS: FIREWALL_RULESET_READY - Zustand VERSIEGELT oder BETRIEB
@@ -187,30 +200,40 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
   i) CAPABILITIES UND SCHREIBBARE PFADE (BASE-005_050 Abschnitt 5):
      vpn-fw-load und vpn-fw-check: CAP_NET_ADMIN (nft, Routen,
      Weiterleitung und Netzparameter), AF_NETLINK, AF_UNIX (D-Bus);
-     schreibbar /etc/retrotunnel/firewall/ und /etc/nftables.conf (nur
-     vpn-fw-load), /run/retrotunnel/fw/,
+     schreibbar /etc/retrotunnel/firewall/ (active.*, lkg.*),
+     /etc/nftables.conf, /etc/sysctl.d/60-retrotunnel-net.conf und der
+     Drop-In des Takts (nur vpn-fw-load; danach daemon-reload ueber
+     D-Bus), /run/retrotunnel/fw/ (status.json und aktivierung allein
+     vpn-fw-load, check.json allein vpn-fw-check),
      /run/retrotunnel/policy/reconcile.request.d/ (recover).
      vpn-fw-render: AF_UNIX (Datenbank); schreibbar
-     /etc/retrotunnel/firewall/ (candidate.nft, lockdown.nft) und
-     /etc/sysctl.d/60-retrotunnel-net.conf. Sonst die Haertung des
-     Standards.
+     /etc/retrotunnel/firewall/ (candidate.*, lockdown.nft) und - im
+     Modus --check von vpn-fw-render-check - allein
+     /run/retrotunnel/fw/render-check.json. Sonst die Haertung des
+     Standards (neu gefasst in v1.3).
   j) LOCKS UND LAUFZEITORDNER: /run/vpn-policy-apply.lock (BASE-080,
      flock; von vpn-fw-load genommen bzw. bei unseal geerbt),
      /run/retrotunnel/l2tp/slots/.lock (BASE-030; bei activate und
      reload als zweite Sperre), /run/retrotunnel/fw/ (root:root 0755;
-     BASE-005_040 Abschnitt 4). Keine eigene Lock-Datei.
+     BASE-005_040 Abschnitt 4). Keine eigene Lock-Datei. Fehlt eine
+     Lock-Datei, gilt BASE-050_070 Abschnitt 3 (SPERRDATEIEN; v1.3).
   k) GRENZEN UND ZEITLIMITS: nftables.service TimeoutStartSec 90 s (bis
-     zu drei Ladeversuche); vpn-fw-check.service TimeoutStartSec gleich
-     dem Pruefintervall - ein Lauf, der laenger dauert, wird beendet, und
-     der Takt startet keinen zweiten daneben (FW_CHECK_STEHT nach dem
-     Dreifachen, BASE-050_070 Abschnitt 4); Lock bei recover und Sperre
-     slots/.lock je hoechstens 2 s.
-  l) STATUSDATEI UND MELDECODES: /run/retrotunnel/fw/status.json
-     (BASE-050_070 Abschnitt 7.3); Ergebniscodes von vpn-fw-load 0 bis 9
-     (Abschnitt 3); Befunde von vpn-fw-check (Abschnitt 4);
-     FW_RENDER_ABGEBROCHEN und SCHEMA_MISMATCH des Renderers
-     (Abschnitt 1).
-  m) DATENBANKKONTO: system (BASE-005_060 D-5), allein vpn-fw-render,
+     zu drei Ladeversuche); vpn-fw-check.service TimeoutStartSec 60 s
+     (neu gefasst in v1.3, F-G025-09 c: nicht das Pruefintervall); dauert
+     ein Lauf laenger als das Intervall, beginnt der naechste danach
+     (FW_CHECK_STEHT nach dem Dreifachen des Intervalls plus 60 s,
+     BASE-050_070 Abschnitt 4); vpn-fw-render-check.service 120 s; Lock
+     bei recover mit falscher Generation und Sperre slots/.lock je
+     hoechstens 2 s.
+  l) STATUSDATEIEN UND MELDECODES: /run/retrotunnel/fw/status.json
+     (vpn-fw-load), check.json (vpn-fw-check), render-check.json
+     (BASE-050_070 Abschnitte 1 und 7.3); Ergebniscodes von vpn-fw-load
+     0 bis 9 (Abschnitt 3); Befunde von vpn-fw-check (Abschnitt 4, seit
+     v1.3 mit FW_SIEGEL_FEHLT, FW_SPEICHER_FUELLSTAND); FW_SPERRDATEI_FEHLT
+     (Abschnitt 3); FW_RENDER_ABGEBROCHEN, SCHEMA_MISMATCH und
+     FW_EINGABEN_GEAENDERT des Renderers (Abschnitt 1).
+  m) DATENBANKKONTO: system (BASE-005_060 D-5), allein vpn-fw-render
+     (auch als vpn-fw-render-check),
      nur lesend (Keys ueber den Settings-Kern, vpn_pool_config). Laden,
      Pruefen, Booten und der Notzugang verbinden sich nie.
   n) ZEIT UND SCHEMA-STAND: Die Firewall wartet nicht auf die Zeit (S-0);
@@ -286,7 +309,7 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
                                             Entscheidung VB-0009
 
 ================================================================================
-8) STAND UND NACHZUG (neu in v1.2)
+8) STAND UND NACHZUG (neu in v1.2; fortgeschrieben in v1.3)
 ================================================================================
 
   BELEGSTAND: Konzept. Keine Implementierung, kein Labor- und kein
@@ -294,9 +317,10 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
   zur Portabbildung und zur Erkennung im Kopf stammen aus BASE-030,
   Kernel 6.18). Bis v1.1 war das Modul NIE unabhaengig geprueft: nur
   Selbstpruefung des Hauptarchitekten (2026-11-13 und -14) und die
-  maschinelle Modulpruefung; dieser Abschnitt fehlte (BF-0056). Die
-  unabhaengige Pruefung beginnt mit Runde 1 des Blocks M2-050 an der
-  Fassung v1.2.
+  maschinelle Modulpruefung; dieser Abschnitt fehlte (BF-0056).
+  Unabhaengig geprueft: das ganze Modul in Runde 1 des Blocks M2-050
+  (2026-12-12, Fassung v1.2; BF-0165: kein BLOCKER, 4 MAJOR, 12 MINOR,
+  3 NICE). v1.3 arbeitet Runde 1 ein; ihre Bestaetigung ist Runde 2.
 
   NEU IN v1.2 (Nachzug Block M2-050):
     - Portabbildung je SA: Maps, Regeln LI- und OA-, Kette vom Typ
@@ -325,17 +349,54 @@ STATUS: ACTIVE (Konzeptstand; keine Implementierung, kein Praxistest)
     Neu: DEC-FW-21, FW-52 bis FW-54, T-FW-71 bis T-FW-82, ANF-FW-13,
     E-FW-13 und E-FW-14.
 
+  NEU IN v1.3 (Runde 1 eingearbeitet, BF-0165):
+    - Bekannte und unbekannte IKE-Quellen teilen weder Budget noch
+      Speicher noch Gesamtdeckel; das Budget gilt fuer jede IKE-Nachricht
+      unbekannter Quellen; eigene Speicher je Klasse am WAN (F-G025-01;
+      IK-01 bis IK-05, IW-10; ANF-FW-14 a an BASE-030)
+    - Notfall-Riegel mit Merkmal im Kernel; vpn-fw-check hebt ihn nie auf
+      (F-G025-02); Handshake des Notzugangs von der Sperrliste
+      ausgenommen (F-G025-03); Sperre nicht-oeffentlicher Ziele, FD-18
+      (F-G025-04; DEC-FW-22, FW-55)
+    - Speicher der ICRQ-Grenzen in der Form "durchlassen solange unter
+      Grenze", Fuellstand gemeldet, IPv6-Schranke der Client-Speicher
+      (F-G025-05); Ausweichweg der Portabbildung ausgefuehrt, Kette
+      l2tp_ein, Feld l2tp_tabelle (F-G025-06; ANF-FW-14 b)
+    - Marker der Aktivierung und erneute Pruefung unter dem Lock
+      (F-G025-07); reload ohne Dateitausch, atomarer Tausch, Soll-Abbild
+      ohne Kette seal, status.json und check.json mit je einem
+      Schreiber, Konsistenz gegen die uebernommenen Elemente (F-G025-08)
+    - recover laedt bei fehlender Tabelle ohne Warten auf den Lock;
+      FW-06 mit der Ausnahme des Erkennungsfensters; Zeitgrenze von
+      vpn-fw-check 60 s (F-G025-09)
+    - Kandidat als Buendel mit Pruefwerten, Takt und Kernelparametern,
+      wirksam mit activate; vpn-fw-render-check meldet geaenderte
+      Eingaben; Port von awg0 erst nach der Firewall (F-G025-10;
+      ANF-FW-13 d, ANF-FW-15)
+    - Ordnung nach tmpfiles, Verhalten bei fehlenden Sperrdateien
+      (F-G025-11; ANF-FW-13 c, f); Form (F-G025-12); Belegstand der Werte
+      (F-G025-13); Sollbild und Ausweichweg je Annahme, E-FW-15
+      (F-G025-14); Paketmarke ganz den SA-Markierungen (F-G025-15);
+      Tests (F-G025-16); Hinweise F-G025-17 bis -19 (Gateway-Anker,
+      BASE-005_030 per ANF-FW-13 e, Meldung des Notzugangs, Haltedauer
+      der Sperre slots/.lock, DHCPv4 am WAN)
+    Neu: DEC-FW-22, FW-55, T-FW-83 bis T-FW-89, ANF-FW-14, ANF-FW-15,
+    E-FW-15.
+
   OFFENE BEFUNDE AN DIESEM MODUL (sperren [DONE] von AP-K050;
   REVIEW_STANDARD 10.6 c):
-    BF-0006  Autoritaet ueber das Regelwerk (DEC-FW-01) - eingearbeitet,
-             zu bestaetigen in Runde 1
-    BF-0011  Notzugang (DEC-FW-16; Anteile BASE-005 und BASE-020
-             bestaetigt) - eingearbeitet, zu bestaetigen in Runde 1
-    BF-0041, BF-0056, BF-0084 (je Anteil BASE-050), BF-0086 c,
-             BF-0100 c - eingearbeitet in v1.2, zu bestaetigen in Runde 1
+    BF-0165  Runde 1: 4 MAJOR, 12 MINOR, 3 NICE - eingearbeitet in v1.3,
+             zu bestaetigen in Runde 2
+    BF-0011  Notzugang (DEC-FW-16) - Runde 1 TEILWEISE; die Reste
+             (F-G025-02, -03, -11, -14) eingearbeitet in v1.3
+    BF-0041  Settings, Anteil BASE-050 - Runde 1 TEILWEISE; die Reste
+             (F-G025-10, -12 a) eingearbeitet in v1.3
     BF-0053  Fundament-Dateien Stufe 1 (sperrt DONE, nicht TRAGFAEHIG)
-    Mitgefuehrt aus BASE-030: BF-0161 - die Nahtstelle (F-G021-01, -02,
-    -03) bestaetigt die Pruefung dieses Blocks.
+    Mitgefuehrt aus BASE-030: BF-0161 - F-G021-01 und -03 in Runde 1
+    bestaetigt; der Anteil ANF-LT-19 von F-G021-02 (F-G025-01, -05, -13)
+    eingearbeitet in v1.3.
+    Geschlossen bzw. fuer AP-K050 bestaetigt in Runde 1: BF-0006
+    (BEHOBEN), BF-0056, BF-0084, BF-0086 c, BF-0100 c.
 
 ================================================================================
 CHANGELOG
