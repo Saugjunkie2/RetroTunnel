@@ -39,8 +39,11 @@ ZWECK:
       allowed-ips. FEHLT DAS INTERFACE, ist das ein gueltiger Zustand:
       GESTOPPT (Marker des Grace-Automaten bzw. des Fail-Closed-Helfers
       vorhanden) oder INTERFACE_DOWN_EXTERN (kein Marker: Admin-Stop). Dann
-      keine Erfassung; Z6/Z7 laufen weiter. Andere Lesefehler beenden den
-      Prozess mit Fehler (systemd: Neustart bzw. OnFailure).
+      keine Erfassung; Z6/Z7 laufen weiter. Andere Lesefehler wiederholt
+      der Controller im Zyklus bis zu dreimal im Abstand von 1 s; erst
+      dann endet der Prozess mit Fehler (systemd: Neustart bzw.
+      OnFailure). Ein einzelner voruebergehender Fehler verbraucht so
+      keinen der fuenf Starts (neu in v1.5; F-G022-05).
   Z2  Generation pruefen: /run/retrotunnel/wg/generation gegen den zuletzt
       verarbeiteten Wert. Abweichung = Interface wurde neu erzeugt:
       laufende Buchung aussetzen, Ereignis WG_GENERATION_CHANGED, Vorwerte
@@ -56,13 +59,32 @@ ZWECK:
       Wechsel behandeln (Abschnitt 4).
   Z5  Aktuelle Zaehler im Speicher vormerken (gebucht wird im Buchungslauf).
   Z6  Grace-Automat einen Schritt fortschreiben (BASE-040_060).
-  Z7  Status schreiben (Abschnitt 7), Watchdog bedienen.
+  Z7  Status schreiben (Abschnitt 7).
 
   Der Zyklus enthaelt keinen blockierenden Aufruf ohne Zeitlimit; DB-
   Zugriffe laufen mit wg_db_health_timeout_ms. Aufrufe von
   vpn-policy-apply laufen als Kindprozess neben dem Zyklus, mit aeusserer
-  Zeitgrenze (Abschnitt 3, B2); der Zyklus wartet nicht auf sie und
-  bedient den Watchdog weiter (neu in v1.4; ANF-PA-07 j).
+  Zeitgrenze (Abschnitt 3, B2); der Zyklus wartet nicht auf sie (neu in
+  v1.4; ANF-PA-07 j). KINDPROZESSE (neu in v1.5; F-G022-12): Hoechstens
+  4 laufen gleichzeitig; weitere Aufrufe warten in einer Warteschlange
+  im Speicher (je Connection hoechstens ein Eintrag, aelteste zuerst).
+  Jeder Aufruf haelt bis zu zwei Datenbankverbindungen (system und
+  system_wgpeer): Budget 8 neben den 4 des Controllers (BASE-040_INDEX
+  Abschnitt 5 k; ANF-WT-21).
+
+  WATCHDOG (neu gefasst in v1.5; F-G022-01; WT-45): Der Controller sendet
+  WATCHDOG=1 aus seiner Hauptschleife, mindestens alle 10 s (ein Drittel
+  von WatchdogSec): beim Warten auf den naechsten Takt in Abschnitten von
+  hoechstens 10 s und innerhalb jeder Arbeit, die laenger dauern kann -
+  Buchungslauf, Nachbuchen des Spools, Verarbeitung von Beginnen - nach
+  jedem Buendel von hoechstens 500 Peers bzw. Connections. Bedient wird
+  nur, solange die Hauptschleife fortschreitet: Ein haengender Schritt
+  loest den Watchdog weiter aus (WT-45). Ein Takt bis 60 s, wie ihn der
+  Katalog zulaesst, und die Last nach einem Neustart von awg0 loesen ihn
+  nicht aus. v1.3 und v1.4 bedienten ihn nur in Z7, am Ende des Zyklus.
+  ARBEIT JE ZYKLUS: hoechstens 500 neue Beginne (Fall C, B1 bis B4); die
+  uebrigen folgen in den naechsten Zyklen. Der Beginn traegt die Zeit des
+  Handshakes, nicht die der Verarbeitung (B3).
 
 ================================================================================
 3) RUNTIME_ACTIVITY (Fall A / B / C unter D004)
@@ -70,8 +92,10 @@ ZWECK:
 
   DEFINITION (Laufzeit-Wahrheit, DEC-WT-09):
     AKTIV(p)  :=  latest_handshake(p) > 0  UND
-                  jetzt - latest_handshake(p) <= wg_handshake_stale_threshold_seconds
-    sonst INAKTIV.
+                  jetzt - latest_handshake(p) < wg_handshake_stale_threshold_seconds
+    sonst INAKTIV. Ein Handshake ist also AKTIV, solange er juenger als
+    die Schwelle ist - wie in DEC-WT-09 und BASE-040_030 Abschnitt 9
+    (v1.4 nannte hier "<="; neu gefasst in v1.5, F-G022-13 a).
   Massgeblich ist allein der Handshake-Zeitstempel. Zaehlerbewegung ist
   kein Liveness-Kriterium (SES-22-Nachfolge, D004 "Zaehler-Update impliziert
   Liveness, nicht umgekehrt" gilt nur fuer die Hinweisfelder).
@@ -99,7 +123,9 @@ ZWECK:
         Das stellt den SOLL-Zustand her: Der Peer einer gesperrten oder
         unbekannten Connection wird entfernt; ist die Zeile nicht
         auswertbar, bleibt er unveraendert und der Zustand wird gemeldet
-        (BASE-040_030 Abschnitt 1).
+        (Ereignis WG_PEER_STATE_UNDETERMINED; BASE-040_030 Abschnitt 1).
+        Controller (B2, F1) und Treiber berechnen die Soll-Funktion mit
+        derselben Implementierung (WT-09; neu in v1.5, F-G022-19).
         ERGEBNIS 6 (neu gefasst in v1.4; ANF-PA-07 d): Besteht fuer die
         Connection kein Auftrag der Herkunft CHANGE, liefert der Aufruf
         Ergebnis 6 - gleich, ob der Abgleich eine Massenkorrektur
@@ -211,7 +237,15 @@ ZWECK:
         sie nicht gemeldet (Abschnitt 3, B2).
         Die Verbindung liest festgeschrieben und laeuft mit Weltzeit als
         Sitzungszeitzone (BASE-070_070 Regeln U-6, U-7); bearbeitet wird
-        in aufsteigender Reihenfolge der id.
+        in aufsteigender Reihenfolge der id. Dasselbe gilt fuer die
+        Schlussbuchung des Treibers (BASE-040_030 R1) und das Nachbuchen
+        von Snapshots: Sie sind Buchungen derselben Implementierung (WT-54;
+        ANF-SC-09 i; neu in v1.5, F-G022-21).
+        ABWEICHUNG VON BASE-000_010 VR-2 (benannt in v1.5; F-G022-21): Das
+        Lesen in F1 sperrt die Zeilen nicht. An die Stelle der Sperre
+        tritt der Vergleich beim Schreiben (F4, F5); so haelt kein Lauf
+        eine Zeilensperre ueber das Lesen der Kernel-Zaehler hinweg, und
+        ein gleichzeitiger Bucher wird sicher erkannt.
     F2  DANACH Kernel lesen: transfer, latest-handshakes
     F3  Je Connection Delta nach D004 P-01 berechnen
     F4  SCHREIBEN (Buchung nach SV-4, BASE-070_050 Abschnitt 4): EINE
@@ -246,24 +280,29 @@ ZWECK:
             Sicherungspunkt vor ihr zurueckgesetzt; die Buchung bleibt.
             Ereignis USAGE_DAILY_WRITE_FAILED (BASE-070_050 B-9); der
             Controller zaehlt den Ausfall in seiner Statusdatei.
-          - Scheitert das UPDATE einer Connection, wird auf ihren
-            Sicherungspunkt zurueckgesetzt; nur sie wird in diesem Lauf
-            nicht gebucht. Zaehler WG_ACCT_ROW_FAILED.
+          - Scheitert das UPDATE einer Connection - auch an der
+            Wartezeit auf eine Zeilensperre (innodb_lock_wait_timeout;
+            MariaDB rollt dann nur die Anweisung zurueck, Annahme wie
+            BASE-010_070 AM-5) -, wird auf ihren Sicherungspunkt
+            zurueckgesetzt; nur sie wird in diesem Lauf nicht gebucht.
+            Zaehler WG_ACCT_ROW_FAILED (neu gefasst in v1.5; F-G022-16).
         Solche Fehler verwerfen den Lauf nicht.
     F5  Zeilen mit 0 betroffenen Rows (Vergleich gescheitert: Ein anderer
         Bucher hat geschrieben, oder der Cursor wurde genullt) werden
         verworfen und im naechsten Lauf aus frischer Lesung neu
         berechnet; Zaehler WG_ACCT_CAS_RETRY.
     F6  Erfolg: Health-Indikator wg_accounting_last_ok_at setzen.
-        FEHLER DER VERBINDUNG (DB nicht erreichbar; Zeitlimit an der
-        Verbindung oder an einer Anweisung der BUCHUNG selbst - nicht an
-        der Tagesreihe): Transaktion verwerfen, nichts im Speicher als
-        gebucht markieren; der Grace-Automat wird informiert. Kein
-        Wiederholen in engerer Taktung.
-        WIEDERHOLBARER ABBRUCH durch die Datenbank (Verklemmung, Wartezeit
-        auf eine Sperre, zwischenzeitlich geaenderte Zeile): Der Lauf
-        wird verworfen und einmal sofort wiederholt; danach bleibt es
-        beim naechsten Takt. Zaehler WG_ACCT_TX_RETRY.
+        FEHLER DER VERBINDUNG (DB nicht erreichbar; keine Antwort binnen
+        des Zeitlimits der Verbindung - nicht die Wartezeit auf eine
+        Zeilensperre, die gehoert zu F4): Transaktion verwerfen, nichts im
+        Speicher als gebucht markieren; der Grace-Automat wird informiert.
+        Kein Wiederholen in engerer Taktung.
+        WIEDERHOLBARER ABBRUCH durch die Datenbank (Verklemmung oder
+        zwischenzeitlich geaenderte Zeile - die Datenbank rollt die ganze
+        Transaktion zurueck): Der Lauf wird verworfen und einmal sofort
+        wiederholt; danach bleibt es beim naechsten Takt. Zaehler
+        WG_ACCT_TX_RETRY. Neu gefasst in v1.5 (F-G022-16): v1.4 nannte die
+        Wartezeit auf eine Sperre hier und in F4.
         Weder Fehler einzelner Anweisungen (F4) noch wiederholbare
         Abbrueche gelten als Datenbankstoerung im Sinn von BASE-040_060:
         Eine Statistik-Tabelle oder eine einzelne Zeile darf WireGuard
@@ -337,19 +376,25 @@ ZWECK:
 
   START:
     1  Settings laden (Klassen des Katalogs, BASE-040_020 Abschnitt 1;
-       die gehaltene Grenze der Kulanzzeit, BASE-040_060 Abschnitt 3)
-    2  Generation merken
-    3  DB erreichbar und Schema-Stand gleich dem Soll (BASE-040_060
-       Abschnitt 2; neu in v1.4, ANF-SQL-09): Snapshot-Spool nachbuchen,
-       ggf. Generationswechsel
-       (BASE-040_060 Abschnitt 5), Abgleich anfordern (Anforderung
-       wg-restart, Unit starten ohne Warten; neu gefasst in v1.4,
-       ANF-PA-07 k), Fall-B-Bereinigung, READY melden. READY meldet den
-       Controller, nicht die Zulassungen; die stellt der Abgleich her.
+       die gehaltenen Werte der Kulanzzeit, BASE-040_060 Abschnitt 3)
+    2  Generation merken; eine Probe der Datenbank (BASE-040_060
+       Abschnitt 2); steht noch der Zeitgeber vpn-wg-haltgrenze, ihn
+       aufheben (BASE-040_060 Abschnitt 7; neu in v1.5, BM-0043)
+    3  READY melden (Readiness BASE-040_INDEX 5g) - VOR jeder langen
+       Arbeit, damit das Start-Zeitlimit (30 s) sie nicht trifft (neu
+       gefasst in v1.5; F-G022-01). READY meldet den Controller, nicht die
+       Zulassungen; die stellt der Abgleich her.
+    4  DB erreichbar und Schema-Stand gleich dem Soll (BASE-040_060
+       Abschnitt 2; ANF-SQL-09): Snapshot-Spool nachbuchen und ggf. die
+       Generation wechseln (BASE-040_060 Abschnitt 5), in Buendeln mit
+       Watchdog (Abschnitt 2); bis dahin traegt der Treiber keinen Peer
+       ein (BASE-040_030 A1a; WT-39). Danach den Abgleich anfordern
+       (Anforderung wg-restart, Unit starten ohne Warten; ANF-PA-07 k)
+       und Fall B bereinigen.
        DB nicht erreichbar oder Stand ungleich bzw. unbestimmt
        (SCHEMA_MISMATCH): Grace-Automat im Zustand STOERUNG beginnen
-       (Grenze nach BASE-040_060 Abschnitt 3, HALTEN), READY melden
-       (Readiness BASE-040_INDEX 5h)
+       (Grenze nach BASE-040_060 Abschnitt 3, HALTEN); Nachbuchen und
+       Abgleich folgen nach der Rueckkehr der Datenbank.
   STOP (SIGTERM):
     letzter Buchungslauf (best effort). Wird das Interface danach entfernt,
     sichert dessen PreDown-Hook die Zaehler im Spool.

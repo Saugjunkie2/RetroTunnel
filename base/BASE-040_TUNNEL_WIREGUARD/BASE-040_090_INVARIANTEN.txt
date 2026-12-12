@@ -90,6 +90,8 @@ PEER-ZUSTAND
          op_status DISABLED ist, revoked_at gesetzt ist oder der Tunneltyp
          L2TP_IPSEC ist - Sperrung und Widerruf gelten, gleich was die
          uebrigen Felder sagen. In jedem anderen Fall UNBESTIMMT.
+         Controller und Treiber berechnen sie mit derselben
+         Implementierung (erweitert in v1.5; F-G022-19).
 
   WT-53  Ist der SOLL-Zustand einer Connection UNBESTIMMT, wird ihr Peer
          weder eingetragen noch entfernt noch ersetzt, und kein Gate wird
@@ -130,8 +132,12 @@ PEER-ZUSTAND
   WT-18  Der Massenabgleich laesst unveraenderte Peers unberuehrt; laufende
          Verbindungen unveraenderter Peers werden nicht unterbrochen.
 
-  WT-19  Peer-Drift wird spaetestens nach vpn_reconcile_interval_seconds
-         + 60 s erkannt und korrigiert.
+  WT-19  Peer-Drift wird im ungestoerten Betrieb spaetestens nach
+         vpn_reconcile_interval_seconds + 60 s erkannt und korrigiert
+         (BASE-080_040 Abschnitt 1, ZUSAGE). Mengenbremse, wachsender
+         Abstand nach gescheiterten Laeufen und eine Datenbankstoerung
+         verlaengern die Frist; das wird gemeldet (neu gefasst in v1.5;
+         F-G022-17).
 
 ================================================================================
 SCHLUESSEL UND PROFILE
@@ -153,7 +159,10 @@ SCHLUESSEL UND PROFILE
          Das Chiffrat des PresharedKey liest der allgemeine Zugang system
          nicht; lesen duerfen es allein der WG-Treiber ueber das Konto
          system_wgpeer, der Reveal-Helfer und system_cek (erweitert in
-         v1.4; ANF-SQL-08 a, b; BASE-040_070 Abschnitt 4).
+         v1.4; ANF-SQL-08 a, b; BASE-040_070 Abschnitt 4). Auch
+         voruebergehend nicht: Der Massen-Add uebergibt die PresharedKeys
+         ueber eine Pipe, nie ueber eine Datei (erweitert in v1.5;
+         F-G022-03).
 
   WT-23  Jeder Peer hat einen PresharedKey.
          BEGRUENDUNG: Die Baseline fuehrt den PresharedKey als optional.
@@ -169,7 +178,10 @@ SCHLUESSEL UND PROFILE
 
   WT-26  Gueltig ist genau das Profil, dessen Digest dem aus dem aktuellen
          SQL-Stand berechneten entspricht. Veraltete Profile werden
-         geloescht; mit dem Loeschen der Auth-Row werden alle Profile der
+         geloescht, sobald das gueltige Profil besteht - nie die letzte
+         Datei mit dem Client-PrivateKey einer Connection, die noch eine
+         Auth-Row hat (neu gefasst in v1.5; F-G022-02); mit dem Loeschen
+         der Auth-Row werden alle Profile der
          Connection geloescht. Eine Datei, die nicht das gueltige Profil
          ist, loescht die Aufraeumregel erst, wenn sie aelter als 15 min
          ist; bei Tombstone, Entzug und Widerruf loescht der Ablauf die
@@ -246,7 +258,12 @@ VERBRAUCHSBUCHUNG
 
   WT-39  Unmittelbar vor jedem (Wieder-)Eintrag eines Peers und bei jedem
          Generationswechsel des Interfaces wird der Cursor auf 0 gesetzt und
-         counter_epoch erhoeht.
+         counter_epoch erhoeht. Nach einem Start von awg0 traegt der Treiber
+         keinen Peer ein, solange die Generation nicht der Laufzeitmarke
+         wg_interface_generation entspricht oder ein Gesamt-Snapshot im
+         Spool liegt (BASE-040_030 A1a, S7): Kein Nachbuchen eines
+         Gesamt-Snapshots zaehlt Verkehr doppelt (erweitert in v1.5;
+         F-G022-04).
 
   WT-40  Vor jedem Entfernen des Interfaces wird ein Zaehler-Snapshot
          dauerhaft abgelegt. Snapshots werden vor jeder anderen Buchung
@@ -322,16 +339,26 @@ DB-STOERUNG UND FAIL-CLOSED
          (erweitert in v1.4; ANF-AAA-10 e, f; BM-0036).
 
   WT-44  Ein ohne Automaten-Marker gestopptes awg0 (Admin-Stop) wird nicht
-         selbsttaetig wieder gestartet.
+         selbsttaetig wieder gestartet - auch nicht ueber die Unit des
+         Controllers: Sie zieht awg0 nicht mit hoch (kein Wants=;
+         erweitert in v1.5, F-G022-09).
 
   WT-45  Faellt der Controller dauerhaft aus, wird awg0 gestoppt
          (Watchdog, begrenzte Neustarts, OnFailure). WireGuard laeuft nicht
          dauerhaft ohne Controller: ohne arbeitenden Controller hoechstens
          etwa 250 s (BASE-040_060 Abschnitt 7; erweitert in v1.4,
-         ANF-AAA-10 g). Haelt die Plattform den Controller an
-         (vpn-platform-stop), ist das kein Ausfall: awg0 laeuft mit
-         eingefrorenem Peer-Set weiter, bis der Start der Plattform ihn
-         wieder startet (BASE-040_INDEX Abschnitt 5 o; OPEN-WT-01).
+         ANF-AAA-10 g; fuer jede Ausfallart seit v1.5, F-G022-05). Haelt
+         die Plattform den Controller an (vpn-platform-stop), ist das kein
+         Ausfall: awg0 laeuft mit eingefrorenem Peer-Set hoechstens bis
+         zur geltenden Grenze der Kulanzzeit weiter - eine laufende
+         Stoerung zaehlt mit - oder so lange, wie root beim Anhalten
+         ausdruecklich angibt (BASE-040_060 Abschnitt 7; neu gefasst in
+         v1.5 nach BM-0043). Kein Zustand des
+         regulaeren Betriebs loest den Watchdog aus: Der Controller bedient
+         ihn aus seiner Hauptschleife mindestens alle 10 s, auch beim Warten
+         auf den Takt und innerhalb langer Arbeit, und die Arbeit je Zyklus
+         ist begrenzt (hoechstens 500 neue Beginne); ein haengender Schritt
+         loest ihn weiter aus (erweitert in v1.5; F-G022-01).
          BEGRUENDUNG: Grace-Ueberwachung, Admission-Waechter und Buchung
          haengen am Controller. Ohne die Kopplung liefe WireGuard bei
          einem Ausfall des Controllers unbegrenzt ohne Fail-Closed-Mechanik

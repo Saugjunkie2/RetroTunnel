@@ -130,8 +130,13 @@ ZWECK:
                 Konto system_wgpeer (BASE-040_070 Abschnitt 4; neu in
                 v1.4, ANF-SQL-08 b) und entschluesselt ihn im Speicher.
     Entfernen:  awg set awg0 peer <PUBKEY> remove
-    Massen-Add: awg addconf awg0 <Datei>  (Datei 0600 unter /run/retrotunnel/
-                wg/, nur [Peer]-Bloecke, nach dem Aufruf sofort geloescht)
+    Massen-Add: awg addconf awg0 /dev/stdin - die [Peer]-Bloecke gibt der
+                Treiber ueber eine Pipe aus seinem Speicher, ohne Datei
+                (neu gefasst in v1.5; F-G022-03; v1.4 schrieb eine Datei
+                mit den PresharedKeys im Klartext unter /run/retrotunnel/
+                wg/). Annahme E-WT-09: addconf liest /dev/stdin.
+                Ausweichweg: je Peer "awg set ... preshared-key /dev/stdin"
+                wie beim Einzel-Add - langsamer, aber ebenso ohne Datei.
 
 ================================================================================
 3) ADD-SEQUENZ (Gate vor Peer-Add)
@@ -145,6 +150,16 @@ ZWECK:
         soll(c) = UNBESTIMMT  Abbruch OHNE Wirkung: Ergebnis
                               STATE_UNDETERMINED; ein vorhandener Peer
                               bleibt, wie er ist (Abschnitt 1)
+  A1a GENERATION (neu in v1.5; F-G022-04; WT-39): Stimmt die Generation
+      von awg0 (/run/retrotunnel/wg/generation) nicht mit der
+      Laufzeitmarke wg_interface_generation ueberein, oder liegt ein
+      Gesamt-Snapshot im Spool, endet die Sequenz OHNE Wirkung mit dem
+      Ergebnis TEMPFAIL_GENERATION (Code 10 nach ANF-WT-22): Der
+      Controller bucht erst nach und wechselt die Generation (BASE-040_060
+      Abschnitt 5, T2) und fordert danach den Abgleich an (T3; BASE-040_050
+      Z2 und START). Sonst buchte er den Gesamt-Snapshot der alten
+      Generation gegen den in A4 a genullten Cursor und zaehlte den ganzen
+      Zaehlerstand ein zweites Mal. Entfernen ist davon nicht beruehrt.
   A2  GATE SETZEN: fixed_ip in connect_pending_v4, fixed_ipv6 in
       connect_pending_v6 eintragen (eine nft-Transaktion). Die Elemente
       tragen KEIN Timeout: ein automatisch ablaufendes Gate waere Fail-Open.
@@ -189,11 +204,18 @@ ZWECK:
 4) REMOVE-SEQUENZ (Hard-Cut)
 ================================================================================
 
-  IDENTIFIKATION des zu entfernenden Peers (beides, Vereinigungsmenge):
-    (i)  PublicKey aus wg_connection_auth, falls die Row noch existiert
-    (ii) jeder Peer, dessen AllowedIPs fixed_ip oder fixed_ipv6 der
-         Connection enthalten
-  (ii) deckt den Tombstone-Fall (Auth-Row bereits geloescht) und Drift ab.
+  IDENTIFIKATION des zu entfernenden Peers (alle, Vereinigungsmenge):
+    (i)   PublicKey aus wg_connection_auth, falls die Row noch existiert
+    (ii)  jeder Peer, dessen AllowedIPs fixed_ip oder fixed_ipv6 der
+          Connection enthalten
+    (iii) jeder Peer, dessen AllowedIPs die Adressen des Auftrags enthalten
+          (prev_ipv4, prev_ipv6 in vpn_policy_outbox; BASE-080_050
+          Abschnitt 3), wenn auch die Connection-Zeile fehlt (vorzeitige
+          Loeschung LO-W3; neu in v1.5, F-G022-14)
+  (ii) deckt den Tombstone-Fall (Auth-Row bereits geloescht) und Drift ab,
+  (iii) die vorzeitige Loeschung. Fehlt die Zeile, entfaellt die
+  Schlussbuchung R1 (es gibt keinen Cursor mehr): Der Verbrauch seit dem
+  letzten Buchungslauf ist verloren, Ereignis WG_ACCOUNTING_LOSS.
 
   R1  SCHLUSSBUCHUNG: DB-Cursor und Epoche lesen, DANN Kernel-Zaehler des
       Peers lesen und per D004 P-01 buchen (normale Buchung, Cursor =
@@ -267,6 +289,22 @@ ZWECK:
   (vpn-session-kill)                                           (SOLL bleibt
                                                                PRESENT); Grund
                                                                ADMIN_HARDCUT
+  T-10 Entzug (BASE-010_070; neu in     DISABLED, Widerruf,    Remove ueber
+  v1.5, F-G022-14)                      Auth-Row geloescht     AllowedIPs (ii),
+                                                               Grund CONNECTION_
+                                                               DISABLED; Profile
+                                                               nach dem Commit
+                                                               loeschen
+  T-11 Grundwechsel in der Sperrung     Grund; bei IMMEDIATE   keine, ohne Peer;
+                                        Widerruf               beim Widerruf
+                                                               Profile loeschen
+  H-9 Widerruf von Hand                 Widerruf, Auth-Row     keine, ohne Peer;
+                                        geloescht              Profile loeschen
+  LO-W3 vorzeitige Loeschung            Auth-Row und Row       Remove ueber die
+                                        geloescht              Adressen des
+                                                               Auftrags (iii),
+                                                               Grund CONNECTION_
+                                                               DISABLED
   Quarantaene-Purge (Row geloescht)     Row entfernt           keine (Peer ist
                                                                seit Tombstone
                                                                ABSENT)
@@ -309,9 +347,13 @@ ZWECK:
       Transaktion an, ohne Augenblick ohne Soll-Mitglied (BASE-080_040
       Abschnitt 3); connect_pending aus S5 bleibt erhalten. v1.3 nannte
       "FLUSH+REBUILD" (neu gefasst in v1.4; ANF-PA-07 g).
-  S7  EINTRAGEN in Buendeln (awg addconf), je Buendel Verifikation. Vor
-      dem Eintragen gilt je Peer Schritt A4: einen Einzel-Snapshot der
-      Connection nachbuchen (0), dann den Cursor nullen (a).
+  S7  EINTRAGEN in Buendeln (awg addconf ueber stdin, Abschnitt 2), je
+      Buendel Verifikation. Vor dem Eintragen gilt je Peer Schritt A4:
+      einen Einzel-Snapshot der Connection nachbuchen (0), dann den Cursor
+      nullen (a). Zuvor gilt A1a fuer den ganzen Lauf: Ist die Generation
+      nicht gewechselt oder liegt ein Gesamt-Snapshot im Spool,
+      unterbleiben S5 bis S8 mit dem Ergebnis TEMPFAIL_GENERATION; S4
+      (Entfernen) laeuft (neu in v1.5; F-G022-04).
   S8  GATE LOESEN nur fuer verifizierte Peers; fuer fehlgeschlagene bleibt
       das Gate gesetzt und der Peer wird entfernt.
   S9  Ergebniszaehler protokollieren; Health-Indikator
@@ -324,7 +366,10 @@ ZWECK:
   - Unbekannte Peers (von Hand eingetragen, Altlast) werden entfernt
     (WT-08). Es gibt keine Allowlist ausserhalb von SQL.
   - Erkennungs- und Korrekturfrist fuer Peer-Drift: hoechstens
-    vpn_reconcile_interval_seconds + 60 s (gleiche Schranke wie PF-18).
+    vpn_reconcile_interval_seconds + 60 s (gleiche Schranke wie PF-18) -
+    im UNGESTOERTEN Betrieb (BASE-080_040 Abschnitt 1, ZUSAGE). Die
+    Mengenbremse, der wachsende Abstand nach gescheiterten Laeufen und
+    eine Datenbankstoerung verlaengern sie (neu in v1.5; F-G022-17).
 
   LEISTUNG: Zielgroesse 5.000 Peers. Erwartung: Erstabgleich nach
   Interface-Start in unter 60 s. Das ist eine zu messende Annahme, keine

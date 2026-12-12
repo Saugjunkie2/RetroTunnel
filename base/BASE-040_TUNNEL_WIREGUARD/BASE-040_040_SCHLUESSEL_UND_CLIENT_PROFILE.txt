@@ -150,11 +150,17 @@ ZWECK:
 
   GUELTIGES PROFIL: genau die Datei, deren profile_digest dem aus dem
   aktuellen SQL-Stand berechneten Digest entspricht. Alle anderen Dateien
-  derselben connection_ref sind VERALTET und werden geloescht (Abschnitt 5,
-  Aufraeumregel).
+  derselben connection_ref sind VERALTET; wann eine veraltete Datei
+  geloescht wird, regelt die Aufraeumregel (unten). v1.4 verwies hier auf
+  Abschnitt 5.
 
   SCHREIBEN (vpn-wg-profile): temporaere Datei im selben Verzeichnis,
   fsync, rename auf den Zielnamen, fsync des Verzeichnisses.
+
+  ROTATION DER CEK (neu in v1.5; F-G022-22): Die Profile verschluesselt
+  vpn-cek bei einer Rotation der CEK neu, unter der Sperre der Datenbank
+  und atomar je Datei (BASE-005_060 Abschnitt 6, ROTATION); die key_id im
+  Kopf der Datei nennt den Schluessel. Name und Digest bleiben.
 
   LESEN: ausschliesslich durch root-Prozesse: den WG-Treiber (nur PSK aus
   der DB), vpn-wg-profile (Neu-Rendern) und den Reveal-Helfer (BASE-110),
@@ -163,25 +169,37 @@ ZWECK:
   Connection, Zeit; bei Fremdeinsicht durch ADMIN Pflicht-Audit).
 
   AUFRAEUMREGEL (idempotent, Teil des Reconcile; neu gefasst in v1.4,
-  ANF-ID-08 c): Eine Datei, die nicht das gueltige Profil ist - ohne
-  zugehoerige wg_connection_auth-Row ODER mit abweichendem Digest -, wird
-  erst geloescht, wenn sie aelter als 15 min ist (laenger als das
-  groesste Zeitlimit der Werkzeuge, 360 s): So loescht ein Abgleich
-  zwischen AN-7 und dem Commit der Anlage oder zwischen K3 und K4 der
-  Rotation die neue Datei nicht (F-G015-04). Das Loeschen veralteter
-  Dateien in K6 bleibt. Fehlt fuer eine PRESENT-Connection das gueltige
-  Profil, entsteht das
-  Ereignis WG_PROFILE_MISSING (Neu-Rendern nur moeglich, solange ein
-  veraltetes Profil derselben Connection den Client-PrivateKey noch
-  enthaelt; sonst ist eine Rotation noetig).
+  ANF-ID-08 c, und in v1.5, F-G022-02; WT-26):
+    - Eine Datei OHNE zugehoerige wg_connection_auth-Row wird geloescht,
+      wenn sie aelter als 15 min ist (laenger als das groesste Zeitlimit
+      der Werkzeuge, 360 s). So loescht ein Abgleich zwischen AN-7 und dem
+      Commit der Anlage die neue Datei nicht (F-G015-04).
+    - Eine Datei MIT abweichendem Digest wird nur geloescht, wenn fuer
+      dieselbe Connection das gueltige Profil besteht und die Datei
+      aelter als 15 min ist; so bleibt auch die Datei aus K3 bis K4
+      stehen. Fehlt das gueltige Profil, bleibt die veraltete Datei - sie
+      enthaelt den Client-PrivateKey, den es sonst nirgends gibt -, und
+      der Abgleich rendert aus ihr neu (5.1).
+    - Das Loeschen veralteter Dateien in K6 und am Ende von 5.1 (nach dem
+      Ablegen des neuen Profils) bleibt.
+    - Fehlt fuer eine PRESENT-Connection jedes Profil, entsteht das
+      Ereignis WG_PROFILE_MISSING; dann hilft nur eine Rotation.
+  v1.4 loeschte eine Datei mit abweichendem Digest auch ohne gueltiges
+  Profil: Nach jeder Aenderung einer Eingabe des Digests waeren die
+  Schluessel aller noch nicht neu gerenderten Kunden verloren gewesen.
 
 ================================================================================
 5) LEBENSZYKLUS UND ROTATION
 ================================================================================
 
   5.1 NEU-RENDERN OHNE SCHLUESSELWECHSEL
-    Ausloeser: Rollenwechsel T-09 (neue fixed-IPs), Aenderung von Settings
-    der Klassen PROFILE/REISSUE, Wechsel des Server-Schluessels.
+    Ausloeser: jede Aenderung einer Eingabe des Digests (Abschnitt 3) -
+    Rollenwechsel T-09 und Adress-Reparatur (neue fixed-IPs), Aenderung
+    eines Settings, das im Profil steht (Klassen PROFILE und REISSUE, dazu
+    Jc, Jmin und Jmax der Klasse RESTART), Wechsel des Server-Schluessels -
+    und der Abgleich, wenn er zu einer PRESENT-Connection kein gueltiges,
+    aber ein veraltetes Profil findet (Aufraeumregel; neu gefasst in v1.5,
+    F-G022-02; v1.4 nannte nur PROFILE und REISSUE).
     Ablauf: altes Profil entschluesseln -> Client-PrivateKey uebernehmen ->
     neues Profil rendern -> unter neuem Digest ablegen -> altes loeschen ->
     Zustellung anstossen. Kein Peer-Eingriff durch diesen Vorgang selbst.
