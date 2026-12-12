@@ -285,7 +285,9 @@ ZWECK:
 ================================================================================
 
   Alle Operationen laufen als root unter dem Single-Writer-Lock
-  /run/vpn-policy-apply.lock (R-11). Jede Aenderung am Kernel ist EINE
+  /run/vpn-policy-apply.lock (R-11) - ausser recover bei fehlender
+  Tabelle sowie lockdown und seal, wenn sie den Lock binnen 2 s nicht
+  erhalten (unten; seit v1.4). Jede Aenderung am Kernel ist EINE
   nft-Transaktion. unseal erwirbt den Lock nicht selbst: Es laeuft unter
   dem Lock, den sein Aufrufer vpn-policy-apply haelt (unten). activate
   und reload nehmen danach zusaetzlich die Sperre der Portabbildung
@@ -314,10 +316,10 @@ ZWECK:
   (vor tmpfiles), laeuft boot ohne Lock - vor dem Start gibt es keinen
   anderen Schreiber - und meldet FW_SPERRDATEI_FEHLT; jede andere
   Operation endet dann mit EINGABE_FEHLT ohne Aenderung, ausser recover
-  bei fehlender Tabelle und lockdown (beide laufen ohne Lock; v1.4).
-  Fehlt slots/.lock, laufen activate und
-  reload ohne diese Sperre - ohne die Datei kann auch der Helfer nicht
-  schreiben - und melden FW_SPERRDATEI_FEHLT.
+  bei fehlender Tabelle, lockdown und seal (sie laufen ohne Lock; v1.4).
+  Fehlt slots/.lock, laufen activate und reload ohne diese Sperre - ohne
+  die Datei kann auch der Helfer nicht schreiben - und melden
+  FW_SPERRDATEI_FEHLT.
 
   boot      (ExecStart von nftables.service)
     1  Weiterleitung aus (IPv4 und IPv6)
@@ -470,8 +472,8 @@ ZWECK:
   lockdown  (Handeingriff im Notfall) Weiterleitung aus, Notfall-Riegel
             aktivieren (Kommentar RIEGEL), Soll-Abbild des Riegels
             schreiben (v1.3); den Lock nur hoechstens 2 s erwarten
-            (oben; v1.4). Tunnel-Dienste sind vom
-            Betreiber zu stoppen bzw. enden mit dem Stopp von
+            (oben; v1.4). Tunnel-Dienste sind vom Betreiber zu stoppen
+            bzw. enden mit dem Stopp von
             nftables.service. vpn-fw-check hebt den Riegel nicht auf
             (Abschnitt 4); verlassen wird er nur mit boot.
 
@@ -525,12 +527,13 @@ ZWECK:
     Reaktion braucht Lock und Sperre (je bis 2 s) und das Laden; dauert
     er laenger als das Intervall, beginnt der naechste danach. Nur die
     unten genannten Reaktionen veraendern den Kernel, jeweils ueber
-    vpn-fw-load mit erneuter Pruefung unter dem Lock (Abschnitt 3).
+    vpn-fw-load mit erneuter Pruefung des Anlasses - unter dem Lock, wo
+    die Operation ihn nimmt (Abschnitt 3).
 
   PRUEFUNG                       BEFUND                  REAKTION
   ------------------------------ ----------------------- ---------------------
-  Tabelle vorhanden?             FW_KEIN_REGELWERK       recover (versiegelt
-                                 (KRITISCH)              laden ohne Warten
+  Tabelle vorhanden (im          FW_KEIN_REGELWERK       recover (versiegelt
+  Ausweichweg beide; v1.4)?      (KRITISCH)              laden ohne Warten
                                                          auf den Lock; sonst
                                                          Riegel; sonst
                                                          Weiterleitung aus)
@@ -542,11 +545,9 @@ ZWECK:
                                                          Riegel ab: lockdown
                                                          erneut (v1.3)
   Generation = active?           FW_GENERATION_FALSCH    recover unter dem
-  (Kommentar weder VOLL noch
-  RIEGEL zaehlt als falsch; v1.4)
-                                 (KRITISCH)              Lock mit erneuter
-                                                         Pruefung. Kein Befund,
-                                                         solange der Marker
+  (Kommentar weder VOLL noch     (KRITISCH)              Lock mit erneuter
+  RIEGEL zaehlt als falsch;                              Pruefung. Kein Befund,
+  v1.4)                                                  solange der Marker
                                                          aktivierung diese
                                                          Generation nennt und
                                                          juenger als 60 s ist
@@ -562,9 +563,7 @@ ZWECK:
                                  (je KRITISCH)
   fremde Tabellen/Ketten?        FW_FREMDOBJEKT          reload (entfernt sie)
   (ip retrotunnel_l2tp gehoert   (WARNUNG)
-  im Ausweichweg zum Soll; fehlt
-  sie dort: wie Tabelle fehlt,
-  recover; v1.4)
+  im Ausweichweg zum Soll)
   Weiterleitung passt zum        FW_WEITERLEITUNG        an Zustand angleichen;
   Zustand?                       (KRITISCH, wenn an      Meldung
                                  ohne Regelwerk)
