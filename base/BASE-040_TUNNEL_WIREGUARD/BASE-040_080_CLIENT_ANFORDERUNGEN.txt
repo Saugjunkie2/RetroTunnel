@@ -152,27 +152,43 @@ ZWECK:
               bleibt naturgemaess unvollstaendig; das wird offen ausgewiesen
               und ist KEIN Sicherheitsversprechen (WT-51).
 
-  E-WT-08  SYSTEMD (neu in v1.5; F-G022-05, F-G022-09)
+  E-WT-08  SYSTEMD (neu in v1.5; F-G022-05, F-G022-09; erweitert in v1.6,
+           F-G023-02, -06, -11)
     Soll:     (a) Mit TimeoutStartFailureMode=abort endet ein Start, der
               READY nicht binnen TimeoutStartSec meldet, wie ein
               abgelaufener Watchdog (SIGABRT, nach TimeoutAbortSec
               SIGKILL), nicht ueber TimeoutStopSec. (b) OnFailure= greift
               erst, wenn die Unit nach dem Startlimit auf "failed" steht.
               (c) Ohne Wants= startet ein Start oder Neustart des
-              Controllers awg-quick@awg0 nicht mit. (d) "systemd-run
-              --on-active=<Sekunden> --unit=vpn-wg-haltgrenze systemctl
-              start vpn-wg-failclosed.service" legt einen fluechtigen
-              Zeitgeber an; "systemctl stop vpn-wg-haltgrenze.timer" hebt
-              ihn auf, ein neuer Aufruf ersetzt ihn nach dem Aufheben
-              (BASE-040_060 Abschnitt 7; ANF-WT-24).
-    Methode:  Controller-Attrappe, die vor bzw. nach READY haengt;
-              Zeitstempel im Journal; awg0 gestoppt, Controller starten;
-              Zeitgeber anlegen, aufheben und ablaufen lassen.
-    Umgebung: Debian 13 (systemd 257); die Option gibt es ab Version 246.
-    Abnahme:  je Versuch hoechstens 43 s; awg0 bleibt gestoppt. Test:
-              T-WT-56.
-    Sonst:    TimeoutStopSec des Controllers auf 10 s setzen; die Rechnung
-              in BASE-040_060 Abschnitt 7 bleibt dann gleich.
+              Controllers awg-quick@awg0 nicht mit. (d) ExecStopPost= laeuft
+              nach jedem Ende des Hauptprozesses - auch nach SIGKILL und vor
+              einem Neustart durch Restart=always -, mit "+" ausserhalb der
+              Haertung der Unit; "systemd-run --on-active=<Sekunden>
+              --unit=vpn-wg-haltgrenze systemctl start
+              vpn-wg-failclosed.service" legt einen fluechtigen Zeitgeber
+              an, "systemctl stop vpn-wg-haltgrenze.timer" hebt ihn auf
+              (BASE-040_060 Abschnitt 7). (e) Eine Unit vom Typ notify
+              verlaengert ihr Start-Zeitlimit mit "EXTEND_TIMEOUT_USEC=
+              <Mikrosekunden>" (ab Version 236); bleibt die naechste
+              Meldung aus, laeuft das Zeitlimit ab wie in (a).
+    Methode:  Controller-Attrappe, die vor bzw. nach READY haengt oder vor
+              READY lange arbeitet; Zeitstempel im Journal; awg0 gestoppt,
+              Controller starten; Controller von Hand stoppen und hart
+              beenden; Zeitgeber anlegen, aufheben und ablaufen lassen.
+    Umgebung: Debian 13 (systemd 257); TimeoutStartFailureMode gibt es ab
+              Version 246, EXTEND_TIMEOUT_USEC ab 236.
+    Abnahme:  je Versuch hoechstens 43 s; awg0 bleibt gestoppt; nach jedem
+              Ende des Controllers steht der Zeitgeber, nach seinem Start
+              nicht mehr; ein Start mit 5.000 Peers im Spool wird nicht
+              abgebrochen. Tests: T-WT-56, T-WT-64, T-WT-66.
+    Sonst:    zu (a) TimeoutStopSec des Controllers auf 10 s setzen; die
+              Rechnung in BASE-040_060 Abschnitt 7 bleibt gleich, der
+              letzte Buchungslauf beim Stop hat dann aber nur 10 s statt
+              30 s. Zu (d) stellt vpn-platform-stop den Zeitgeber (Stand
+              v1.5), und der Stop von Hand ist als Handlung beschrieben,
+              die awg0 mitstoppt. Zu (e) READY vor dem Nachbuchen (Stand
+              v1.5) und eine Anforderung an BASE-005 und BASE-080, Code 10
+              im Startabgleich als Warten zu behandeln.
 
   E-WT-09  MASSEN-ADD UEBER STDIN (neu in v1.5; F-G022-03)
     Soll:     "awg addconf awg0 /dev/stdin" liest [Peer]-Bloecke samt
@@ -182,6 +198,26 @@ ZWECK:
     Abnahme:  alle Peers eingetragen, keine Datei. Tests: T-WT-22, T-WT-27.
     Sonst:    je Peer "awg set ... preshared-key /dev/stdin" wie beim
               Einzel-Add (BASE-040_030 Abschnitt 2) - langsamer, ohne Datei.
+              Auch er muss die Abnahme von T-WT-22 halten (5.000 Peers in
+              hoechstens 60 s, innerhalb der Zeitgrenze des Abgleichs);
+              sonst wird die Zeitgrenze bei BASE-080 angehoben (neu in
+              v1.6; F-G023-14).
+
+  E-WT-10  WARTELIMIT EINER ANWEISUNG (neu in v1.6; F-G023-08)
+    Soll:     "SET STATEMENT max_statement_time=<Sekunden> FOR <Anweisung>"
+              bricht eine Anweisung - auch eine, die auf eine Zeilensperre
+              wartet - nach der Zeit ab (Bruchteile von Sekunden
+              moeglich); MariaDB nimmt allein die Anweisung zurueck, die
+              Transaktion und ihre Sicherungspunkte bleiben.
+    Methode:  Zeile in einer zweiten Sitzung sperren; UPDATE mit 1,0 s;
+              danach Sicherungspunkt und Commit der uebrigen Anweisungen.
+    Umgebung: MariaDB 11.8.
+    Abnahme:  Abbruch nach 1,0 s plus hoechstens 0,2 s, Transaktion intakt.
+              Tests: T-WT-60.
+    Sonst:    innodb_lock_wait_timeout = 1 s fuer die Sitzung der Buchung
+              und des Treibers; wg_db_health_timeout_ms fuer diese
+              Sitzungen mindestens 2.000, damit die Wartezeit unter dem
+              Zeitlimit der Verbindung bleibt.
 
 ================================================================================
 CHANGELOG

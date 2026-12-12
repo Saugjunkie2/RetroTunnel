@@ -304,7 +304,9 @@ ZWECK:
     TimeoutAbortSec=10
     KillMode=mixed
     TimeoutStopSec=30
+    ExecStopPost=+/usr/local/bin/vpn-wg-haltgrenze stellen
     LimitNOFILE=8192
+    LimitCORE=0
   Zeiten und Grenzen neu in v1.4 (ANF-AAA-10 g; BASE-040_060 Abschnitt 7;
   LimitNOFILE nach BASE-005_020 Abschnitt 8); Haertung: BASE-040_INDEX
   Abschnitt 5 i. Neu in v1.5 (F-G022-05): TimeoutStartFailureMode=abort -
@@ -316,6 +318,17 @@ ZWECK:
   mit hoch - am Grace-Stop, am Stop von Hand (WG-GRACE-05) und am
   Stabilitaetsfenster vorbei. awg0 ist aktiviert (Phase 3); gestartet
   wird es sonst allein von der START-AKTION (BASE-040_060 Abschnitt 5).
+  Neu in v1.6 (F-G023-02, -06, -11): ExecStopPost= stellt bei JEDEM Ende
+  des Controllers - Anhalten durch die Plattform, Stop von Hand, Ende vor
+  einem Neustart - den Zeitgeber vpn-wg-haltgrenze; der naechste Start
+  hebt ihn auf (BASE-040_060 Abschnitt 7, BASE-040_050 Abschnitt 8). Das
+  "+" laesst das Werkzeug mit vollen Rechten laufen, unberuehrt von der
+  Haertung der Unit (es legt eine fluechtige Unit an; Annahme E-WT-08 d).
+  LimitCORE=0: Ein abgebrochener Controller (SIGABRT) hinterlaesst kein
+  Speicherabbild mit den Zugangsdaten der Datenbank. Vor READY
+  verlaengert der Controller das Start-Zeitlimit, solange er
+  fortschreitet (EXTEND_TIMEOUT_USEC; E-WT-08 e); READY kommt erst nach
+  dem Nachbuchen und dem Generationswechsel (BASE-040_050 Abschnitt 8).
   Der Controller meldet READY=1 gemaess Readiness in BASE-040_INDEX 5g. Er
   sendet WATCHDOG=1 aus seiner Hauptschleife, mindestens alle 10 s -
   auch waehrend des Wartens auf den naechsten Takt und innerhalb langer
@@ -331,25 +344,33 @@ ZWECK:
   kennung erkannt.
 
   vpn-wg-failclosed.service (oneshot; Programm /usr/local/bin/
-  vpn-wg-failclosed; TimeoutStartSec 30): (1) legt den Marker
-  stopped-by-failclosed an, (2) schreibt das CRITICAL-Ereignis
-  WG_CONTROLLER_FAILED in den DB-unabhaengigen Alarmweg (BASE-040_060
-  Abschnitt 6) - steht die Unit des Controllers nicht auf "failed",
-  ausgeloest also ueber die Grenze beim Anhalten, das Ereignis
-  WG_HALT_LIMIT -, (3) stoppt awg-quick@awg0, ohne auf das Ende zu warten
-  ("systemctl stop --no-block"). Marker und Alarm stehen so auch dann,
-  wenn der Stop mit dem Snapshot vieler Peers laenger dauert (neu gefasst
-  in v1.5; F-G022-10; v1.4 stoppte zuerst). Dieselbe Unit loest auch die
-  Grenze beim Anhalten durch die Plattform aus (BASE-040_060 Abschnitt 7;
-  BM-0043).
+  vpn-wg-failclosed; TimeoutStartSec 30; neu gefasst in v1.5 und v1.6,
+  F-G022-10, F-G023-05). Das Programm prueft zuerst den Zustand:
+    - Laeuft der Controller (active), endet es ohne Wirkung mit dem
+      Ereignis WG_HALT_TIMER_STALE (WARN): Ein Zeitgeber, der den Start
+      des Controllers ueberlebt hat, stoppt keinen arbeitenden Tunnel.
+    - Laeuft awg0 nicht (von Hand oder schon gestoppt), legt es keinen
+      Marker an und meldet WG_CONTROLLER_FAILED bzw. WG_HALT_LIMIT als
+      WARN mit dem Vermerk "awg0 war gestoppt": Aus INTERFACE_DOWN_EXTERN
+      wird so nicht nachtraeglich GESTOPPT (WT-44).
+    - Sonst (1) legt es den Marker stopped-by-failclosed an, (2) schreibt
+      ein CRITICAL-Ereignis in den DB-unabhaengigen Alarmweg (BASE-040_060
+      Abschnitt 6) - WG_CONTROLLER_FAILED, wenn die Unit des Controllers
+      auf "failed" steht (OnFailure), sonst WG_HALT_LIMIT (Zeitgeber,
+      BASE-040_060 Abschnitt 7) -, (3) stoppt awg-quick@awg0, ohne auf das
+      Ende zu warten ("systemctl stop --no-block"). Marker und Alarm
+      stehen so auch dann, wenn der Stop mit dem Snapshot vieler Peers
+      laenger dauert (v1.4 stoppte zuerst).
+  v1.5 setzte Marker und Alarm auch bei schon gestopptem awg0.
 
   KALTSTART (Einordnung in BASE-005_080 Abschnitt 3):
     nftables (frueh) -> lo-service-ips -> ... -> awg-quick@awg0 (Start
     SYSTEMD; Interface ohne Peers: niemand kann sich verbinden) ->
-    Startabgleich der Plattform (boot-reconcile, BASE-080) und
-    vpn-wg-controller (Start PLATTFORM) -> Normalbetrieb. Der Controller
-    ruft den Abgleich nicht selbst: Bei einer neuen Generation von awg0
-    legt er die Anforderung wg-restart an und startet die Unit des
+    vpn-wg-controller (Start PLATTFORM; READY erst nach Nachbuchen und
+    Generationswechsel, neu in v1.6, F-G023-02) -> Startabgleich der
+    Plattform (boot-reconcile; BASE-005_080 S-4, BASE-080) ->
+    Normalbetrieb. Der Controller ruft den Abgleich nicht selbst: Nach dem
+    Wechsel legt er die Anforderung wg-restart an und startet die Unit des
     Abgleichs, ohne zu warten (BASE-040_050 Abschnitt 8; neu gefasst in
     v1.4, ANF-PA-07 k). Ist die DB beim Start nicht erreichbar, bleibt das
     Interface peer-los (Fail-Closed); der Abgleich folgt, sobald die

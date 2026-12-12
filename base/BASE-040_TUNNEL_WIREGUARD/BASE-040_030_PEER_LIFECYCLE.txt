@@ -92,15 +92,24 @@ ZWECK:
                                               OK_REMOVED | OK_REPLACED |
                                               TEMPFAIL_DB | FAIL_KERNEL |
                                               FAIL_VERIFY |
-                                              STATE_UNDETERMINED
+                                              STATE_UNDETERMINED |
+                                              TEMPFAIL_GENERATION (A1a) |
+                                              TEMPFAIL_LOCKED (A4 a)
   wg_cut               vpn_connection_id,     OK_REMOVED | OK_ABSENT |
                        reason                 FAIL_KERNEL
   wg_sync_all          -                      Zaehler added/removed/replaced/
-                                              unchanged/frozen/failed;
+                                              unchanged/frozen/failed/
+                                              zurueckgestellt (A1a);
                                               Gesamtcode OK nur wenn
-                                              failed = 0 und frozen = 0
+                                              failed = 0, frozen = 0 und
+                                              zurueckgestellt = 0
   wg_verify            vpn_connection_id      IST-Zustand + Abweichungsliste
                        oder "all"             (nur lesend)
+  TEMPFAIL_GENERATION und TEMPFAIL_LOCKED heissen "keine Wirkung, spaeter
+  erneut" (Code 10 bzw. 5 nach ANF-WT-22) und zaehlen nicht als Fehler der
+  Datenbank (BASE-040_060 Abschnitt 2). Ein Massenabgleich, der nach A1a
+  Eintraege zurueckgestellt hat, endet mit TEMPFAIL_GENERATION, nie mit OK
+  (neu in v1.6; F-G023-03, F-G023-08).
 
   RECHTE: Ausfuehrung als root. Aufrufer: Provisioning-/Lifecycle-Jobs
   (SYSTEM), Reconcile-Timer, Panel ueber den privilegierten Auftragsweg
@@ -152,14 +161,19 @@ ZWECK:
                               bleibt, wie er ist (Abschnitt 1)
   A1a GENERATION (neu in v1.5; F-G022-04; WT-39): Stimmt die Generation
       von awg0 (/run/retrotunnel/wg/generation) nicht mit der
-      Laufzeitmarke wg_interface_generation ueberein, oder liegt ein
-      Gesamt-Snapshot im Spool, endet die Sequenz OHNE Wirkung mit dem
-      Ergebnis TEMPFAIL_GENERATION (Code 10 nach ANF-WT-22): Der
-      Controller bucht erst nach und wechselt die Generation (BASE-040_060
-      Abschnitt 5, T2) und fordert danach den Abgleich an (T3; BASE-040_050
-      Z2 und START). Sonst buchte er den Gesamt-Snapshot der alten
-      Generation gegen den in A4 a genullten Cursor und zaehlte den ganzen
-      Zaehlerstand ein zweites Mal. Entfernen ist davon nicht beruehrt.
+      Laufzeitmarke wg_interface_generation ueberein, oder liegt ein noch
+      nicht gebuchter Gesamt-Snapshot der Laufzeitmarke im Spool
+      (interface_generation gleich der Marke; beiseite gelegte zaehlen
+      nicht; praezisiert in v1.6, F-G023-01), endet die Sequenz OHNE
+      Wirkung mit dem Ergebnis TEMPFAIL_GENERATION (Code 10 nach
+      ANF-WT-22): Der Controller bucht erst nach, wechselt die Generation
+      (BASE-040_060 Abschnitt 5) und fordert danach den Abgleich an
+      (BASE-040_050 Z2 und START). Sonst buchte er den Gesamt-Snapshot der
+      alten Generation gegen den in A4 a genullten Cursor und zaehlte den
+      ganzen Zaehlerstand ein zweites Mal. Der Zustand ist voruebergehend:
+      Nicht buchbare Dateien legt der Nachbucher beiseite, einen
+      gescheiterten Wechsel wiederholt der Controller in jedem Zyklus
+      (BASE-040_060 Abschnitt 5). Entfernen ist davon nicht beruehrt.
   A2  GATE SETZEN: fixed_ip in connect_pending_v4, fixed_ipv6 in
       connect_pending_v6 eintragen (eine nft-Transaktion). Die Elemente
       tragen KEIN Timeout: ein automatisch ablaufendes Gate waere Fail-Open.
@@ -169,16 +183,26 @@ ZWECK:
   A4  CURSOR NULLEN, DANN PEER EINTRAGEN:
       0) Liegt im Snapshot-Spool ein Zaehlerstand DIESER Connection aus
          einer frueheren Schlussbuchung (R1), wird er ZUERST nachgebucht
-         (BASE-040_060 Abschnitt 5). Gelingt das nicht, unterbleibt der
-         Eintrag (TEMPFAIL_DB): Nach dem Nullen des Cursors waere der
-         Snapshot nicht mehr richtig zuzuordnen. Schritt a) laeuft erst,
-         wenn KEIN Einzel-Snapshot dieser Connection mehr im Spool liegt.
+         (BASE-040_060 Abschnitt 5). Scheitert das an der Datenbank,
+         unterbleibt der Eintrag (TEMPFAIL_DB): Nach dem Nullen des
+         Cursors waere der Snapshot nicht mehr richtig zuzuordnen.
+         Scheitert es an der Datei, legt der Treiber sie nach den Regeln
+         fuer nicht buchbare Dateien beiseite und faehrt fort (kein
+         TEMPFAIL_DB; neu in v1.6, F-G023-01). Schritt a) laeuft erst, wenn
+         KEIN Einzel-Snapshot dieser Connection mehr im Spool liegt - oder
+         der verbliebene gebucht ist und sich nur nicht entfernen laesst
+         (CRITICAL WG_SPOOL_BLOCKED; nach a) gehoert er zu einer
+         abgeschlossenen Epoche, ES-1).
       a) UPDATE vpn_connections SET last_known_rx_bytes = 0,
          last_known_tx_bytes = 0, counter_epoch = counter_epoch + 1
          WHERE id = :id AND (last_known_rx_bytes <> 0 OR
          last_known_tx_bytes <> 0)
          Begruendung: Ein neu eingetragener Peer beginnt im Kernel bei
          Zaehlerstand 0 (D004 P-01, kontrollierter Reset).
+         Das UPDATE laeuft mit dem kurzen Wartelimit der Buchung
+         (BASE-040_050 F4; E-WT-10). Erhaelt es die Zeilensperre nicht -
+         etwa waehrend eines Buchungslaufs des Controllers -, endet die
+         Sequenz ohne Eintrag mit TEMPFAIL_LOCKED (neu in v1.6; F-G023-08).
       b) Peer eintragen (Kommando siehe Abschnitt 2).
   A5  VERIFIZIEREN:
         a) Peer mit PUBKEY vorhanden
@@ -228,7 +252,10 @@ ZWECK:
       Gelingt die Buchung so nicht oder ist die DB nicht erreichbar, wird
       der Zaehlerstand des Peers FRISCH gelesen und - mit der zuletzt
       gelesenen Epoche - als EINZEL-SNAPSHOT in den Spool geschrieben
-      (BASE-040_060 5), unmittelbar BEVOR R2 den Peer entfernt. Der Cursor
+      (BASE-040_060 5; atomar wie der Gesamt-Snapshot), unmittelbar BEVOR
+      R2 den Peer entfernt. Das UPDATE der Schlussbuchung laeuft mit dem
+      kurzen Wartelimit der Buchung; eine Zeilensperre gilt als "gelingt
+      nicht" (neu in v1.6; F-G023-08). Der Cursor
       wird hier NICHT genullt; das geschieht erst unmittelbar vor einem
       erneuten Eintrag (A4a).
   R2  PEER ENTFERNEN. Zuvor merkt sich der Treiber die AllowedIPs, die
@@ -351,15 +378,22 @@ ZWECK:
       Buendel Verifikation. Vor dem Eintragen gilt je Peer Schritt A4:
       einen Einzel-Snapshot der Connection nachbuchen (0), dann den Cursor
       nullen (a). Zuvor gilt A1a fuer den ganzen Lauf: Ist die Generation
-      nicht gewechselt oder liegt ein Gesamt-Snapshot im Spool,
-      unterbleiben S5, S7 und S8 mit dem Ergebnis TEMPFAIL_GENERATION; S4
+      nicht gewechselt oder liegt ein noch nicht gebuchter Gesamt-Snapshot
+      der Laufzeitmarke im Spool, unterbleiben S5, S7 und S8 mit dem
+      Ergebnis TEMPFAIL_GENERATION (Zaehler zurueckgestellt); S4
       (Entfernen) und S6 (Policy-Zustand, beruehrt keinen Cursor) laufen
-      (neu in v1.5; F-G022-04).
+      (neu in v1.5; F-G022-04). Peers aus zu_ersetzen sind dann in S4
+      entfernt - alte AllowedIPs bleiben nicht stehen - und werden erst im
+      Abgleich nach dem Wechsel wieder eingetragen; bis dahin ist die
+      Connection ohne Peer, also geschlossen (praezisiert in v1.6;
+      F-G023-01).
   S8  GATE LOESEN nur fuer verifizierte Peers; fuer fehlgeschlagene bleibt
       das Gate gesetzt und der Peer wird entfernt.
   S9  Ergebniszaehler protokollieren; Health-Indikator
-      wg_peer_sync_last_ok_at nur bei failed = 0 und frozen = 0
-      aktualisieren.
+      wg_peer_sync_last_ok_at nur bei Gesamtcode OK aktualisieren
+      (failed = 0, frozen = 0 und zurueckgestellt = 0; neu gefasst in
+      v1.6, F-G023-03: ein nach A1a zurueckgestellter Lauf ist nicht
+      gesund).
 
   EIGENSCHAFTEN:
   - Unveraenderte Peers werden nicht angefasst: laufende Verbindungen

@@ -20,7 +20,8 @@ RT-PH1-PROOF-07 -> T-WT-16, T-WT-31 (WG-Anteil). Seit v1.4 steht der
 Rueckverweis "(Proof fuer RT-PHx-PROOF-nn)" auch im Test (BF-0056 b). In
 v1.4 kamen keine Tests hinzu; erweiterte Tests tragen "erweitert in v1.4".
 In v1.5 kamen T-WT-64 bis T-WT-66 hinzu (Runde 1, BF-0162; BM-0043);
-erweiterte Tests tragen "erweitert in v1.5".
+erweiterte Tests tragen "erweitert in v1.5". In v1.6 kam T-WT-67 hinzu
+(Runde 2, BF-0163); erweiterte Tests tragen "erweitert in v1.6".
 Die Platzhalter "T-WG-XX" im Phasenplan werden durch diese Kennungen ersetzt
 (Nachzug AP-A06).
 
@@ -164,7 +165,10 @@ PEER-LIFECYCLE
             Codepfad. Nach einem Neustart von awg0 liegt die Anforderung
             wg-restart, die Unit des Abgleichs ist ohne Warten gestartet,
             und der Controller ruft kein "--reconcile-all" (erweitert in
-            v1.4). [WT-02, WT-03]
+            v1.4). Erweitert in v1.6: Hat BASE-080 ANF-WT-19 beantwortet,
+            folgt die Laborprobe der gehaerteten Unit des Controllers (alle
+            Aufrufe aus dem Controller gelingen mit H-1 bis H-5;
+            BASE-040_INDEX 5 i). [WT-02, WT-03]
 
   T-WT-26  [L] Peer-Drift erzeugen und Zeit bis zur Korrektur messen:
             hoechstens vpn_reconcile_interval_seconds + 60 s im
@@ -185,7 +189,10 @@ SCHLUESSEL UND PROFILE
             PresharedKey. [WT-20, WT-52, WT-22]
 
   T-WT-28  [L] awg0.key 0600 root:root; Profilverzeichnis 0700; Lesezugriff
-            als www-data und als freerad scheitert. [WT-21, WT-28]
+            als www-data und als freerad scheitert. Erweitert in v1.6:
+            /run/retrotunnel/wg/status.json ist als www-data lesbar, die
+            uebrigen Dateien dort (grace.state, Marker, Anfragen) nicht.
+            [WT-21, WT-28]
 
   T-WT-29  [L] Vollstaendiger DB-Dump enthaelt weder PresharedKeys noch
             Client-PrivateKeys der Testpeers im Klartext. Der Zugang system
@@ -208,7 +215,11 @@ SCHLUESSEL UND PROFILE
             Die alte Datei bleibt, bis das neue Profil besteht; danach
             steht derselbe Client-PrivateKey im neuen Profil. Ohne
             gueltiges Profil loescht kein Abgleich die letzte Datei.
-            [WT-26]
+            Erweitert in v1.6: die CEK rotieren (vpn-cek) - jedes Profil
+            ist danach unter der neuen key_id lesbar, Name und Digest sind
+            gleich; ein neues Profil, das sich nicht entschluesseln laesst
+            (simuliert), fuehrt zu WG_PROFILE_WRITE_FAILED, die alte Datei
+            bleibt. [WT-26]
 
   T-WT-33  [E] Client-Matrix je Zielplattform: Import per Datei und QR,
             Handshake, IPv4- und IPv6-Erreichbarkeit, Namensaufloesung ueber
@@ -317,7 +328,10 @@ CONTROLLER UND VERBRAUCH
             (WG_ACCT_ROW_FAILED, nach hoechstens der Haelfte von
             wg_db_health_timeout_ms), der Lauf geht weiter, zaehlt nicht
             als Datenbankstoerung, und der Watchdog greift nicht.
-            (Kennung nachgetragen.)
+            Erweitert in v1.6: mit wg_db_health_timeout_ms = 500 (Abbruch
+            nach 0,25 s, E-WT-10); eine Zeilensperre waehrend A4 a eines
+            Einzel-Apply - Ergebnis TEMPFAIL_LOCKED, kein Eintrag, keine
+            Stoerzeit, spaeter Eintrag. (Kennung nachgetragen.)
             [WT-55]
 
   T-WT-63  [L] Einzel-Snapshot: (a) Die Schlussbuchung scheitern lassen,
@@ -344,7 +358,29 @@ CONTROLLER UND VERBRAUCH
             TEMPFAIL_GENERATION, kein Peer eingetragen, kein Cursor
             genullt; nach Nachbuchen und Generationswechsel traegt der
             angeforderte Abgleich alle Peers ein; quota_used steigt um
-            nicht mehr als den uebertragenen Verkehr. [WT-39, WT-38]
+            nicht mehr als den uebertragenen Verkehr. Erweitert in v1.6
+            (F-G023-01, -03, -12): ein Massenabgleich in diesem Zustand
+            endet mit TEMPFAIL_GENERATION, wg_peer_sync_last_ok_at bleibt
+            unveraendert, ein Peer aus zu_ersetzen ist entfernt und nach
+            dem Wechsel wieder eingetragen; die Datenbank mitten im
+            Wechsel verlieren (in Z2 und in START) - der Wechsel folgt im
+            naechsten Zyklus nach ihrer Rueckkehr, ohne Eingriff, nach
+            5 min WG_GENERATION_PENDING; zweiter Neustart von awg0 vor dem
+            Wechsel - der Snapshot der Zwischengeneration wird verworfen,
+            nichts doppelt gebucht. [WT-39, WT-38]
+
+  T-WT-67  [L] Nicht buchbare Snapshot-Dateien (neu in v1.6; F-G023-01): (a)
+            Gesamt-Snapshot abschneiden, (b) mit unbekanntem format, (c)
+            nicht loeschbar machen, (d) ENOSPC beim PreDown, (e) eine
+            .tmp-Datei liegen lassen, (f) einen Einzel-Snapshot unlesbar
+            machen. Erwartet: (a) und (b) nach zwei Versuchen beiseite
+            gelegt, WG_SNAPSHOT_SET_ASIDE und WG_ACCOUNTING_LOSS, danach
+            Wechsel und Eintrag aller Peers; (c) beiseite gelegt, ist auch
+            das unmoeglich, WG_SPOOL_BLOCKED und dennoch Eintrag, nichts
+            doppelt gebucht; (d) keine Datei, awg0 dennoch entfernt,
+            WG_ACCOUNTING_LOSS; (e) zaehlt fuer A1a nicht, nach 5 min
+            geloescht; (f) beiseite, Wiedereintrag ohne TEMPFAIL_DB, keine
+            Stoerzeit. [WT-40, WT-39]
 
   T-WT-61  [L] Buchungslauf auf Anforderung: Das Signal loest sofort einen
             Lauf aus; die Marke wg_accounting_last_ok_at wird
@@ -426,34 +462,50 @@ DB-STOERUNG UND FAIL-CLOSED
   T-WT-56  [L] Controller einfrieren: Watchdog beendet ihn; bei
             Dauerabsturz stoppt der Fail-Closed-Helfer awg0 und alarmiert.
             Haengt der Controller bei jedem Start: awg0 ist spaetestens
-            etwa 250 s nach dem ersten Haengen gestoppt (erweitert in
-            v1.4). Erweitert in v1.5: je Ausfallart (Absturz, Haengen vor
+            etwa 285 s nach dem ersten Haengen gestoppt (erweitert in
+            v1.4, berichtigt in v1.6). Erweitert in v1.5: je Ausfallart
+            (Absturz, Haengen vor
             READY, Haengen nach READY) die Dauer je Versuch messen -
             hoechstens 43 s; ein einzelner voruebergehender Lesefehler am
             Kernel beendet den Controller nicht; der Fail-Closed-Helfer
             setzt Marker und Alarm, bevor der Stop endet; nach dem
             Startlimit startet die Unit erst nach reset-failed. [WT-45]
 
-  T-WT-64  [L] Watchdog unter Last (neu in v1.5; F-G022-01): Takt 30 s und
-            60 s; 5.000 Beginne binnen eines Zyklus; ein Spool mit 5.000
-            Peers beim Start des Controllers. Erwartet: kein Ablauf des
-            Watchdogs, READY binnen 30 s, alle Beginne binnen weniger
-            Zyklen gemeldet (mit der Zeit des Handshakes); ein kuenstlich
-            haengender Schritt loest den Watchdog nach 30 s aus.
-            [WT-45]
+  T-WT-64  [L] Watchdog unter Last (neu in v1.5; F-G022-01; neu gefasst in
+            v1.6, F-G023-02, -07, -12): Takt 30 s und 60 s; 5.000 Beginne
+            binnen eines Zyklus; ein Spool mit 5.000 Peers beim Start des
+            Controllers; eine langsame Datenbank (jede Anweisung knapp
+            unter dem Zeitlimit) und eine STOP-AKTION mit 5.000 Peers.
+            Erwartet: kein Ablauf des Watchdogs und kein Abbruch des
+            Starts; READY erst nach dem Wechsel, der Status zeigt bis
+            dahin phase = START; 500 Beginne je Zyklus, aelteste zuerst,
+            alle 5.000 nach 10 Zyklen gemeldet, jeder mit der Zeit seines
+            Handshakes; ein kuenstlich haengender Schritt loest den
+            Watchdog nach 30 s aus, vor READY das Start-Zeitlimit nach
+            hoechstens 25 s. [WT-45]
 
-  T-WT-66  [L] Anhalten durch die Plattform (neu in v1.5; BM-0043):
-            vpn-platform-stop ohne Wiederanlauf - awg0 ist nach der
-            geltenden Grenze gestoppt, mit Marker und Ereignis
-            WG_HALT_LIMIT; im Zustand STOERUNG mit g = 120 s und Grenze
-            300 s nach 180 s; mit "--wg-halten 3600" erst nach 3600 s, die
-            Angabe steht im Journal; ein erneuter Aufruf mit --wg-halten
-            600 nach 3000 s verschiebt den Stop auf 3600 s nach dem ersten
-            Aufruf; der Start der Plattform vor Ablauf hebt
-            den Zeitgeber auf, awg0 laeuft weiter; ein Start mit
-            SCHEMA_MISMATCH hebt ihn nicht auf; nach einem Stop durch den
-            Zeitgeber startet der Controller awg0 nach dem Start der
-            Plattform wieder und entfernt den Marker. [WT-45]
+  T-WT-66  [L] Anhalten und Stop von Hand (neu in v1.5; BM-0043; neu gefasst
+            in v1.6, F-G023-04 bis -06, -10): (a) vpn-platform-stop ohne
+            Wiederanlauf - awg0 ist nach der geltenden Grenze gestoppt, mit
+            Marker und WG_HALT_LIMIT; im Zustand STOERUNG mit g = 120 s und
+            Grenze 300 s nach 180 s. (b) "--wg-halten 3600": Stop erst nach
+            3600 s, die Angabe steht mit dem Akteur im Journal; ein zweiter
+            Aufruf "--wg-halten 1200" nach 3000 s verschiebt den Stop auf
+            4200 s; ein zweiter Aufruf ohne die Angabe aendert nichts;
+            "--wg-halten x" wird abgewiesen, bevor etwas angehalten ist.
+            (c) Der Start der Plattform vor Ablauf hebt den Zeitgeber auf,
+            awg0 laeuft weiter; ein Start mit SCHEMA_MISMATCH hebt ihn nicht
+            auf. (d) Nach einem Stop durch den Zeitgeber startet der
+            Controller awg0 nach dem Start der Plattform wieder und entfernt
+            den Marker. (e) "systemctl stop vpn-wg-controller" von Hand:
+            awg0 ist nach der Grenze gestoppt. (f) awg0 vorher von Hand
+            gestoppt: kein Marker, nur WARN; nach dem Start der Plattform
+            bleibt awg0 gestoppt (WT-44). (g) Der Zeitgeber laesst sich
+            nicht anlegen (simuliert): awg0 ist sofort gestoppt. (h)
+            Neustart des Servers waehrend des Anhaltens: kein Zeitgeber
+            mehr, awg0 ohne Peers bis zum Start der Plattform. (i) Ein
+            Zeitgeber, der den Start des Controllers ueberlebt hat, stoppt
+            nichts (WG_HALT_TIMER_STALE). [WT-45, WT-44]
 
   T-WT-57  [L] Kaltstart ohne DB: awg0 ohne Peers, kein Client kann
             verbinden; nach DB-Start erfolgt der Abgleich. Beim Booten

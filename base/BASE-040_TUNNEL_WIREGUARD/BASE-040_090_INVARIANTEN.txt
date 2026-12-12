@@ -127,7 +127,10 @@ PEER-ZUSTAND
 
   WT-17  Der zu entfernende Peer wird ueber den PublicKey der Auth-Row UND
          ueber AllowedIPs (fixed-IPs der Connection) bestimmt. Eine bereits
-         geloeschte Auth-Row verhindert den Hard-Cut nicht.
+         geloeschte Auth-Row verhindert den Hard-Cut nicht, eine bereits
+         geloeschte Connection-Zeile auch nicht: Dann bestimmen ihn die
+         Adressen des Auftrags (BASE-040_030 Abschnitt 5, (iii); erweitert
+         in v1.6, F-G023-12).
 
   WT-18  Der Massenabgleich laesst unveraenderte Peers unberuehrt; laufende
          Verbindungen unveraenderter Peers werden nicht unterbrochen.
@@ -222,7 +225,9 @@ LAUFZEIT UND AKTIVITAET
          Jeder solche Aufruf hat eine aeussere Zeitgrenze. Liefert er
          Ergebnis 6 (kein Auftrag der Herkunft CHANGE), bleibt der Peer
          bis zum Abgleich, und weitere Aufrufe folgen mit wachsendem
-         Abstand (erweitert in v1.4; ANF-PA-07 d, j).
+         Abstand (erweitert in v1.4; ANF-PA-07 d, j). Hoechstens 4 solche
+         Aufrufe laufen gleichzeitig, je Connection steht hoechstens einer
+         in der Warteschlange (erweitert in v1.6; F-G023-12).
 
   WT-32  Ein Endpoint-Wechsel bei aktiver Episode ist Fortsetzung: kein
          neuer Beginn, kein Ende, keine Abweisung.
@@ -261,16 +266,19 @@ VERBRAUCHSBUCHUNG
          Generationswechsel des Interfaces wird der Cursor auf 0 gesetzt und
          counter_epoch erhoeht. Nach einem Start von awg0 traegt der Treiber
          keinen Peer ein, solange die Generation nicht der Laufzeitmarke
-         wg_interface_generation entspricht oder ein Gesamt-Snapshot im
-         Spool liegt (BASE-040_030 A1a, S7): Kein Nachbuchen eines
-         Gesamt-Snapshots zaehlt Verkehr doppelt (erweitert in v1.5;
-         F-G022-04).
+         wg_interface_generation entspricht oder ein noch nicht gebuchter
+         Gesamt-Snapshot der Marke im Spool liegt (BASE-040_030 A1a, S7):
+         Kein Nachbuchen eines Gesamt-Snapshots zaehlt Verkehr doppelt
+         (erweitert in v1.5; F-G022-04; praezisiert in v1.6, F-G023-01).
 
   WT-40  Vor jedem Entfernen des Interfaces wird ein Zaehler-Snapshot
-         dauerhaft abgelegt. Snapshots werden vor jeder anderen Buchung
-         nachgebucht - der Zaehlerstand einer einzelnen Connection
+         dauerhaft und atomar abgelegt. Snapshots werden vor jeder anderen
+         Buchung nachgebucht - der Zaehlerstand einer einzelnen Connection
          spaetestens vor dem Nullen ihres Cursors; das Nachbuchen ist
-         idempotent.
+         idempotent. Eine Datei, die sich nicht buchen laesst, wird mit
+         Alarm beiseite gelegt und sperrt keinen Eintrag auf Dauer; ein
+         gescheiterter Generationswechsel wird in jedem Zyklus wiederholt
+         (BASE-040_060 Abschnitt 5; erweitert in v1.6, F-G023-01).
 
   WT-54  Die Schlussbuchung vor dem Entfernen eines Peers und das
          Nachbuchen eines Snapshots sind Buchungen derselben
@@ -298,13 +306,15 @@ VERBRAUCHSBUCHUNG
          (Nachpruefung der Behebung BASE-070, Teil B, N-01).
 
   WT-55  Ein Fehler einer einzelnen Anweisung im Buchungslauf (eine
-         Connection; die Tagesreihe - auch eine Sperre oder ein Wartelimit
-         an ihrer Anweisung oder eine nicht lesbare Zeitzone) und ein
-         wiederholbarer Abbruch durch die Datenbank (Verklemmung,
-         Wartezeit, geaenderte Zeile) verwerfen hoechstens die betroffene
-         Buchung bzw. fuehren zu einer Wiederholung. Sie gelten nicht als
-         Datenbankstoerung und zaehlen nicht zur Stoerzeit des
-         Grace-Automaten.
+         Connection, auch am Wartelimit einer Zeilensperre; die
+         Tagesreihe - auch eine Sperre oder ein Wartelimit an ihrer
+         Anweisung oder eine nicht lesbare Zeitzone) und ein wiederholbarer
+         Abbruch durch die Datenbank (Verklemmung, geaenderte Zeile)
+         verwerfen hoechstens die betroffene Buchung bzw. fuehren zu einer
+         Wiederholung. Sie gelten nicht als Datenbankstoerung und zaehlen
+         nicht zur Stoerzeit des Grace-Automaten (neu gefasst in v1.6,
+         F-G022-16: die Wartezeit auf eine Sperre gehoert zum Fehler der
+         Anweisung).
          BEGRUENDUNG: Ein dauerhafter Fehler allein der Statistik-Tabelle
          haette sonst jede Buchung verhindert und am Ende awg0 fuer alle
          Kunden gestoppt (SZ-9: kein Massenabwurf). Anlass: BF-0031.
@@ -337,7 +347,11 @@ DB-STOERUNG UND FAIL-CLOSED
          900 s); sie gilt ueber einen Neustart des Controllers, ohne
          gelesenen Wert gilt der Notwert 300 s. Eine Notverlaengerung hebt
          sie nur in der Stoerung, nur nach oben und hoechstens auf 900 s
-         (erweitert in v1.4; ANF-AAA-10 e, f; BM-0036).
+         (erweitert in v1.4; ANF-AAA-10 e, f; BM-0036). Die Stoerzeit
+         laeuft auf der monotonen Uhr; ein Neustart des Controllers im
+         Zustand NORMAL mit g > 0 oder in GESTOPPT beginnt das
+         Stabilitaetsfenster neu; warn und alert gelten aus demselben
+         gehaltenen Stand wie die Grenze (erweitert in v1.6; F-G023-12).
 
   WT-44  Ein ohne Automaten-Marker gestopptes awg0 (Admin-Stop) wird nicht
          selbsttaetig wieder gestartet - auch nicht ueber die Unit des
@@ -346,20 +360,24 @@ DB-STOERUNG UND FAIL-CLOSED
 
   WT-45  Faellt der Controller dauerhaft aus, wird awg0 gestoppt (Watchdog,
          begrenzte Neustarts, OnFailure). WireGuard laeuft nicht dauerhaft
-         ohne Controller: ohne arbeitenden Controller hoechstens etwa 250 s
+         ohne Controller: ohne arbeitenden Controller hoechstens etwa 285 s
          (BASE-040_060 Abschnitt 7; erweitert in v1.4, ANF-AAA-10 g; fuer
-         jede Ausfallart seit v1.5, F-G022-05). Haelt die Plattform den
-         Controller an (vpn-platform-stop), ist das kein Ausfall: awg0
+         jede Ausfallart seit v1.5, F-G022-05; berichtigt in v1.6,
+         F-G023-11). Haelt die Plattform oder root den Controller an
+         (vpn-platform-stop, systemctl stop), ist das kein Ausfall: awg0
          laeuft mit eingefrorenem Peer-Set hoechstens bis zur geltenden
          Grenze der Kulanzzeit weiter - eine laufende Stoerung zaehlt mit -
          oder so lange, wie root beim Anhalten ausdruecklich angibt
          (BASE-040_060 Abschnitt 7; neu gefasst in v1.5 nach BM-0043). Kein
          Zustand des regulaeren Betriebs loest den Watchdog aus: Der
          Controller bedient ihn aus seiner Hauptschleife mindestens alle
-         10 s, auch beim Warten auf den Takt und innerhalb langer Arbeit,
-         und die Arbeit je Zyklus ist begrenzt (hoechstens 500 neue
-         Beginne); ein haengender Schritt loest ihn weiter aus (erweitert in
-         v1.5; F-G022-01).
+         10 s, auch beim Warten auf den Takt und innerhalb langer Arbeit
+         nach jedem Schritt mit eigenem Zeitlimit, und die Arbeit je Zyklus
+         ist begrenzt (hoechstens 500 neue Beginne); ein haengender Schritt
+         loest ihn weiter aus (erweitert in v1.5 und v1.6; F-G022-01,
+         F-G023-07). Die Grenze beim Anhalten haengt am Ende der Unit
+         (ExecStopPost), nicht an einem Werkzeug (erweitert in v1.6;
+         F-G023-06).
          BEGRUENDUNG: Grace-Ueberwachung, Admission-Waechter und Buchung
          haengen am Controller. Ohne die Kopplung liefe WireGuard bei
          einem Ausfall des Controllers unbegrenzt ohne Fail-Closed-Mechanik
