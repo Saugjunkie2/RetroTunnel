@@ -13,7 +13,8 @@ ZWECK:
 1) WAN-EXPOSITION (vollstaendige Liste)
 ================================================================================
 
-  ERREICHBAR AM WAN (Regeln IW-01..IW-07, IN-02; IW-10 entfiel in v1.5)
+  ERREICHBAR AM WAN (Regeln IW-01..IW-07, IW-11, IN-02; IW-10 entfiel in
+  v1.5, IW-11 neu in v1.7)
 
     ZWECK                 PROTOKOLL / PORT            FAMILIE   EMPFAENGER
     --------------------- --------------------------- --------- --------------
@@ -36,6 +37,9 @@ ZWECK:
     MLD (link-lokal)
     DHCPv4-Antworten      UDP 67 -> 68 (begrenzt,     IPv4      DHCP-Client
                           IN-02 c; neu in v1.3)                 des Servers
+    DNS-Antworten an den  UDP 53 -> 16384-32767       IPv4+IPv6 Unbound
+    Resolver              (nicht verfolgt, IW-11; neu           (Resolver)
+                          in v1.7, DEC-FW-25)
 
   NICHT ERREICHBAR AM WAN (Auswahl; es gilt: alles nicht Genannte)
     DNS 53, AdGuard-Oberflaeche 2000, Unbound 5353, Web 80/443, NTP 123,
@@ -49,7 +53,9 @@ ZWECK:
        Nutzen. Folge: Der Servername fuer L2TP-Clients darf nur auf eine
        IPv4-Adresse aufloesen (ANF-FW-02).
   W-2  Kein Dienst bindet an die WAN-Adresse ausser den Tunnel-Endpunkten
-       (Exposure-by-Binding, BASE-005_030). Die Firewall ist die zweite,
+       (Exposure-by-Binding, BASE-005_030) und den Sockets, aus denen der
+       Resolver im Resolverbereich fragt (seit v1.7, DEC-FW-25; sie nehmen
+       nur Pakete mit Quellport 53 an, IW-11). Die Firewall ist die zweite,
        unabhaengige Schicht: Auch ein versehentlich an 0.0.0.0 gebundener
        Dienst ist am WAN nicht erreichbar (IW-09).
   W-3  accel-ppp bindet zwingend an 0.0.0.0:1701 (LT-03). Der Schutz gegen
@@ -165,9 +171,15 @@ ZWECK:
       IN-02 (c) (DHCP)    10 x 30 + 5 = 305; der Server antwortet nicht
       zusammen            945 Eintraege (unter 0,2 % von 524.288)
     Diese Belegung haengt nicht von Settings ab; die Regel "hoechstens
-    40 %" (R-e, ANF-FW-16; v1.4) entfaellt. Die Flows der Clients
-    (300.000 bei 60 Flows je Client, BASE-050_060 Abschnitt 5) begrenzt
-    FL-01 je Tunneladresse.
+    40 %" (R-e, ANF-FW-16; v1.4) entfaellt. Das gilt fuer Fluesse, die
+    vom WAN beginnen (eingegrenzt in v1.7, F-G029-01). Eintraege, die
+    Kunden ausloesen, begrenzen je Tunneladresse FL-01 (Richtung WAN)
+    und IV-07 (zum SERVICE_NET; seit v1.7) - ohne IV-07 hielte ein
+    Client je Dienst so viele am Leben, wie sein Quellportraum hergibt.
+    Die Summe ueber alle Kunden ist eine Ueberbuchung (BASE-050_060
+    Abschnitt 5; OP-FW-02). Die Anfragen des Resolvers sind nicht
+    verfolgt (DEC-FW-25): Ein Namensserver, den ein Kunde waehlt, kann
+    keinen Eintrag am Leben halten.
   - ESP und ESP in UDP werden nicht verfolgt (PR-09, PR-12) und nicht
     ratenbegrenzt; Pakete mit unbekannter SPI verwirft der Kernel.
 
@@ -186,11 +198,20 @@ ZWECK:
     die gefaelschte Quellen nicht erhalten, und laufende wie neue Tunnel
     echter Peers verbinden (seit v1.6, F-G028-02; Annahme E-FW-17 e).
     Echte Adressen erhalten Cookies; ihre Handshakes begrenzt WireGuard
-    unter Last je Adresse (IPv6 je /64). Ab wie vielen echten Adressen
-    sich die Erneuerung laufender Tunnel verzoegert, misst T-FW-98. Eine
-    Flut so vieler echter Adressen, dass sie die Rechenleistung von
-    WireGuard bindet, wehrt - wie eine, die die Leitung fuellt - nur der
-    Anbieter ab (ergaenzt in v1.6).
+    unter Last je Adresse (IPv6 je /64). Vor dem Zustand "unter Last"
+    verarbeitet WireGuard jede Initiation mit gueltigem MAC1 ganz - den
+    oeffentlichen Schluessel des Servers kennt jeder Kunde. Ein
+    Angreifer mit vielen echten Adressen, etwa einem eigenen
+    IPv6-Praefix mit einer Adresse je /64, bindet so die Rechenleistung
+    von awg0 mit einem Strom weit unter einer vollen Leitung; dann
+    verzoegern sich die Erneuerung laufender und der Aufbau neuer
+    Tunnel. Die Schwelle (Adressen, Pakete je Sekunde, Last von awg0)
+    misst T-FW-98. Eine Grenze in der Firewall hilft dagegen nicht, ohne
+    laufende Tunnel zu treffen (F-G028-02); Gegenmittel sind die Sperre
+    der Adressen ueber banned (MOD-005) und ein Schutz beim Anbieter.
+    Das Restrisiko ist dem Betreiber vorgelegt (OP-FW-03; neu gefasst in
+    v1.7, F-G029-03 - v1.6 stellte es irrig einer Flut gleich, die die
+    Leitung fuellt).
     Wer die Adressen vieler bekannter Kunden faelscht, belegt deren
     Klasse.
   - NACH boot UND recover ist ipsec_bekannt leer (BASE-050_030 Abschnitt
@@ -471,7 +492,8 @@ ZWECK:
 7) PANEL-CONSUMABILITY (R-17)
 ================================================================================
 
-  SEHEN: Zaehler der WAN-Regeln (angenommene Handshakes je Endpunkt,
+  SEHEN: Zaehler der WAN-Regeln (angenommene Pakete je Endpunkt - c_in_wg
+    zaehlt seit v1.6 jedes Paket an wg_port, nicht nur Handshakes -,
     verworfene Pakete, Grenzueberschreitungen), unverschluesseltes L2TP,
     Zustand des Notzugangs (aktiv/abgeschaltet, Zahl der Peers, letzter
     Handshake je Peer).

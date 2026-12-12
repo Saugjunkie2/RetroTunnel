@@ -6,7 +6,7 @@ STATUS: ACTIVE
 
 ZWECK:
   Komponenten des Firewall-Kerns, die tragenden Schutzziele und die
-  Entscheidungen DEC-FW-01..23 mit Alternativen und Begruendung. Schliesst
+  Entscheidungen DEC-FW-01..25 mit Alternativen und Begruendung. Schliesst
   die im Bestand offenen Punkte zur Firewall (Abschnitt 5).
 
 ================================================================================
@@ -498,20 +498,57 @@ DEC-FW-24  TUNNEL-ENDPUNKTE AM WAN OHNE VERBINDUNGSVERFOLGUNG
     v1.6, F-G028-01). Verfolgt bleiben vom WAN nur der Notzugang
     (antworten kann rtmgmt0 nur dem Betreiber) und DHCP-Antworten.
   Begruendung: Ohne Verfolgung gibt es keinen Eintrag, den ein Angreifer
-    erneuern koennte; die Belegung vom WAN wird klein und haengt nicht
-    mehr davon ab, ob der Server antwortet. Die Grenzen je Nachricht
+    erneuern koennte; die Belegung durch Fluesse, die vom WAN beginnen, wird
+    klein und haengt nicht mehr davon ab, ob der Server antwortet.
+    Eintraege, die Kunden ausloesen, begrenzen FL-01 und IV-07 je
+    Tunneladresse; die Anfragen des Resolvers sind nicht verfolgt
+    (DEC-FW-25; eingegrenzt in v1.7, F-G029-01). Die Grenzen je Nachricht
     sind strenger als je Fluss und wirken vor jeder teuren Arbeit - der
-    Zweck von B063 9.1 bleibt, das Mittel ist angepasst. Keiner der
-    Dienste braucht conntrack: strongSwan, der Kernel (ESP, Echo), awg0
-    und accel-ppp arbeiten mit Paketen, nicht mit Fluessen; NAT gilt nur
-    fuer den Verkehr der Clients; dass dessen Antworten an einem nicht
-    verfolgten Port ankommen, verhindern NQ-03 und NQ-04 (F-G028-01).
+    Zweck von B063 9.1 bleibt, das Mittel ist angepasst. Keiner der Dienste
+    braucht conntrack: strongSwan, der Kernel (ESP, Echo), awg0 und
+    accel-ppp arbeiten mit Paketen, nicht mit Fluessen; NAT gilt nur fuer
+    den Verkehr der Clients; dass dessen Antworten an einem nicht verfolgten
+    Port ankommen, verhindern NQ-03 und NQ-04 (F-G028-01).
   Folge: IW-10, die Regel "hoechstens 40 %" (R-e) und ANF-FW-16
     entfallen; vpn_fw_wan_new_rate_per_sec und _burst begrenzen allein
     neue Flows des Notzugangs je Quelle, vpn_fw_wan_new_global_*
     entfallen (ANF-FW-04; v1.6); ICMPv6 "packet too big" ist zugelassen
     (IN-02 b); die Masquerade meidet die nicht verfolgten Ports (NQ-03,
     NQ-04); Annahmen E-FW-17 d, e, h und i.
+
+DEC-FW-25  ANFRAGEN DES RESOLVERS AM WAN OHNE VERBINDUNGSVERFOLGUNG
+           (neu in v1.7; F-G029-01)
+  Ausgangslage: Der Resolver (Unbound, SERVICE_RESOLVER) fragt fuer die
+    Kunden Namensserver im Internet, von der WAN-Adresse aus. Diese
+    Fluesse waren verfolgt (output, Default accept). Ein Kunde, der
+    Namen seiner eigenen Zone aufloesen laesst, waehlt den Namensserver;
+    der sieht die Quellports, antwortet und haelt jeden Eintrag mit
+    weiteren Paketen am Leben (Annahme E-FW-17 g). Die Zahl bestimmt der
+    Kunde mit der Zahl seiner Anfragen: conntrack liefe voll wie bei
+    BF-0168, nur dass der Server die Fluesse begann.
+  Alternativen: (a) eine Obergrenze fuer Fluesse des Servers ("ct
+    count") - ein Kunde mit eigenem Namensserver fuellte sie, dann
+    scheiterten neue Anfragen aller Kunden; (b) kuerzere Zeitgrenzen -
+    die Auffrischung bliebe; (c) Weiterleitung an feste Upstreams ueber
+    TLS - eine Entscheidung von BASE-060, mit dieser Regelung
+    vertraeglich; (d) die Anfragen aus einem festen Portbereich stellen
+    und nicht verfolgen.
+  Entscheidung: (d). Der Resolver fragt ueber das WAN nur aus dem
+    Resolverbereich, UDP 16384 bis 32767 (Anforderung ANF-FW-05 an
+    BASE-060). Anfragen (OUT-05, out_raw) und Antworten (PR-16, pre_raw)
+    werden nicht verfolgt; IW-11 nimmt die Antworten an; OUT-06
+    verwirft Anfragen des Resolvers aus anderen Ports. Anfragen ueber
+    TCP bleiben verfolgt; ihre Zahl begrenzt der Resolver (ANF-FW-05).
+  Begruendung: Ohne Verfolgung gibt es keinen Eintrag, den eine
+    Gegenstelle erneuern koennte. Der Resolver prueft jede Antwort selbst
+    (Kennung, Frage, Quellport); conntrack schuetzte nie vor einer
+    gefaelschten Antwort mit passendem Tupel. Clients senden nie an Port
+    53 im Internet (NP-01, NP-02); ein Paket mit Quellport 53 an den
+    Bereich gehoert deshalb nie zu einem Fluss eines Clients.
+  Folge: PR-16, OUT-05, OUT-06, IW-11; R-d, R-e (wg_listen_port und der
+    Port des Notzugangs liegen nicht im Bereich); Listener-Abgleich mit
+    den Sockets des Resolvers; FW-13, FW-58; Annahme E-FW-17 l;
+    Anforderungen ANF-FW-05 (g, h) und ANF-FW-17 (Port von awg0).
 
 ================================================================================
 4) BEWERTUNG GEGEN DEN VORGAENGER (XPN) UND DEN BESTAND
@@ -559,6 +596,9 @@ DEC-FW-24  TUNNEL-ENDPUNKTE AM WAN OHNE VERBINDUNGSVERFOLGUNG
   - Tunnel-Endpunkte am WAN ohne Verbindungsverfolgung (DEC-FW-24; seit
     v1.5); die Vorgaenger (B063 9.1, B100) begrenzten neue Flows und
     kannten das Aufrechterhalten beantworteter Fluesse nicht
+  - Obergrenze der Eintraege, die Kunden ausloesen: gleichzeitige Flows
+    je Tunneladresse auch zum SERVICE_NET (IV-07) und Anfragen des
+    Resolvers am WAN ohne Verbindungsverfolgung (DEC-FW-25; seit v1.7)
 
 ================================================================================
 5) GESCHLOSSENE OFFENE PUNKTE

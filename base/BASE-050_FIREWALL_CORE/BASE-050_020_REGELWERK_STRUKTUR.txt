@@ -95,6 +95,8 @@ LESART:
     m_cli_flows_v4/_v6    je Tunneladresse, gleichzeitige Flows
     m_cli_icmp_v4/_v6     je Tunneladresse, Echo Richtung WAN
     m_cli_svc_v4/_v6      je Tunneladresse, neue Flows zum SERVICE_NET
+    m_cli_svc_flows_v4/_v6  je Tunneladresse, gleichzeitige Flows zum
+                          SERVICE_NET (IV-07; neu in v1.7, F-G029-01)
     m_ike_bek_erst_v4     je bekannter WAN-Quelle, erste IKE-Nachrichten
                           (Responder-SPI 0; IK-01 a; neu in v1.5)
     m_ike_bek_v4          je bekannter WAN-Quelle, uebrige IKE-Nachrichten
@@ -212,6 +214,9 @@ LESART:
   PR-15  iifname WAN, IPv4, UDP Zielport 1701 MIT
          IPsec-Kontext (nach l2tp_ein)                    -> notrack
          (PR-12 bis PR-15 neu in v1.5, BF-0168; DEC-FW-24)
+  PR-16  iifname WAN, UDP Quellport 53, Zielport im
+         Resolverbereich 16384-32767 (Antworten an den
+         Resolver; neu in v1.7, F-G029-01; DEC-FW-25)     -> notrack
 
   ERLAEUTERUNG
   - PR-07 ist die strikte Rueckwegpruefung ("fib saddr . iif oif missing").
@@ -230,7 +235,12 @@ LESART:
   - PR-09: ESP wird nicht in conntrack gefuehrt. Begruendung: Der
     generische conntrack-Timeout ist lang; gefaelschte ESP-Pakete koennten
     die Tabelle fuellen. Unbekannte SPI verwirft der Kernel selbst.
-    Der Gegenweg ist in output entsprechend markiert (OUT-01).
+    Der Gegenweg ist in output entsprechend markiert (OUT-01). Folge
+    (seit v1.0; ausgewiesen in v1.7, F-G029-05 g): Ein Client, der durch
+    den Tunnel selbst IPsec ohne NAT-T betreibt (rohes ESP), erhaelt
+    keine Antworten - ESP vom WAN wird weder verfolgt noch
+    zurueckgesetzt. IKE erkennt die Adressumsetzung des Servers und
+    waehlt NAT-T ueber UDP 4500 (NQ-03); Hinweis fuer Kunden: ANF-FW-06.
   - PR-10 und PR-11 (neu in v1.2): Sie stehen nach PR-07 und PR-08 -
     gefaelschte und gesperrte Quellen sind schon verworfen und zaehlen
     keine Grenze. ESP in UDP 4500 (SPI statt Marker, mehr als 8 Byte)
@@ -264,6 +274,19 @@ LESART:
     PR-15 haetten Inhaber vieler SAs mit echten Adressen ueber
     staendig neu ausgehandelte ESP-SAs je SA einen Eintrag erzeugt, der
     120 s nachlaeuft (Annahmen E-FW-17 d, g).
+  - PR-16, OUT-05 und OUT-06 (neu in v1.7, F-G029-01; DEC-FW-25): Die
+    Anfragen des Resolvers ueber das WAN (UDP Zielport 53, Quellport im
+    Resolverbereich 16384 bis 32767) und ihre Antworten werden nicht
+    verfolgt; IW-11 nimmt die Antworten an. Verfolgt hielte ein
+    Namensserver, den ein Kunde ueber seine Anfragen waehlt, jeden
+    Eintrag mit weiteren Paketen am Leben - er sieht die Quellports. OUT-06
+    verwirft Anfragen des Resolvers aus anderen Ports; sie waeren
+    verfolgt. Clients senden nie an Port 53 im Internet (NP-01, NP-02):
+    Ein Paket mit Quellport 53 an den Resolverbereich ist eine Antwort
+    an den Resolver oder unerwuenscht; in beiden Faellen entsteht kein
+    Eintrag. Der Bereich liegt unter den fluechtigen Ports des Kernels,
+    und kein anderer Dienst bindet dort an die WAN-Adresse (Annahme
+    E-FW-17 l; Listener-Abgleich, BASE-050_070 Abschnitt 4).
 
 ================================================================================
 3a) ike_in — IKE-NACHRICHTEN AM WAN (neu in v1.2; ANF-LT-19 a, b)
@@ -505,8 +528,8 @@ LESART:
 
   5.1 in_wan (nur neue bzw. nicht verfolgte Pakete; IW-02 bis IW-05
       gelten NUR fuer IPv4, BASE-050_040 W-1; die Reihenfolge ist IW-01
-      bis IW-09 - IW-10 (v1.3 bis v1.4) entfiel in v1.5, BF-0168; die
-      Kennung wird nicht neu vergeben)
+      bis IW-08, IW-11, IW-09 - IW-10 (v1.3 bis v1.4) entfiel in v1.5,
+      BF-0168, die Kennung wird nicht neu vergeben; IW-11 neu in v1.7)
 
   IW-01  ICMP/ICMPv6 Echo-Anfrage, je Quelle unter
          vpn_fw_wan_ping_rate_per_sec (m_wan_ping) UND
@@ -530,6 +553,9 @@ LESART:
   IW-08  UDP Zielport mgmt_port (Grenze ueberschritten;
          500 und 4500 nimmt seit v1.5 IW-02, wg_port seit
          v1.6 IW-06 ohne Grenze)                          -> drop [c_in_wan_rate]
+  IW-11  UDP Quellport 53, Zielport im Resolverbereich
+         16384-32767 (nicht verfolgt, PR-16; Antworten
+         an den Resolver; neu in v1.7, DEC-FW-25)         -> accept [c_in_dns_antwort]
   IW-09  alles andere                                     -> drop [c_in_wan_other]
 
   5.2 in_vpn (Quelle ist eine zugelassene Tunneladresse)
@@ -537,6 +563,10 @@ LESART:
   IV-01  Ziel NICHT in service_net                        -> reject* [c_in_vpn_nonsvc]
   IV-02  neue Flows je Quelle ueber
          vpn_fw_client_svc_new_rate_per_sec               -> drop [c_in_svc_rate]
+  IV-07  gleichzeitige Flows der Quelle zum SERVICE_NET
+         ueber vpn_fw_client_max_flows (ADMIN: x Faktor;
+         eigener Speicher m_cli_svc_flows; neu in v1.7,
+         F-G029-01)                                       -> drop [c_in_svc_flowcap]
   IV-03  -> jump svc_all
   IV-04  Quelle in restricted                             -> reject* [c_in_restricted]
   IV-05  Quelle in pool_admin UND in admin_panel_allowed  -> jump svc_admin
@@ -605,6 +635,13 @@ LESART:
     Anfragen nach Sitzungen begrenzt l2tp_neu) und IW-06 (WireGuard) -
     keine von ihnen nimmt verfolgte Flows an (F-G027-05).
     Rechnung gegen conntrack: BASE-050_040 Abschnitt 3.
+  - IV-02 und IV-07 (IV-07 neu in v1.7, F-G029-01): IV-02 begrenzt die
+    Rate neuer Flows zum SERVICE_NET, IV-07 ihre Zahl - mit demselben
+    Wert wie FL-01 Richtung WAN, in einem eigenen Speicher; beide stehen
+    vor IV-03. Ohne IV-07 hielte ein Client je Dienst so viele Eintraege
+    am Leben, wie sein Quellportraum hergibt: Jedes Paket erneuert
+    seinen Eintrag, bevor ein Filter es sieht, und IN-07 nimmt es an.
+    Ueber DNAT53 (NP-01) zaehlen Anfragen an fremde Adressen mit.
   - IV-01: Aus dem VPN sind lokal NUR Adressen des SERVICE_NET
     ansprechbar, nicht die WAN-Adresse des Servers. Die Gateway-Anker
     (SERVICE_GW_PPP, SERVICE_GW_WG) liegen im SERVICE_NET; sie weist
@@ -733,6 +770,9 @@ LESART:
   OUT-01  oifname WAN: Protokoll ESP; UDP Quellport 500,
           4500 oder 1701 (IPv4) oder wg_port; ICMP/ICMPv6
           Echo-Antwort (erweitert in v1.5, BF-0168)       -> notrack
+  OUT-05  oifname WAN, UDP Zielport 53, Quellport im
+          Resolverbereich 16384-32767 (Anfragen des
+          Resolvers; neu in v1.7, DEC-FW-25)              -> notrack
 
   output (Default accept: Server-eigener Verkehr ist nicht eingeschraenkt)
   OUT-02  oifname WAN, UDP Quellport 1701 OHNE
@@ -741,6 +781,9 @@ LESART:
   OUT-04  oifname lo, Ziel 127.0.0.1, TCP Zielport 2001,
           Absender nicht root (Benutzerkennung des
           sendenden Prozesses ungleich 0)                 -> drop [c_out_cli]
+  OUT-06  oifname WAN, UDP Zielport 53, Absender ist der
+          Resolver (Benutzer unbound), Quellport NICHT im
+          Resolverbereich (neu in v1.7, DEC-FW-25)        -> drop [c_out_dns_bereich]
 
   nat_post (NQ-03 steht vor NQ-01, NQ-04 vor NQ-02; neu in v1.6)
   NQ-03  oifname WAN, Quelle in rt_net_v4, UDP: Zielbereich
@@ -777,7 +820,12 @@ LESART:
     nicht bei einer Kollision: Ein Client, der selbst IKE, NAT-T oder
     WireGuard mit diesem Port spricht, erhaelt am WAN einen anderen
     Quellport; alle anderen Quellports bleiben, wenn frei (Annahme
-    E-FW-17 h). Die Teilbereiche leitet der Renderer aus den Ports ab.
+    E-FW-17 h). Die Teilbereiche leitet der Renderer aus den Ports ab
+    und prueft, dass sie 1 bis 65535 ohne die ausgenommenen Ports
+    lueckenlos decken (R-d; v1.7, F-G029-05 c). Ein leerer Teilbereich
+    (benachbarte Ports) entfaellt; ein Teilbereich aus einem Port nimmt
+    nur diesen - ist er belegt, findet NAT keinen freien und verwirft
+    das Paket (Annahme E-FW-17 h).
     UDP 1701 braucht das nicht (PR-15 verlangt IPsec-Kontext), ebenso
     wenig mgmt_port (verfolgt) und TCP. Eintraege, die einen dieser
     Ports am WAN schon tragen (nach einem Wechsel von wg_port), loescht
@@ -859,6 +907,17 @@ LESART:
      (Quellport 500): NQ-03 bildet den Quellport auf einen anderen ab;
      die Antwort kommt an diesem an, wird verfolgt und erreicht den
      Client (neu in v1.6, F-G028-01).
+  r) Ein Client oeffnet 200 neue Flows je Sekunde zu SVC_DNS - auch
+     ueber DNAT53 an fremde Adressen - und frischt jeden auf: IV-02
+     begrenzt die Rate, IV-07 die Zahl; darueber verwirft IV-07 neue
+     Flows dieses Clients, andere Clients sind nicht betroffen (neu in
+     v1.7, F-G029-01).
+  s) Ein Kunde laesst Namen seiner eigenen Zone aufloesen; sein
+     Namensserver sendet weitere Pakete an die Quellports des
+     Resolvers: Die Anfragen waren nicht verfolgt (OUT-05), die Pakete
+     sind es auch nicht (PR-16) - kein Eintrag entsteht oder lebt fort;
+     IW-11 nimmt sie an, der Resolver verwirft, was keine Antwort ist
+     (neu in v1.7, DEC-FW-25).
 
 ================================================================================
 CHANGELOG
