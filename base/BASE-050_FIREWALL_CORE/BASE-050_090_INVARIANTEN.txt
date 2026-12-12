@@ -55,7 +55,11 @@ ARCHITEKTUR UND SCHREIBWEG
          Groessen der Maps und Mengen, Grenzen fuer IKE-Nachrichten und
          neue L2TP-Sitzungen, 127.0.0.1:2001) und seit v1.3 die Liste
          nicht-oeffentlicher Ziele (DEC-FW-22), die Raten der Ausnahmen
-         in IN-02 und die Groessen der Zaehlerspeicher am WAN.
+         in IN-02 und die Groessen der Zaehlerspeicher am WAN; seit v1.4
+         die Gesamtdeckel von Echo (50 je Sekunde, Spitze 100) und
+         Notzugang (20 je Sekunde, Spitze 40), seit v1.5 die Grenze
+         erster IKE-Nachrichten je bekannter Quelle (1 je Sekunde,
+         Spitze 16) (DEC-FW-15; nachgetragen in v1.5, F-G027-05).
 
   FW-47  Die Firewall trifft keine Entscheidung ueber Connections und
          veraendert keine Set-Inhalte; einzige Ausnahme ist die
@@ -93,7 +97,11 @@ LADEN, ZUSTAENDE, VERLUSTSCHUTZ
          erkennbar; verlassen wird er nur durch boot, den root ausloest -
          vpn-fw-check hebt ihn nie auf (ergaenzt in v1.3); geht die
          Tabelle im Riegel verloren, wird wieder der Riegel geladen
-         (ergaenzt in v1.4).
+         (ergaenzt in v1.4). Kein Lader ersetzt einen Riegel, den er
+         nicht gelesen hat: activate, reload und recover Schritt 2
+         tragen die Ladeprobe, recover Schritt 1 legt die Tabelle nur an,
+         wenn sie fehlt; activate endet im Riegel ohne Aenderung
+         (ergaenzt in v1.5, F-G027-03).
          BEGRUENDUNG: "Kein Regelwerk" darf nie "offener Host" bedeuten,
          und der Betreiber muss den Fehler aus der Ferne beheben koennen
          (SZ-2, SZ-10). Der Changelog v2.1.14 nennt einen "Fallback" nur
@@ -107,7 +115,8 @@ LADEN, ZUSTAENDE, VERLUSTSCHUTZ
          Lock erkennt unseal und lehnt ab, ebenso einen Ladestand, der
          seit der Vorbedingung gewechselt hat (Ladeprobe, FW-56). Weicht
          der Inhalt der Kette seal vom Zustand ab, wird versiegelt
-         (ergaenzt in v1.4).
+         (ergaenzt in v1.4) - ohne Lock nur nach erneuter Pruefung des
+         Anlasses (ergaenzt in v1.5, F-G027-03 b).
 
   FW-10  Eine Aktivierung zur Laufzeit uebernimmt die Elemente aller
          dynamischen Sets und den Siegelzustand in derselben
@@ -143,10 +152,11 @@ WAN
   FW-13  Am WAN sind ausschliesslich erreichbar: UDP 500 und 4500 sowie
          ESP (nur IPv4), UDP 1701 mit IPsec-Kontext (nur IPv4), UDP
          wg_listen_port, UDP-Port des Notzugangs, Echo (begrenzt,
-         abschaltbar), ICMP "fragmentation needed" (begrenzt), ICMPv6
-         Neighbor Discovery und MLD, DHCPv4-Antworten an den Client des
-         Servers (begrenzt; seit v1.3). Alles andere wird verworfen
-         (IN-02, IW-01..IW-10).
+         abschaltbar), ICMP "fragmentation needed" und ICMPv6 "packet
+         too big" (begrenzt; ICMPv6 seit v1.5), ICMPv6 Neighbor
+         Discovery und MLD, DHCPv4-Antworten an den Client des Servers
+         (begrenzt; seit v1.3). Alles andere wird verworfen (IN-02,
+         IW-01..IW-09; IW-10 entfiel in v1.5).
 
   FW-14  UDP 1701 ohne IPsec-Kontext wird am WAN ausnahmslos verworfen
          (IW-05). Der Server sendet am WAN kein L2TP ohne IPsec-Schutz
@@ -156,16 +166,29 @@ WAN
          Fehlermeldung als Reaktion auf unerwuenschte Pakete; ausgehende
          Meldungen "port unreachable" werden unterdrueckt (OUT-03).
 
-  FW-16  Neue Flows zu den Endpunkten am WAN sind je Quelladresse
-         begrenzt und - fuer jede Regel, die am WAN neue verfolgte Flows
-         annimmt - zusaetzlich insgesamt. Ein voller Zaehlerspeicher
-         fuehrt zum Verwerfen. Bestehende Flows sind nicht betroffen.
-         Echo, bekannte und unbekannte IKE-Quellen, WireGuard und der
-         Notzugang haben je eigene Speicher und je einen eigenen
+  FW-16  Die Tunnel-Endpunkte am WAN - IKE samt ESP in UDP,
+         entschluesseltes L2TP, WireGuard - und Echo werden nicht
+         verfolgt; ihre Grenzen gelten je Nachricht, vor jeder
+         Verfolgung: IKE je Quelle und je Klasse (Budget), Initiationen
+         von WireGuard und Echo-Anfragen je Quelle und insgesamt.
+         Verfolgt werden vom WAN nur neue Flows des Notzugangs (je
+         Quelle und insgesamt begrenzt) und DHCP-Antworten (begrenzt).
+         Ein voller Zaehlerspeicher fuehrt zum Verwerfen. Echo, bekannte
+         und unbekannte IKE-Quellen, WireGuard und der Notzugang haben je
+         eigene Speicher und je ein eigenes Budget bzw. einen eigenen
          Gesamtdeckel; keine Klasse verbraucht Speicher oder Deckel einer
-         anderen (seit v1.3). Die Gesamtdeckel belegen zusammen hoechstens
-         40 % von vpn_fw_conntrack_max (Echo und Notzugang seit v1.4,
-         BASE-050_040 Abschnitt 3, BASE-050_070 R-e).
+         anderen (seit v1.3). Daten der Tunnel sind nicht begrenzt (neu
+         gefasst in v1.5, BF-0168; DEC-FW-24; bis v1.4 Grenzen fuer neue
+         Flows und hoechstens 40 % von vpn_fw_conntrack_max).
+         BEGRUENDUNG: B063 9.1 verlangt, neue Verbindungen zu begrenzen,
+         bevor es teuer wird. Eine Grenze fuer neue Flows begrenzt aber
+         nicht die Zahl der Eintraege, sobald der Server antwortet: Wer
+         ihn zum Antworten bringt, haelt Fluesse mit Paketen am Leben,
+         die keine Grenze zaehlt, bis conntrack voll ist und neue Flows
+         aller Kunden scheitern (BASE-050_040 Abschnitt 3). Ohne
+         Verfolgung gilt die Grenze je Nachricht - strenger als je Fluss
+         - und die Belegung vom WAN haengt nicht mehr davon ab, ob der
+         Server antwortet.
 
   FW-51  An der WAN-Adresse und an allen Adressen (0.0.0.0, ::) lauschen
          nur die erlaubten Endpunkte (IKE, L2TP, wg_listen_port,
@@ -323,7 +346,8 @@ NAT, LECK-SCHUTZ, CONNTRACK
 
   FW-38  Ungueltige Pakete werden verworfen (IN-03, FD-01). TCP wird nur
          ab Verbindungsaufbau verfolgt. Es werden keine conntrack-Helfer
-         geladen; ESP wird nicht verfolgt.
+         geladen; ESP wird nicht verfolgt, seit v1.5 auch die
+         Tunnel-Endpunkte und Echo am WAN nicht (FW-16).
          BEGRUENDUNG: Ein deterministischer Hard-Cut verlangt, dass eine
          TCP-Verbindung nach geloeschtem Zustand nicht von selbst wieder
          auflebt; ungueltige Pakete umgingen zudem NAT. Ohne Helfer und
@@ -413,23 +437,29 @@ PORTABBILDUNG UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN (neu in v1.2)
   FW-53  Am WAN sind IKE-Nachrichten je Quelle begrenzt; ein voller
          Zaehlerspeicher fuehrt zum Verwerfen. Alle IKE-Nachrichten von
          Quellen ausserhalb von ipsec_bekannt teilen ein gemeinsames
-         Budget, alle von Quellen in ipsec_bekannt ein eigenes (seit
-         v1.4); die Klassen teilen weder Budget noch Speicher noch
-         Gesamtdeckel, und beide Budgets zusammen bleiben unter den
+         Budget, die ERSTEN Nachrichten (Responder-SPI 0) von Quellen in
+         ipsec_bekannt ein eigenes (seit v1.4; nur erste Nachrichten
+         seit v1.5) - die Nachrichten bestehender IKE-SAs bekannter
+         Quellen zaehlen nur je Quelle; die Klassen teilen weder Budget
+         noch Speicher, und beide Budgets zusammen bleiben unter den
          halboffenen IKE-SAs von strongSwan. ipsec_bekannt enthaelt nur
          Quellen, von denen L2TP ueber eine SA mit gebundenem Platz lief
          (Zuordnung zu Markierung und Adresse; seit v1.4). Anfragen nach
          neuen L2TP-Sitzungen sind je Tunnel und je Quelle begrenzt; ein
-         voller Speicher verwirft sie. ESP, NAT-Keepalives und bestehende
-         Sitzungen sind nicht betroffen (IK-01 bis IK-05, IW-10, LI-01,
-         LN-01 bis LN-03; neu gefasst in v1.3 und v1.4).
+         voller Speicher verwirft sie. ESP, NAT-Keepalives und die
+         Nachrichten bestehender IKE-SAs gegenueber dem Budget sind nicht
+         betroffen; bestehende Sitzungen nur beim Neuaufbau ihrer IKE-SA
+         (IK-01 bis IK-05, LI-01, LN-01 bis LN-03; neu gefasst in v1.3,
+         v1.4 und v1.5).
          BEGRUENDUNG: Der PSK ist oeffentlich (BM-0039); jeder kann IKE
          sprechen. Der Betreiber verlangte, das Restrisiko fuer neue
          L2TP-Verbindungen zu minimieren (BM-0041); diese Grenzen sind
          der Teil, den der Server selbst leisten kann - bekannte Kunden
          verbinden auch waehrend einer Flut gefaelschter Quellen, und wer
-         mit eigener SA bekannt wird, konkurriert nur im Budget der
-         bekannten (BASE-030_060 Abschnitt 5c; Rest getragen, BM-0042).
+         mit eigener SA bekannt wird, konkurriert nur im Budget erster
+         Nachrichten der bekannten (BASE-030_060 Abschnitt 5c; Rest
+         getragen, BM-0042; die Folge fuer bestehende Sitzungen beim
+         Neuaufbau ihrer IKE-SA ist vorgelegt, OP-FW-01).
 
   FW-54  TCP-Verbindungen zur Verwaltungsschnittstelle von accel-ppp
          (127.0.0.1:2001) werden nur von Prozessen des Benutzers root
@@ -458,7 +488,8 @@ PORTABBILDUNG UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN (neu in v1.2)
          vpn-policy-apply und unseal enthaelt die Probe auf den
          Ladestand, den der Schreiber gelesen hat; nach einem Laden -
          auch ohne Lock - scheitert sie ganz (BASE-050_030 SV-7;
-         DEC-FW-23; neu in v1.4).
+         DEC-FW-23; neu in v1.4). Ebenso die Ladetransaktionen von
+         activate, reload und recover Schritt 2 (seit v1.5, F-G027-03).
          BEGRUENDUNG: recover laedt bei fehlender Tabelle ohne den Lock,
          damit der Host nicht ohne Filter bleibt; ohne die Probe loeste
          ein Schreiber mit altem Stand das Siegel einer leeren Tabelle

@@ -13,7 +13,7 @@ ZWECK:
 1) WAN-EXPOSITION (vollstaendige Liste)
 ================================================================================
 
-  ERREICHBAR AM WAN (Regeln IW-01..IW-07, IW-10, IN-02)
+  ERREICHBAR AM WAN (Regeln IW-01..IW-07, IN-02; IW-10 entfiel in v1.5)
 
     ZWECK                 PROTOKOLL / PORT            FAMILIE   EMPFAENGER
     --------------------- --------------------------- --------- --------------
@@ -29,6 +29,9 @@ ZWECK:
     Echo (abschaltbar)    ICMP / ICMPv6 Echo          IPv4+IPv6 Kernel
     Pfad-MTU-Meldung      ICMP "fragmentation needed" IPv4      Kernel (XFRM)
                           (begrenzt, IN-02)
+    Pfad-MTU-Meldung      ICMPv6 "packet too big"     IPv6      Kernel
+                          (begrenzt, IN-02; neu in
+                          v1.5)
     Neighbor Discovery,   ICMPv6 133-136, MLD         IPv6      Kernel
     MLD (link-lokal)
     DHCPv4-Antworten      UDP 67 -> 68 (begrenzt,     IPv4      DHCP-Client
@@ -96,67 +99,116 @@ ZWECK:
     vpn_fw_wan_new_global_burst            INT 100..200000   4000
     vpn_fw_wan_ping_rate_per_sec           INT 0..100        5
 
-  WIRKUNG
-  - "Neu" ist das erste Paket eines Flows (Quelladresse, Quellport,
-    Zielport). Pakete bestehender Flows durchlaufen die Grenze nicht
-    (IN-07); laufende Tunnel sind von einer Ueberlast nicht betroffen.
-  - KLASSEN (neu gefasst in v1.3, F-G025-01): bekannte IKE-Quellen
-    (IW-10), unbekannte IKE-Quellen (IW-02), WireGuard (IW-06) und der
-    Notzugang (IW-07). Jede Klasse hat ihren eigenen Speicher je Quelle
-    (m_wan_bek_v4, m_wan_ike_v4, m_wan_wg_v4/_v6, m_wan_mgmt_v4/_v6;
-    Ablauf 60 s ohne Paket; je 65.536 Schluessel, m_wan_bek_v4 131.072).
+  WIRKUNG (neu gefasst in v1.5, BF-0168; DEC-FW-24)
+  - VERFOLGUNG: IKE (UDP 500, 4500) samt ESP in UDP und NAT-Keepalives,
+    entschluesseltes L2TP, WireGuard und Echo werden am WAN nicht
+    verfolgt (PR-12 bis PR-15, OUT-01). Ihre Grenzen gelten je
+    Nachricht: IKE in ike_in (Abschnitt 3a), Anfragen nach L2TP-
+    Sitzungen in l2tp_neu, Echo-Anfragen in IW-01, Initiationen von
+    WireGuard in IW-06 (a). Daten von WireGuard, ESP, ESP in UDP und
+    L2TP sind nicht begrenzt; laufende Tunnel sind von einer Ueberlast
+    nicht betroffen. Verfolgt werden vom WAN nur neue Flows des
+    Notzugangs (IW-07) und DHCP-Antworten (IN-02 c); fuer sie ist "neu"
+    das erste Paket eines Flows, und Pakete bestehender Flows
+    durchlaufen die Grenze nicht (IN-07).
+  - KLASSEN (neu gefasst in v1.3, F-G025-01, und v1.5): Echo (IW-01),
+    bekannte und unbekannte IKE-Quellen (ike_in), WireGuard (IW-06 a)
+    und der Notzugang (IW-07). Jede Klasse hat ihren eigenen Speicher je
+    Quelle (m_wan_ping_v4/_v6, m_ike_bek_erst_v4 und m_ike_bek_v4,
+    m_ike_v4, m_wan_wg_v4/_v6, m_wan_mgmt_v4/_v6; Ablauf 60 s ohne
+    Paket; Groessen fuer IKE Abschnitt 3a, sonst je 65.536 Schluessel).
     Eine Flut an einem Port verbraucht so nur Speicher und Deckel ihrer
     Klasse.
-  - Je Quelladresse: IW-10, IW-02, IW-06, IW-07 lassen neue Flows nur
-    durch, solange die Quelle unter ihrer Grenze liegt (die Settings
-    vpn_fw_wan_new_*, fuer jede Klasse dieselben Werte). Ist der
-    Zaehlerspeicher voll, wird verworfen (DEC-FW-15). m_wan_bek_v4 haelt
-    nur Quellen aus ipsec_bekannt und kann nicht ueberlaufen.
-  - Gesamtdeckel (neu gefasst in v1.4, F-G026-02): JEDE Regel, die am
-    WAN neue verfolgte Flows annimmt, hat einen. IW-10, IW-02 und IW-06
-    je einen mit den Werten von vpn_fw_wan_new_global_*; IW-01 (Echo)
-    50 je Sekunde, Spitze 100, und IW-07 (Notzugang) 20 je Sekunde,
-    Spitze 40, beide fest; IN-02 (c) ist auf 10 je Sekunde begrenzt.
-    Zweck ist die Begrenzung der conntrack-Belegung bei gefaelschten
-    Quelladressen. Ein unbeantworteter Eintrag lebt 30 s, also belegt
-    jede Regel hoechstens Rate x 30 s + Spitze:
-      IW-10, IW-02, IW-06   3 x (2.000 x 30 + 4.000) = 192.000
-      IW-01                 50 x 30 + 100            =   1.600
-      IW-07                 20 x 30 + 40             =     640
-      IN-02 (c)             10 x 30 + 5              =     305
-      zusammen beim Vorschlag                          194.545
-    Das sind 37 % von vpn_fw_conntrack_max (524.288); mindestens 60 %
-    bleiben fuer die Flows der Clients (300.000 bei 60 Flows je Client,
-    BASE-050_060 Abschnitt 5). REGEL: Die Summe mit den gerenderten
-    Werten - 3 x (Rate x 30 + Spitze) der Settings plus 2.545 fuer die
-    festen Anteile - ist hoechstens 40 % von vpn_fw_conntrack_max; sonst
-    entsteht kein Kandidat (BASE-050_070 R-e; Regelgruppe im Katalog:
-    ANF-FW-16). v1.2 und v1.3 rechneten ohne Spitzen und ohne Echo und
-    Notzugang, die dort nur eine Grenze je Quelle hatten.
-  - ESP wird nicht verfolgt (PR-09) und nicht ratenbegrenzt; Pakete mit
-    unbekannter SPI verwirft der Kernel.
+  - Je Quelladresse: IW-06 (a) laesst Initiationen und IW-07 neue Flows
+    nur durch, solange die Quelle unter ihrer Grenze liegt (Settings
+    vpn_fw_wan_new_rate_per_sec und _burst, fuer beide dieselben Werte;
+    fuer IKE gelten die Grenzen von ike_in, fuer Echo
+    vpn_fw_wan_ping_rate_per_sec). Ist ein Zaehlerspeicher voll, wird
+    verworfen (DEC-FW-15; Annahme E-FW-17 a).
+  - Gesamtdeckel (neu gefasst in v1.4, F-G026-02, und v1.5): IW-06 (a)
+    nach vpn_fw_wan_new_global_*; IW-01 (Echo) 50 je Sekunde, Spitze
+    100, und IW-07 (Notzugang) 20 je Sekunde, Spitze 40, beide fest
+    (DEC-FW-15, FW-46); fuer IKE die Budgets von ike_in; IN-02 (c) ist
+    auf 10 je Sekunde begrenzt. Ohne Gesamtdeckel sind IW-03 (ESP),
+    IW-04 (L2TP) und IW-06 (b) (Daten von WireGuard); keine von ihnen
+    nimmt verfolgte Flows an (F-G027-05).
+  - CONNTRACK (neu gefasst in v1.5, BF-0168): v1.4 rechnete je Regel
+    "Rate x 30 s + Spitze" (194.545 Eintraege, hoechstens 40 % von
+    vpn_fw_conntrack_max; R-e, ANF-FW-16). Das war keine Obergrenze:
+    Hat der Server auf einen Fluss einmal geantwortet, ist er
+    "established"; weitere Pakete erneuern seinen Eintrag, bevor ein
+    Filter sie sieht, und laufen ueber IN-07 an jeder Grenze vorbei. Die
+    Grenze fuer neue Flows begrenzt dann nur, wie schnell Eintraege
+    hinzukommen, nicht wie viele bestehen. Wer den Server zum Antworten
+    bringt, hielt so beliebig viele Fluesse am Leben: IKE an UDP 4500
+    mit anschliessenden Paketen ohne Marker (ohne Zugangsdaten, mit
+    gefaelschten Quellen; 200 neue je Sekunde fuellen die rund 224.000
+    Eintraege neben 300.000 der Clients in etwa 19 Minuten), Echo
+    (etwa 75 Minuten), WireGuard mit dem Schluessel eines Kunden
+    (Minuten bis Stunden), Inhaber vieler SAs mit echten Adressen ueber
+    staendig neue ESP-SAs (L2TP). Dann scheiterten neue Flows aller
+    Kunden. Die Rechnung mit 30 s je Eintrag uebersah zudem, dass
+    beantwortete Fluesse nach zwei Sekunden 120 s leben (F-G027-02;
+    Annahme E-FW-17 g). Seit v1.5 sind diese Endpunkte nicht verfolgt.
+    Verfolgt bleiben vom WAN:
+      IW-07 (Notzugang)   20 x 30 + 40 = 640 ohne Antwort; antworten
+                          kann rtmgmt0 nur dem, der seinen Schluessel
+                          kennt - dem Betreiber
+      IN-02 (c) (DHCP)    10 x 30 + 5 = 305; der Server antwortet nicht
+      zusammen            945 Eintraege (unter 0,2 % von 524.288)
+    Diese Belegung haengt nicht von Settings ab; die Regel "hoechstens
+    40 %" (R-e, ANF-FW-16; v1.4) entfaellt. Die Flows der Clients
+    (300.000 bei 60 Flows je Client, BASE-050_060 Abschnitt 5) begrenzt
+    FL-01 je Tunneladresse.
+  - ESP und ESP in UDP werden nicht verfolgt (PR-09, PR-12) und nicht
+    ratenbegrenzt; Pakete mit unbekannter SPI verwirft der Kernel.
 
-  GRENZEN (ehrlich benannt)
+  GRENZEN (ehrlich benannt; neu gefasst in v1.5, F-G027-01)
   - Bei einer Flut mit gefaelschten Quellen konkurrieren echte neue
     Verbindungsversuche DERSELBEN Klasse mit der Flut um Speicher und
-    Deckel. Bestehende Tunnel laufen weiter; NEUE Verbindungen dieser
-    Klasse koennen in dieser Zeit scheitern. Fuer L2TP/IPsec gilt seit
-    v1.3 gegen JEDE Flutform an UDP 500 und 4500 (v1.2: nur gegen Fluten
-    erster Main-Mode-Nachrichten, F-G025-01): Kunden, die sich in den
-    letzten 7 Tagen von derselben Adresse verbunden haben, verbinden
+    Budget bzw. Deckel. Laufende Tunnel laufen weiter; NEUE Verbindungen
+    dieser Klasse koennen in dieser Zeit scheitern. Fuer L2TP/IPsec gilt
+    seit v1.3 gegen JEDE Flutform an UDP 500 und 4500 (v1.2: nur gegen
+    Fluten erster Main-Mode-Nachrichten, F-G025-01): Kunden, die sich in
+    den letzten 7 Tagen von derselben Adresse verbunden haben, verbinden
     weiter - sie teilen mit unbekannten Quellen weder Budget noch
-    Speicher noch Deckel (Abschnitt 3a). Waehrend der Flut scheitern nur
-    Kunden mit neuer oder geaenderter Adresse; eine Flut auf den
-    WireGuard-Port trifft nur WireGuard. Wer die Adressen vieler
-    bekannter Kunden faelscht, belegt deren Klasse. Bekannt wird auch,
-    wer mit dem oeffentlichen PSK von echten Adressen aus SAs aufbaut
-    und L2TP spricht; solche Quellen konkurrieren mit den Kunden im
-    Budget der bekannten Quellen (seit v1.4 begrenzt, F-G026-01) - die
-    unbekannten trifft das nicht. Eine Flut, die die Leitung selbst
-    fuellt, wehrt nur der Anbieter ab. Das verbleibende Restrisiko - auch
-    "viele echte Adressen verzoegern neue Anmeldungen" - traegt der
+    Speicher (Abschnitt 3a). Waehrend der Flut scheitern nur Kunden mit
+    neuer oder geaenderter Adresse; eine Flut auf den WireGuard-Port
+    trifft nur WireGuard. Wer die Adressen vieler bekannter Kunden
+    faelscht, belegt deren Klasse.
+  - NACH boot UND recover ist ipsec_bekannt leer (BASE-050_030 Abschnitt
+    4a): Bis zu ihrer ersten L2TP-Nachricht gelten alle Kunden als
+    unbekannt. Ohne Flut bauen 1.000 Kunden im Budget der unbekannten
+    Quellen in etwa 23 s neu auf (5.000 Nachrichten; Spitze 400, dann
+    200 je Sekunde); waehrend einer Flut gefaelschter Quellen gelingt
+    das kaum, bis die Flut endet. Nach einem Neustart von strongSwan oder
+    accel-ppp und nach activate bleibt die Menge erhalten.
+  - ECHTE ADRESSEN MIT EIGENER SA: Bekannt wird auch, wer mit dem
+    oeffentlichen PSK von einer echten Adresse aus eine SA aufbaut und
+    L2TP spricht. Solche Quellen teilen mit den Kunden das Budget ERSTER
+    Nachrichten der bekannten Quellen (250 je Sekunde, Spitze 1.000; je
+    Quelle 1 je Sekunde, Spitze 16): Rund 250 echte Adressen fuellen es,
+    und dann verzoegern sich NEUE IKE-SAs bekannter Kunden. Die
+    Nachrichten bestehender IKE-SAs - Erneuerung der ESP-SA (Quick
+    Mode), Lebenspruefung, Loeschen - zaehlen nicht zu diesem Budget,
+    nur zu ihrer Grenze je Quelle (v1.4 zaehlte sie mit: 25 Adressen
+    trafen dann auch bestehende Sitzungen). Es bleibt: Baut ein Client
+    die IKE-SA einer laufenden Sitzung neu auf - der Server erneuert nie
+    (BASE-030_020 Abschnitt 3), der Client nach eigener Lebensdauer -,
+    ist das eine erste Nachricht; scheitert der Neuaufbau waehrend einer
+    solchen Flut, endet die Sitzung spaetestens mit ihrer ESP-SA, und
+    der Kunde verbindet nach der Flut neu. Rund 100 solcher Adressen
+    fuellen zudem in zwei Minuten die Speicher der Anfragen nach neuen
+    Sitzungen (BASE-050_020 Abschnitt 3b). Gegenmittel ist die Sperre der
+    Adressen ueber banned (PR-08 steht vor PR-10; MOD-005, ANF-FW-07).
+    Die unbekannten Quellen trifft das nicht.
+  - Eine Flut, die die Leitung selbst fuellt, wehrt nur der Anbieter ab.
+    Das verbleibende Restrisiko fuer neue L2TP-Verbindungen traegt der
     Betreiber (BM-0042; BASE-030_060 Abschnitt 5c; die Beschreibung dort
-    gleicht BASE-030 an, ANF-FW-14 a).
+    gleicht BASE-030 an, ANF-FW-14 a). Die Folge fuer laufende
+    Sitzungen beim Neuaufbau ihrer IKE-SA und der Neuaufbau nach boot
+    und recover waehrend einer Flut sind ihm vorgelegt (OP-FW-01,
+    BASE-050_INDEX Abschnitt 9; neu in v1.5).
   - Eine Flut an mgmt_port mit gefaelschten Quellen belegt Speicher und
     Deckel des Notzugangs; ein Handshake des Betreibers kann dann
     scheitern, und es bleibt die Konsole des Hosters (Abschnitt 6.7).
@@ -176,26 +228,30 @@ ZWECK:
     DEC-FW-21)
 ================================================================================
 
-  Warum zusaetzlich zu Abschnitt 3: IW-02 begrenzt neue FLOWS. Viele
-  IKE-SAs teilen aber einen Flow, und der PSK ist oeffentlich (BM-0039):
+  Warum eigene Grenzen fuer IKE: Bis v1.4 begrenzte IW-02 neue FLOWS;
+  viele IKE-SAs teilen aber einen Flow. Seit v1.5 wird IKE nicht
+  verfolgt, und ike_in begrenzt jede Nachricht (Abschnitt 3). Der PSK
+  ist oeffentlich (BM-0039):
   Jeder kann IKE und eine IPsec-SA aufbauen; ins Netz kommt nur, wer sich
   danach in PPP anmeldet (BASE-030_060 Abschnitt 5c).
 
-  MITTEL (Regeln BASE-050_020 Abschnitte 3a, 3b, 5.1; feste Werte;
-  neu gefasst in v1.3, F-G025-01)
+  MITTEL (Regeln BASE-050_020 Abschnitte 3a, 3b; feste Werte; neu
+  gefasst in v1.3, F-G025-01, und v1.5, F-G027-01)
     GRENZE                          WERT                 REGEL
     ------------------------------- -------------------- ------------
-    IKE-Nachrichten je bekannter    10/s, Spitze 50      IK-01, IK-02
-    Quelle (UDP 500; UDP 4500 mit
-    Non-ESP-Marker)
-    alle IKE-Nachrichten            gemeinsam 250/s,     IK-01, IK-02
-    bekannter Quellen (neu in v1.4) Spitze 1.000
+    erste IKE-Nachrichten           1/s, Spitze 16       IK-01 a,
+    (Responder-SPI 0) je bekannter                       IK-02
+    Quelle (neu in v1.5)
+    erste IKE-Nachrichten aller     gemeinsam 250/s,     IK-01 a,
+    bekannten Quellen (v1.4: alle   Spitze 1.000         IK-02
+    Nachrichten)
+    uebrige IKE-Nachrichten je      10/s, Spitze 50      IK-01 b,
+    bekannter Quelle (UDP 500; UDP                       IK-02
+    4500 mit Non-ESP-Marker)
     alle IKE-Nachrichten            gemeinsam 200/s,     IK-03
     unbekannter Quellen             Spitze 400
     IKE-Nachrichten je unbekannter  10/s, Spitze 50      IK-04, IK-05
     Quelle
-    neue Flows bekannter Quellen    Grenze je Quelle und IW-10
-    an UDP 500/4500                 eigener Gesamtdeckel
     Anfragen nach neuen L2TP-       3 je Minute          LN-02, LN-03
     Sitzungen je Tunnel (Quelle
     und Slot-Port)
@@ -205,8 +261,9 @@ ZWECK:
   SPEICHER
     ipsec_bekannt    IPv4, hoechstens 65.536, Ablauf 7 Tage (LI-01, nach
                      der Zuordnung zum Platz; seit v1.4)
-    m_ike_bek_v4     131.072 Quellen, Ablauf 60 s ohne Paket; haelt nur
-                     Quellen aus ipsec_bekannt, kann nicht ueberlaufen
+    m_ike_bek_erst_v4,  je 131.072 Quellen, Ablauf 60 s ohne Paket;
+    m_ike_bek_v4     halten nur Quellen aus ipsec_bekannt, koennen nicht
+                     ueberlaufen (m_ike_bek_erst_v4 neu in v1.5)
     m_ike_v4         65.536 Quellen, Ablauf 60 s ohne Paket; erhaelt
                      Schluessel nur im Takt des Budgets (hoechstens 12.400)
     m_icrq_tun_v4,   je 65.536 Schluessel, Ablauf 120 s ohne Paket; voll
@@ -216,17 +273,21 @@ ZWECK:
     (FW_SPEICHER_FUELLSTAND).
 
   NICHT BETROFFEN: ESP, auch in UDP 4500; NAT-Keepalives; Datenpakete
-  und andere Steuernachrichten von L2TP; bestehende Sitzungen.
+  und andere Steuernachrichten von L2TP; die Nachrichten bestehender
+  IKE-SAs gegenueber dem Budget (seit v1.5). Bestehende Sitzungen nur
+  beim Neuaufbau ihrer IKE-SA (Abschnitt 3, GRENZEN).
 
   BEMESSUNG (BASE-030_060 Abschnitt 5c): Ein Aufbau braucht fuenf
-  Nachrichten des Clients, 16 Clients hinter einer Adresse nach einem
-  Neustart also 80 (Spitze 50 plus 10/s). XP und Vista fragen je Tunnel
+  Nachrichten des Clients, davon eine erste; 16 Clients hinter einer
+  Adresse nach einem Neustart also 16 erste (Spitze 16) und 64 weitere
+  (Spitze 50 plus 10/s). XP und Vista fragen je Tunnel
   eine Sitzung an. Eine Flut gefaelschter Quellen belegt hoechstens das
   Budget der unbekannten Quellen und damit etwa 3.400 der 8.192
   halboffenen IKE-SAs von strongSwan (LT-54); die bekannten Quellen
-  belegen hoechstens 4.750, beide zusammen 8.150 (BASE-050_020
-  Abschnitt 3a; neu in v1.4, F-G026-01). BELEGSTAND: Die Werte sind
-  nach dem Protokoll bemessen; das Laden der Regeln und die Zuordnung
+  belegen mit ihren ersten Nachrichten hoechstens 4.750, beide zusammen
+  8.150 (BASE-050_020 Abschnitt 3a; neu in v1.4, F-G026-01).
+  BELEGSTAND: Die Werte sind nach dem Protokoll bemessen; das Laden der
+  Regeln und die Zuordnung
   erzeugter Pakete hat BASE-030 im Labor geprueft, gemessen werden die
   Werte erst mit T-LT-70, -85, -86 und T-FW-74 bis -76 (berichtigt in
   v1.3, F-G025-13).

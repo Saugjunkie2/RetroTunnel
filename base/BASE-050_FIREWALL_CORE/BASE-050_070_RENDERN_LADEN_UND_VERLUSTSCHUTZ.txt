@@ -100,7 +100,9 @@ ZWECK:
        Notfall-Riegel und meldet es (BASE-005_030 Abschnitt 6; neu in
        v1.2, ANF-PF-11 c). Das geladene Regelwerk bleibt.
     b) vpn_pool_config: Pool-Bereiche aller Rollen, IPv4 und IPv6
-    c) Settings: vpn_fw_* (dieses Modul), wg_listen_port, wg_tunnel_mtu
+    c) Settings: vpn_fw_* (dieses Modul), wg_listen_port, wg_tunnel_mtu,
+       seit v1.5 wg_obf_s1 und wg_obf_h1 (Erkennung der Initiation von
+       WireGuard, IW-06 a; BF-0168)
     d) Notzugangs-Datei /etc/wireguard/rtmgmt0.conf (nur ListenPort und
        Address)
     Zugang zur Datenbank fuer b) und c): Konto system (BASE-005_060 D-5),
@@ -117,18 +119,26 @@ ZWECK:
       pruef.conf      was vpn-fw-check ohne Datenbank braucht:
                       Pruefintervall, vpn_fw_seal_alert_seconds, die
                       erlaubten Ports am WAN (500, 4500, 1701,
-                      wg_listen_port, mgmt_port) und wg_tunnel_mtu
-                      (seit v1.4, F-G026-07)
+                      wg_listen_port, mgmt_port), wg_tunnel_mtu
+                      (seit v1.4, F-G026-07), wg_obf_s1 und
+                      wg_obf_h1 (seit v1.5)
       takt.conf       Drop-In der Timer-Unit (OnUnitActiveSec =
                       vpn_fw_check_interval_seconds)
       sysctl.conf     Kernelparameter (Abschnitt 6)
     Der Renderer schreibt den Ordner unter einem vorlaeufigen Namen,
-    benennt ihn fertig um und ersetzt dann den Verweis candidate. Die
-    Rollen candidate, active und lkg sind symbolische Verweise unter
+    benennt ihn fertig um und ersetzt dann den Verweis candidate. Gibt
+    es den Ordner dieser Generation schon (gleiche Eingaben, T-FW-02),
+    schreibt er nichts und setzt nur den Verweis (neu in v1.5,
+    F-G027-06 b: das Umbenennen auf einen vorhandenen Ordner scheitert).
+    Die Rollen candidate, active und lkg sind symbolische Verweise unter
     /etc/retrotunnel/firewall/ auf je einen Buendel-Ordner; jeder wird
     atomar ersetzt (neuer Verweis, Umbenennen). Ein Buendel ist so immer
     ganz; vier einzelne Umbenennungen waeren es nicht (v1.3). Ordner,
-    auf die kein Verweis zeigt, entfernt vpn-fw-load nach activate.
+    auf die kein Verweis zeigt, entfernt vpn-fw-load nach activate -
+    nicht aber Ordner unter einem vorlaeufigen Namen und Ordner, die
+    juenger als 60 s sind: Ein gleichzeitiger Renderer (er nimmt keinen
+    Lock) kann sie gerade schreiben oder umbenennen (neu in v1.5,
+    F-G027-06 c).
     /etc/retrotunnel/firewall/lockdown.nft    Notfall-Riegel; haengt nur
                                               von a) und d) ab und wird
                                               OHNE Datenbank erzeugt
@@ -157,30 +167,40 @@ ZWECK:
          - PR-06 und PR-07 sind vorhanden
          - NP-01 und NP-02 sind vorhanden
          - post_guard hat eine hoehere Prioritaet als nat_post
-         - am WAN gibt es keine weiteren accept-Regeln als IW-01..IW-07,
-           IW-10 und IN-02
+         - am WAN gibt es keine weiteren accept-Regeln als IW-01..IW-07
+           und IN-02 (IW-10 entfiel in v1.5)
+         - PR-12 bis PR-15 und OUT-01 sind vorhanden; PR-12 folgt auf
+           PR-10, PR-15 auf PR-11; IW-02, IW-04, IW-06 nennen nur die
+           Ports, die PR-12, PR-15, PR-14 von der Verfolgung ausnehmen
+           (neu in v1.5, BF-0168)
          - PR-10 und PR-11 sind vorhanden; LI-01 und LI-02 ordnen nach
-           Markierung UND Quelle zu (v1.4); LI-03 folgt unmittelbar auf
+           Markierung UND Quelle zu (v1.4); in LI-01 steht die Zuordnung
+           vor der Aufnahme in ipsec_bekannt (v1.5, F-G027-07 h); LI-03
+           folgt unmittelbar auf
            LI-02, OA-02 unmittelbar auf OA-01; out_route ist vom Typ
            route mit Prioritaet mangle; OUT-04 ist vorhanden; keine
            Regel ausser OA-01 setzt eine Markierung (neu in v1.2,
            berichtigt in v1.3)
-         - IK-01 und IK-02 stehen vor IK-03; IW-10 steht vor IW-02; kein
-           Zaehlerspeicher und kein Gesamtdeckel ist zwei Klassen der
-           WAN-Regeln gemeinsam (v1.3); IK-01 traegt das Budget der
-           bekannten Quellen; jede Regel, die am WAN neue verfolgte Flows
-           annimmt (IW-01, IW-02, IW-06, IW-07, IW-10), hat einen
-           Gesamtdeckel (v1.4)
+         - IK-01 und IK-02 stehen vor IK-03; kein Zaehlerspeicher und
+           kein Gesamtdeckel ist zwei Klassen der WAN-Regeln gemeinsam
+           (v1.3); IK-01 (a) traegt die Grenze je Quelle und das Budget
+           erster Nachrichten der bekannten Quellen, IK-01 (b) gilt nur
+           fuer Nachrichten mit Responder-SPI ungleich 0 (v1.5); IW-01,
+           IW-06 (a) und IW-07 haben je einen Gesamtdeckel (v1.4, v1.5)
          - der Kommentar der Tabelle traegt "VOLL" (Riegel: "RIEGEL")
          - jede Regel mit Urteil traegt ihren Zaehler; ohne Zaehler sind
-           allein PR-01, PR-09, IN-01, IN-07, FD-13, OUT-01, LN-01 und
-           die Spruenge in Unterketten (FW-43; LN-01 genannt seit v1.4)
+           allein PR-01, PR-09, PR-12 bis PR-15, IN-01, IN-07, FD-13,
+           OUT-01, LN-01 und die Spruenge in Unterketten (FW-43; LN-01
+           genannt seit v1.4, PR-12 bis PR-15 seit v1.5)
     R-e  Plausibilitaet der Eingaben: Pools ueberschneiden sich nicht,
          liegen im RetroTunnel-Adressraum und nicht im SERVICE_NET oder
          mgmt_net; Ports der WAN-Endpunkte sind paarweise verschieden;
-         die Gesamtdeckel am WAN belegen hoechstens 40 % von
-         vpn_fw_conntrack_max (Rechnung BASE-050_040 Abschnitt 3; neu in
-         v1.4, F-G026-02; als Regelgruppe des Katalogs: ANF-FW-16).
+         wg_obf_s1 und wg_obf_h1 liegen in ihren Bereichen (v1.5). Die
+         Pruefung "Gesamtdeckel hoechstens 40 % von
+         vpn_fw_conntrack_max" (v1.4) entfiel in v1.5: Die Endpunkte am
+         WAN werden nicht verfolgt, ihre Belegung haengt nicht mehr von
+         Settings ab (BASE-050_040 Abschnitt 3; BF-0168; ANF-FW-16
+         zurueckgenommen).
     Scheitert eine Pflicht, entsteht KEIN Kandidat.
 
   AUSLOESER (neu gefasst in v1.2): Das Rendern loest der Betreiber aus -
@@ -241,10 +261,18 @@ ZWECK:
                                               recover, lockdown; beim
                                               Riegel dessen Abbild), ohne
                                               den Inhalt der Kette seal
-                                              (Abschnitt 4; v1.3)
+                                              (Abschnitt 4; v1.3; Form
+                                              unten)
     Jede Datei und jeder Verweis wird atomar ersetzt (temporaere Datei
     bzw. neuer Verweis im selben Ordner, Umbenennen); keine Datei wird
     von zwei Programmen geschrieben (F-G025-08).
+    FORM DES SOLL-ABBILDS (neu in v1.5, F-G027-07 g): SHA-256 ueber die
+    Ausgabe von "nft -s -n list table" je Tabelle des Regelwerks (im
+    Ausweichweg beide, in fester Reihenfolge) - ohne Zaehlerstaende und
+    Zustaende (-s), ohne Handles -, aus der die Elemente aller Mengen,
+    Maps und Zaehlerspeicher und der Inhalt der Kette seal entfernt
+    sind. vpn-fw-load und vpn-fw-check bilden es mit DERSELBEN Funktion
+    (T-FW-16).
 
   ZUSTAENDE DER FIREWALL (Merkmal im Kernel seit v1.3: der Kommentar der
   Tabelle, "VOLL ..." oder "RIEGEL ..."; VERSIEGELT und BETRIEB
@@ -298,8 +326,10 @@ ZWECK:
   besteht die Unit schon, genuegt das (neu in v1.2, ANF-LT-11 d).
   LOCKDOWN UND LOCK (neu in v1.4, F-G026-06 d): lockdown wartet
   hoechstens 2 s auf den Lock und laedt sonst ohne ihn - ein Notfall
-  wartet nicht auf einen langen Abgleich. Ein Schreiber, der den Lock
-  haelt, scheitert danach an den fehlenden Mengen des Riegels.
+  wartet nicht auf einen langen Abgleich. Ein Schreiber oder Lader, der
+  den Lock haelt, scheitert danach an der Ladeprobe: Der Riegel hat
+  keine Menge lade_ (seit v1.5 gilt das auch fuer die Lader,
+  F-G027-03 a).
   LADEPROBE (neu in v1.4; DEC-FW-23; F-G026-03): Jedes Laden eines
   vollen Regelwerks (boot, activate, reload, recover) legt in derselben
   Transaktion die leere Menge lade_<Kennung> an, im Namen die neue
@@ -307,7 +337,12 @@ ZWECK:
   Jede schreibende Transaktion von vpn-policy-apply und unseal enthaelt
   die Probe auf die Kennung, die der Schreiber zu Beginn gelesen hat
   (BASE-050_030 SV-7): Nach einem Laden - auch ohne Lock - scheitert
-  sie ganz.
+  sie ganz. Ebenso enthalten die Ladetransaktionen von activate, reload
+  und recover Schritt 2 die Probe auf den Ladestand, den sie in Schritt
+  2 im Kernel gelesen haben: Laedt lockdown ohne Lock dazwischen den
+  Riegel, scheitert das Laden ganz (Ergebnis 10), und der Riegel bleibt
+  (neu in v1.5, F-G027-03 a). boot und recover Schritt 1 haben keinen
+  gelesenen Stand; recover Schritt 1 schuetzt sich anders (unten).
   ERNEUTE PRUEFUNG (neu in v1.3, F-G025-07): Jede Operation, die
   vpn-fw-check als Reaktion aufruft, prueft ihren Anlass nach dem Erwerb
   des Locks erneut; besteht er nicht mehr, endet sie ohne Aenderung
@@ -340,15 +375,26 @@ ZWECK:
        Ende mit FEHLER
 
   activate  (neuen Kandidaten in Betrieb nehmen)
-    1  Kandidat pruefen (Syntax; Generation passt zum Ordner)
-    2  ipsec_bekannt lesen; dann Sperre slots/.lock nehmen (hoechstens
+    1  Kandidat pruefen (Syntax; Generation passt zum Ordner); zeigt
+       candidate auf dasselbe Buendel wie active, endet activate ohne
+       Aenderung mit Hinweis - Bekraeftigen ist reload; traegt die
+       Tabelle den Kommentar RIEGEL, endet activate mit Ergebnis 7 ohne
+       Aenderung - den Riegel verlaesst nur boot (beides neu in v1.5)
+    2  den Ladestand L0 lesen - den Namen der Menge lade_<L0> im Kernel,
+       nicht status.json: So laedt auch ein Lader nach einem Absturz
+       zwischen Laden und Statusdatei (neu in v1.5) - und ipsec_bekannt;
+       dann Sperre slots/.lock nehmen (hoechstens
        2 s, sonst Ergebnis GESPERRT ohne Aenderung); Elemente aller
        dynamischen Sets und beider Maps sowie den Siegelzustand aus dem
        Kernel lesen (BASE-050_030 Abschnitt 8); bei Lesefehler ABBRUCH
        ohne Aenderung
     3  Marker /run/retrotunnel/fw/aktivierung mit der neuen Generation
-       schreiben; eine Transaktion: alles entfernen + Kandidat +
-       uebernommene Elemente + gelesener Siegelzustand + Ladeprobe
+       schreiben; eine Transaktion: Probe auf L0 ("flush set inet
+       retrotunnel lade_<L0>", zuerst) + alles entfernen + Kandidat +
+       uebernommene Elemente + gelesener Siegelzustand + neue
+       Ladeprobe; scheitert die Probe, wurde seit Schritt 2 geladen:
+       Ergebnis 10 LADESTAND_ABWEICHEND ohne Aenderung, Marker entfernt,
+       Sperre freigegeben (neu in v1.5, F-G027-03 a)
     4  pruefen: Generation, Ladeprobe, Elemente nach der
        Konsistenzregel (BASE-050_030 Abschnitt 8), Siegelzustand; bei
        Erfolg status.json mit Generation, Kennung und l2tp_tabelle
@@ -357,9 +403,13 @@ ZWECK:
        slots/.lock freigeben
     5  bei Erfolg die Verweise ersetzen, jeden atomar (neu gefasst in
        v1.4, F-G026-04): zuerst lkg := Ziel von active, dann active :=
-       Ziel von candidate; Soll-Abbild neu; Drop-In des Takts und
-       Kernelparameter aus active anwenden (Abschnitt 1); Ordner ohne
-       Verweis entfernen; den Marker entfernen. Bricht der Ablauf
+       Ziel von candidate; Drop-In des Takts und Kernelparameter aus
+       active anwenden (Abschnitt 1); als LETZTES das Soll-Abbild neu
+       schreiben (neu in v1.5, F-G027-06 a: Bricht der Ablauf davor ab,
+       weicht der Kernel vom alten Soll-Abbild ab, und vpn-fw-check
+       stoesst reload an, das Takt und Kernelparameter aus active erneut
+       anwendet); Ordner ohne Verweis entfernen (ausser den oben
+       genannten); den Marker entfernen. Bricht der Ablauf
        zwischen den Verweisen ab, zeigen lkg und active auf dasselbe
        alte Buendel - jedes ganz; der Kernel traegt das neue Regelwerk,
        vpn-fw-check meldet nach dem Fenster des Markers
@@ -373,8 +423,10 @@ ZWECK:
 
   reload    (ExecReload) wie activate, aber mit dem Buendel active als
             Quelle und OHNE Wechsel der Verweise: lkg bleibt das davor
-            aktivierte Buendel (berichtigt in v1.3, F-G025-08 a). Zweck:
-            Soll-Zustand bekraeftigen, Fremdobjekte entfernen.
+            aktivierte Buendel (berichtigt in v1.3, F-G025-08 a);
+            Schritt 5 wendet Takt und Kernelparameter aus active an und
+            schreibt zuletzt das Soll-Abbild (v1.5). Zweck: Soll-Zustand
+            bekraeftigen, Fremdobjekte entfernen.
 
   recover   (nach erkanntem Verlust, Abschnitt 4)
     (neu gefasst in v1.3, F-G025-09 a, F-G025-07; Faelle ergaenzt in
@@ -387,7 +439,14 @@ ZWECK:
        fehlende Tabelle schreibt niemand, und ein Schreiber, der den
        Lock haelt, scheitert mit jeder weiteren Transaktion an der
        Ladeprobe (BASE-050_030 SV-7) - auch unseal (unten); das Siegel
-       loest er nicht, und L2TP gibt er nicht frei. Sonst wie boot 2-5:
+       loest er nicht, und L2TP gibt er nicht frei. Die Transaktion legt
+       die Tabelle mit "create table" an und scheitert, wenn sie
+       inzwischen wieder besteht; fehlt im Ausweichweg allein die
+       Tabelle ip retrotunnel_l2tp, traegt sie statt dessen die Probe
+       auf den im Kernel gelesenen Ladestand. So ersetzt recover nie
+       einen Riegel, den lockdown dazwischen geladen hat; endet es so,
+       prueft der naechste Lauf neu (neu in v1.5, F-G027-03; Annahmen
+       E-FW-17 b, f). Sonst wie boot 2-5:
        lkg/regelwerk.nft, dann der Riegel; gelingt nichts, Weiterleitung
        aus (Zustand KEIN_REGELWERK). Der Anstoss von "vpn-l2tp-slot
        --restore" aus boot 3 gilt auch hier (ANF-LT-11 d).
@@ -395,8 +454,10 @@ ZWECK:
        Generation) ODER FREMDER KOMMENTAR (weder VOLL noch RIEGEL,
        fehlend oder leer; neu in v1.4): Lock nehmen (hoechstens 2 s,
        sonst Ende ohne Aenderung - der naechste Lauf versucht es erneut,
-       der Befund bleibt), Anlass erneut pruefen, dann versiegelt laden
-       wie in Schritt 1.
+       der Befund bleibt), Anlass erneut pruefen und den Ladestand L0
+       im Kernel lesen, dann versiegelt laden wie in Schritt 1, mit der
+       Probe auf L0 in der Transaktion (Ergebnis 10 ohne Aenderung, wenn
+       seitdem geladen wurde; neu in v1.5, F-G027-03 a).
     3  nach erfolgreichem Laden eines vollen Regelwerks: Weiterleitung an
     4  vollstaendigen Abgleich bei BASE-080 anstossen: die leere Datei
        recover unter /run/retrotunnel/policy/reconcile.request.d/
@@ -456,10 +517,15 @@ ZWECK:
             SE-01 setzen; status.json nennt danach VERSIEGELT; dann den
             Abgleich anfordern wie recover Schritt 4 (Anforderung
             recover), der das Siegel nach seinen Pruefungen wieder loest.
+            Anders als nach recover sind die Mengen dabei NICHT leer
+            (Hinweis an BASE-080: ANF-FW-03 j; v1.5, F-G027-07 d).
             seal wartet hoechstens 2 s auf den Lock und prueft darunter
-            den Anlass erneut; erhaelt es ihn nicht, versiegelt es ohne
-            ihn - ein Siegel verschaerft nur, und ein offenes Siegel soll
-            nicht bis zum Ende eines langen Abgleichs offen bleiben. Loest
+            den Anlass erneut; erhaelt es ihn nicht, liest es status.json
+            und die Kette seal erneut und versiegelt ohne Lock nur, wenn
+            der Anlass noch besteht (neu in v1.5, F-G027-03 b: nach 2 s
+            hat ein unseal status.json laengst geschrieben) - ein Siegel
+            verschaerft nur, und ein offenes Siegel soll nicht bis zum
+            Ende eines langen Abgleichs offen bleiben. Loest
             ein laufender Abgleich es danach mit seiner Probe, ist das
             sein Recht; widersprechen sich danach Zustand und Kette,
             meldet der naechste Lauf das und versiegelt erneut - der
@@ -489,8 +555,8 @@ ZWECK:
     5 GESPERRT (Lock oder Sperre slots/.lock belegt) |
     6 PRUEFUNG_GESCHEITERT | 7 RIEGEL_GELADEN | 8 KEIN_REGELWERK |
     9 LOCK_FEHLT (unseal ohne vererbten, gehaltenen Lock; neu in v1.2) |
-    10 LADESTAND_ABWEICHEND (unseal nach einem Laden seit L0; neu in
-    v1.4)
+    10 LADESTAND_ABWEICHEND (unseal, activate, reload oder recover
+    Schritt 2 nach einem Laden seit L0; neu in v1.4, erweitert in v1.5)
 
   REGELN
     L-1  Es gibt keinen anderen Weg, das Regelwerk zu aendern. Insbesondere
@@ -552,15 +618,15 @@ ZWECK:
                                                          Generation nennt und
                                                          juenger als 60 s ist
                                                          (v1.3, F-G025-07)
+  Kette seal wie der Zustand?    VERSIEGELT ohne SE-01:  seal (versiegeln,
+  (VERSIEGELT: genau SE-01;      FW_SIEGEL_FEHLT;        Abgleich anfordern;
+  BETRIEB: leer; v1.4,           weitere Regeln:         neu gefasst in v1.4)
+  F-G026-05; vor dem Soll-       FW_SIEGEL_ABWEICHUNG
+  Abbild seit v1.5)              (je KRITISCH)
   Kernel-Zustand = Soll-Abbild   FW_STRUKTUR_ABWEICHUNG  reload
   (ohne Inhalte von Sets, Maps   (WARNUNG)
   und Zaehlerspeichern, ohne
   Zaehler, ohne Kette seal)?
-  Kette seal wie der Zustand?    VERSIEGELT ohne SE-01:  seal (versiegeln,
-  (VERSIEGELT: genau SE-01;      FW_SIEGEL_FEHLT;        Abgleich anfordern;
-  BETRIEB: leer; v1.4,           weitere Regeln:         neu gefasst in v1.4)
-  F-G026-05)                     FW_SIEGEL_ABWEICHUNG
-                                 (je KRITISCH)
   fremde Tabellen/Ketten?        FW_FREMDOBJEKT          reload (entfernt sie)
   (ip retrotunnel_l2tp gehoert   (WARNUNG)
   im Ausweichweg zum Soll)
@@ -589,7 +655,9 @@ ZWECK:
   REIHENFOLGE (neu in v1.4): Die Zeilen werden von oben nach unten
   geprueft. Loest eine Zeile eine Lade-Operation aus (recover, reload,
   lockdown, seal), endet der Lauf mit ihr; die uebrigen Zeilen prueft
-  der naechste Lauf.
+  der naechste Lauf. Das Siegel steht seit v1.5 vor dem Soll-Abbild
+  (F-G027-07 e): Ein abweichendes Siegel wird so im selben Lauf
+  geschlossen, auch wenn zugleich die Struktur abweicht.
 
   IM ZUSTAND RIEGEL (v1.3, F-G025-02): Traegt die Tabelle den Kommentar
   RIEGEL, entfallen die Pruefungen der Generation, der Kette seal, des
@@ -717,10 +785,12 @@ ZWECK:
     c_nat_* (NAT); c_guard_* (Leck-Waechter); c_out_* (Ausgang);
     c_seal (Siegel); c_mgmt_* (Notzugang); seit v1.2 c_ike_* (IKE am WAN)
     und c_l2tp_* (Portabbildung und neue L2TP-Sitzungen); seit v1.3
-    c_wan_nd, c_in_wan_ausnahme, c_in_ike_bekannt, c_mgmt_ping und
-    c_fwd_nichtoeffentlich. Ohne Zaehler sind allein PR-01, PR-09,
-    IN-01, IN-07, FD-13, OUT-01, LN-01 und die Spruenge in Unterketten
-    (FW-43; LN-01 genannt seit v1.4, F-G026-10 b).
+    c_wan_nd, c_in_wan_ausnahme, c_in_ike_bekannt (bis v1.4, IW-10),
+    c_mgmt_ping und c_fwd_nichtoeffentlich; seit v1.5 c_in_wg_daten.
+    Ohne Zaehler sind allein PR-01, PR-09, PR-12 bis PR-15, IN-01,
+    IN-07, FD-13, OUT-01, LN-01 und die Spruenge in Unterketten
+    (FW-43; LN-01 genannt seit v1.4, F-G026-10 b; PR-12 bis PR-15 seit
+    v1.5).
     Die Namen stehen an den Regeln (BASE-050_020).
     Aus den Zaehlern muss fuer jeden nicht funktionierenden Verkehr
     ableitbar sein, an welcher Stufe und in welcher Zone er scheitert

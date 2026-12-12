@@ -260,10 +260,17 @@ DEC-FW-14  NAT UEBER DEN GESAMTEN ADRESSRAUM, LECK-WAECHTER DANACH
 DEC-FW-15  RATENBEGRENZUNG: MODELL UND GRENZEN
   Entscheidung: Vier Klassen, alle Schwellen als Settings vpn_fw_*
     (dazu seit v1.2 die festen Grenzen fuer IKE-Nachrichten und neue
-    L2TP-Sitzungen, DEC-FW-21):
-    (a) WAN-Handshake-Ports: neue Flows je Quelladresse + Gesamtdeckel,
-        seit v1.3 je Klasse getrennt - bekannte und unbekannte IKE-Quellen,
-        WireGuard, Notzugang (DEC-FW-21; F-G025-01);
+    L2TP-Sitzungen, DEC-FW-21; seit v1.4 die festen Gesamtdeckel von
+    Echo, 50 je Sekunde, Spitze 100, und Notzugang, 20 je Sekunde,
+    Spitze 40 - sie begrenzen die Belegung unabhaengig von Settings, und
+    als Setting waeren sie eine Stellschraube, die gerade unter Angriff
+    falsch gesetzt wuerde; nachgetragen in v1.5, F-G027-05):
+    (a) WAN-Endpunkte: Grenzen je Quelladresse + Gesamtdeckel bzw.
+        Budget, seit v1.3 je Klasse getrennt - Echo, bekannte und
+        unbekannte IKE-Quellen, WireGuard, Notzugang (DEC-FW-21;
+        F-G025-01); seit v1.5 je Nachricht und ohne Verfolgung fuer IKE,
+        WireGuard und Echo, je neuem Flow nur noch fuer den Notzugang
+        (DEC-FW-24);
     (b) Client-Ausgang: neue Flows je Tunneladresse, gleichzeitige Flows
         je Tunneladresse, ICMP-Echo je Tunneladresse;
     (c) Zugriff auf SERVICE_NET: eigener, grosszuegiger Zaehler je
@@ -271,8 +278,9 @@ DEC-FW-15  RATENBEGRENZUNG: MODELL UND GRENZEN
     (d) Logzeilen und Abweisungen: je Kennzeichen begrenzt.
   Form: An offenen Schluesselraeumen (WAN) "durchlassen solange unter
     Grenze, sonst verwerfen" - ein voller Zaehlerspeicher fuehrt zum
-    Verwerfen. An geschlossenen Schluesselraeumen (Tunneladressen) sind
-    die Zaehlerspeicher groesser als der Adressraum.
+    Verwerfen (Annahme E-FW-17 a). An geschlossenen Schluesselraeumen
+    (Tunneladressen) sind die Zaehlerspeicher groesser als der
+    Adressraum.
   Nicht-Ziel: Bandbreitenbegrenzung (MOD-003), Sperrentscheidungen aus
     Auffaelligkeiten (MOD-005).
 
@@ -374,12 +382,16 @@ DEC-FW-21  PORTABBILDUNG JE SA UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN
     Quellen, nicht nur fuer die erste des Main Mode. VERTRAUEN (neu in
     v1.4, F-G026-01): Bekannte Quellen haben ein eigenes Budget (250
     IKE-Nachrichten je Sekunde, Spitze 1.000), so dass beide Klassen
-    zusammen unter den halboffenen IKE-SAs von strongSwan bleiben; in
-    ipsec_bekannt kommt eine Adresse erst nach der Zuordnung zum Platz,
-    deren Schluessel Markierung UND Adresse der Bindung enthaelt. Bekannt
-    werden kann so nur, wer von einer echten Adresse aus eine SA aufbaut
-    - mit dem oeffentlichen PSK jeder, der das tut; er konkurriert dann
-    nur im Budget der bekannten Quellen (Restrisiko BM-0042). Dazu verwirft das
+    zusammen unter den halboffenen IKE-SAs von strongSwan bleiben; seit
+    v1.5 gilt es nur fuer erste Nachrichten (Responder-SPI 0; je Quelle
+    1 je Sekunde, Spitze 16), die Nachrichten bestehender IKE-SAs
+    zaehlen nur je Quelle (F-G027-01). In ipsec_bekannt kommt eine
+    Adresse erst nach der Zuordnung zum Platz, deren Schluessel
+    Markierung UND Adresse der Bindung enthaelt. Bekannt werden kann so
+    nur, wer von einer echten Adresse aus eine SA aufbaut - mit dem
+    oeffentlichen PSK jeder, der das tut; er konkurriert dann im Budget
+    erster Nachrichten der bekannten Quellen (Restrisiko BM-0042; Folge
+    fuer bestehende Sitzungen: OP-FW-01). Dazu verwirft das
     Regelwerk Verbindungen zur Verwaltungsschnittstelle von accel-ppp
     (127.0.0.1:2001), die nicht von root kommen (OUT-04; ANF-LT-04).
   Begruendung: (a) verlangte eine Quelle in SQL, die es nicht gibt (die
@@ -440,12 +452,58 @@ DEC-FW-23  LADEPROBE: KEIN SCHREIBEN IN EIN UNBEKANNTES REGELWERK
     schreibende Transaktion von vpn-policy-apply und unseal enthaelt
     "flush set ... lade_<L0>" mit dem Ladestand, den der Schreiber kennt
     (BASE-050_030 SV-7; ANF-FW-03 i). Nach einem Laden fehlt die Menge,
-    und die ganze Transaktion scheitert.
+    und die ganze Transaktion scheitert. Seit v1.5 tragen auch die
+    Ladetransaktionen von activate, reload und recover Schritt 2 die
+    Probe auf den im Kernel gelesenen Stand, und recover Schritt 1 legt
+    die Tabelle mit "create table" an: Kein Lader ersetzt einen Riegel,
+    den lockdown ohne Lock dazwischen geladen hat (F-G027-03).
   Begruendung: (a) liesse den Host bis zum Ende eines Abgleichs ohne
     Filter bzw. den Notfall warten. (b) allein laesst eine Luecke
     zwischen Vergleich und Transaktion und schuetzt die uebrigen
     Schreiber nicht. (c) prueft im Kernel und in derselben Transaktion -
     atomar, ohne Fenster - und gilt fuer jeden Schreiber gleich.
+
+DEC-FW-24  TUNNEL-ENDPUNKTE AM WAN OHNE VERBINDUNGSVERFOLGUNG
+           (neu in v1.5; BF-0168)
+  Ausgangslage: Bis v1.4 wurden die Endpunkte am WAN verfolgt und je
+    neuem Flow begrenzt (je Quelle, Gesamtdeckel; hoechstens 40 % von
+    vpn_fw_conntrack_max). Hat der Server auf einen Fluss geantwortet,
+    ist er "established": Weitere Pakete erneuern seinen Eintrag, bevor
+    ein Filter sie sieht, und laufen ueber IN-07 an jeder Grenze vorbei.
+    Wer den Server zum Antworten bringt - IKE an UDP 4500 (jeder, auch
+    mit gefaelschter Quelle), Echo (jeder), WireGuard (mit dem Schluessel
+    eines Kunden), L2TP (mit eigener SA) -, haelt beliebig viele
+    Eintraege am Leben; conntrack laeuft voll, und neue Flows aller
+    Kunden scheitern (BASE-050_040 Abschnitt 3).
+  Alternativen: (a) wie v1.4, Rechnung mit 120 s (F-G027-02) - keine
+    Obergrenze; (b) die Zahl der Fluesse je Klasse mit "ct count"
+    begrenzen - eine Liste ueber zehntausende Eintraege wird bei neuen
+    Fluessen durchlaufen (Last), und nach Adressbereichen aufgeteilt
+    wird die gezielte Stoerung einzelner Bereiche billig; (c) diese
+    Endpunkte nicht verfolgen und je Nachricht begrenzen.
+  Entscheidung: (c). IKE samt ESP in UDP und NAT-Keepalives (UDP 500,
+    4500), entschluesseltes L2TP, WireGuard und Echo laufen am WAN ohne
+    Verfolgung, in beiden Richtungen (PR-12 bis PR-15, OUT-01). Die
+    Grenzen gelten je Nachricht vor jeder Verfolgung: IKE in ike_in und
+    Anfragen nach L2TP-Sitzungen in l2tp_neu (wie bisher), Initiationen
+    von WireGuard - am Kopf erkannt (S1, H1) - je Quelle und insgesamt
+    (IW-06 a), Echo-Anfragen je Quelle und insgesamt (IW-01). Daten
+    bleiben unbegrenzt, wie ESP seit v1.0. Verfolgt bleiben vom WAN nur
+    der Notzugang (antworten kann rtmgmt0 nur dem Betreiber) und
+    DHCP-Antworten.
+  Begruendung: Ohne Verfolgung gibt es keinen Eintrag, den ein Angreifer
+    erneuern koennte; die Belegung vom WAN wird klein und haengt nicht
+    mehr davon ab, ob der Server antwortet. Die Grenzen je Nachricht
+    sind strenger als je Fluss und wirken vor jeder teuren Arbeit - der
+    Zweck von B063 9.1 bleibt, das Mittel ist angepasst. Keiner der
+    Dienste braucht conntrack: strongSwan, der Kernel (ESP, Echo), awg0
+    und accel-ppp arbeiten mit Paketen, nicht mit Fluessen; NAT gilt nur
+    fuer den Verkehr der Clients.
+  Folge: IW-10, die Regel "hoechstens 40 %" (R-e) und ANF-FW-16
+    entfallen; vpn_fw_wan_new_* begrenzen Initiationen von WireGuard
+    und neue Flows des Notzugangs (ANF-FW-04); wg_obf_s1 und wg_obf_h1
+    sind Eingaben des Renderers (ANF-FW-15); ICMPv6 "packet too big" ist
+    zugelassen (IN-02 b); Annahmen E-FW-17 d und e.
 
 ================================================================================
 4) BEWERTUNG GEGEN DEN VORGAENGER (XPN) UND DEN BESTAND
@@ -486,6 +544,9 @@ DEC-FW-23  LADEPROBE: KEIN SCHREIBEN IN EIN UNBEKANNTES REGELWERK
     die Vorgaenger (B120, B063 9.4) kannten sie nicht
   - Ladeprobe gegen das Schreiben in ein neu geladenes Regelwerk
     (DEC-FW-23; seit v1.4)
+  - Tunnel-Endpunkte am WAN ohne Verbindungsverfolgung (DEC-FW-24; seit
+    v1.5); die Vorgaenger (B063 9.1, B100) begrenzten neue Flows und
+    kannten das Aufrechterhalten beantworteter Fluesse nicht
 
 ================================================================================
 5) GESCHLOSSENE OFFENE PUNKTE
