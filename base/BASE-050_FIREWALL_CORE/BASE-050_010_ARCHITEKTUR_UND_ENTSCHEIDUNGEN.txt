@@ -268,9 +268,9 @@ DEC-FW-15  RATENBEGRENZUNG: MODELL UND GRENZEN
     (a) WAN-Endpunkte: Grenzen je Quelladresse + Gesamtdeckel bzw.
         Budget, seit v1.3 je Klasse getrennt - Echo, bekannte und
         unbekannte IKE-Quellen, WireGuard, Notzugang (DEC-FW-21;
-        F-G025-01); seit v1.5 je Nachricht und ohne Verfolgung fuer IKE,
-        WireGuard und Echo, je neuem Flow nur noch fuer den Notzugang
-        (DEC-FW-24);
+        F-G025-01); seit v1.5 je Nachricht und ohne Verfolgung fuer IKE
+        und Echo, je neuem Flow nur noch fuer den Notzugang; WireGuard
+        seit v1.6 ohne Grenze in der Firewall (DEC-FW-24);
     (b) Client-Ausgang: neue Flows je Tunneladresse, gleichzeitige Flows
         je Tunneladresse, ICMP-Echo je Tunneladresse;
     (c) Zugriff auf SERVICE_NET: eigener, grosszuegiger Zaehler je
@@ -390,8 +390,9 @@ DEC-FW-21  PORTABBILDUNG JE SA UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN
     Markierung UND Adresse der Bindung enthaelt. Bekannt werden kann so
     nur, wer von einer echten Adresse aus eine SA aufbaut - mit dem
     oeffentlichen PSK jeder, der das tut; er konkurriert dann im Budget
-    erster Nachrichten der bekannten Quellen (Restrisiko BM-0042; Folge
-    fuer bestehende Sitzungen: OP-FW-01). Dazu verwirft das
+    erster Nachrichten der bekannten Quellen (Restrisiko BM-0042; die
+    Folge fuer bestehende Sitzungen traegt der Betreiber ebenfalls,
+    BM-0045). Dazu verwirft das
     Regelwerk Verbindungen zur Verwaltungsschnittstelle von accel-ppp
     (127.0.0.1:2001), die nicht von root kommen (OUT-04; ANF-LT-04).
   Begruendung: (a) verlangte eine Quelle in SQL, die es nicht gibt (die
@@ -452,11 +453,12 @@ DEC-FW-23  LADEPROBE: KEIN SCHREIBEN IN EIN UNBEKANNTES REGELWERK
     schreibende Transaktion von vpn-policy-apply und unseal enthaelt
     "flush set ... lade_<L0>" mit dem Ladestand, den der Schreiber kennt
     (BASE-050_030 SV-7; ANF-FW-03 i). Nach einem Laden fehlt die Menge,
-    und die ganze Transaktion scheitert. Seit v1.5 tragen auch die
-    Ladetransaktionen von activate, reload und recover Schritt 2 die
-    Probe auf den im Kernel gelesenen Stand, und recover Schritt 1 legt
-    die Tabelle mit "create table" an: Kein Lader ersetzt einen Riegel,
-    den lockdown ohne Lock dazwischen geladen hat (F-G027-03).
+    und die ganze Transaktion scheitert. Seit v1.5 pruefen auch die
+    Lader - seit v1.6 ueber die Kennung (Handle) der gelesenen Tabelle,
+    die ihre Transaktion als erstes loescht (F-G028-04) -, und recover
+    Schritt 1 legt die Tabelle mit "create table" an: Kein Lader ersetzt
+    einen Riegel, den lockdown ohne Lock dazwischen geladen hat
+    (F-G027-03).
   Begruendung: (a) liesse den Host bis zum Ende eines Abgleichs ohne
     Filter bzw. den Notfall warten. (b) allein laesst eine Luecke
     zwischen Vergleich und Transaktion und schuetzt die uebrigen
@@ -485,12 +487,16 @@ DEC-FW-24  TUNNEL-ENDPUNKTE AM WAN OHNE VERBINDUNGSVERFOLGUNG
     4500), entschluesseltes L2TP, WireGuard und Echo laufen am WAN ohne
     Verfolgung, in beiden Richtungen (PR-12 bis PR-15, OUT-01). Die
     Grenzen gelten je Nachricht vor jeder Verfolgung: IKE in ike_in und
-    Anfragen nach L2TP-Sitzungen in l2tp_neu (wie bisher), Initiationen
-    von WireGuard - am Kopf erkannt (S1, H1) - je Quelle und insgesamt
-    (IW-06 a), Echo-Anfragen je Quelle und insgesamt (IW-01). Daten
-    bleiben unbegrenzt, wie ESP seit v1.0. Verfolgt bleiben vom WAN nur
-    der Notzugang (antworten kann rtmgmt0 nur dem Betreiber) und
-    DHCP-Antworten.
+    Anfragen nach L2TP-Sitzungen in l2tp_neu (wie bisher), Echo-Anfragen
+    je Quelle und insgesamt (IW-01). WireGuard hat keine Grenze in der
+    Firewall: Es schuetzt seine Handshakes selbst (Cookies unter Last),
+    und eine Grenze, die eine Flut saettigt, traefe die Erneuerung
+    laufender Tunnel (neu gefasst in v1.6, F-G028-02; v1.5 erkannte die
+    Initiation am Kopf und begrenzte sie je Quelle und insgesamt). Daten
+    bleiben unbegrenzt, wie ESP seit v1.0. Die Masquerade waehlt fuer
+    UDP der Clients nie die nicht verfolgten Ports (NQ-03, NQ-04; neu in
+    v1.6, F-G028-01). Verfolgt bleiben vom WAN nur der Notzugang
+    (antworten kann rtmgmt0 nur dem Betreiber) und DHCP-Antworten.
   Begruendung: Ohne Verfolgung gibt es keinen Eintrag, den ein Angreifer
     erneuern koennte; die Belegung vom WAN wird klein und haengt nicht
     mehr davon ab, ob der Server antwortet. Die Grenzen je Nachricht
@@ -498,12 +504,14 @@ DEC-FW-24  TUNNEL-ENDPUNKTE AM WAN OHNE VERBINDUNGSVERFOLGUNG
     Zweck von B063 9.1 bleibt, das Mittel ist angepasst. Keiner der
     Dienste braucht conntrack: strongSwan, der Kernel (ESP, Echo), awg0
     und accel-ppp arbeiten mit Paketen, nicht mit Fluessen; NAT gilt nur
-    fuer den Verkehr der Clients.
+    fuer den Verkehr der Clients; dass dessen Antworten an einem nicht
+    verfolgten Port ankommen, verhindern NQ-03 und NQ-04 (F-G028-01).
   Folge: IW-10, die Regel "hoechstens 40 %" (R-e) und ANF-FW-16
-    entfallen; vpn_fw_wan_new_* begrenzen Initiationen von WireGuard
-    und neue Flows des Notzugangs (ANF-FW-04); wg_obf_s1 und wg_obf_h1
-    sind Eingaben des Renderers (ANF-FW-15); ICMPv6 "packet too big" ist
-    zugelassen (IN-02 b); Annahmen E-FW-17 d und e.
+    entfallen; vpn_fw_wan_new_rate_per_sec und _burst begrenzen allein
+    neue Flows des Notzugangs je Quelle, vpn_fw_wan_new_global_*
+    entfallen (ANF-FW-04; v1.6); ICMPv6 "packet too big" ist zugelassen
+    (IN-02 b); die Masquerade meidet die nicht verfolgten Ports (NQ-03,
+    NQ-04); Annahmen E-FW-17 d, e, h und i.
 
 ================================================================================
 4) BEWERTUNG GEGEN DEN VORGAENGER (XPN) UND DEN BESTAND
@@ -514,9 +522,13 @@ DEC-FW-24  TUNNEL-ENDPUNKTE AM WAN OHNE VERBINDUNGSVERFOLGUNG
     Dienst-Matrix (docs/nft_service_ip_scopes.txt, B150 2.3)
   - UDP 1701 nur mit IPsec-Kontext (B110), WAN-Minimal-Exposition (B100,
     B300), Peer-Isolation (B130), Abuse-Sperren (B140), NAT44/NAT66 mit
-    Policy-Paritaet (B120, B063 9.4), Anti-Scan mit Settings (B063 9.1),
-    Zaehler je Entscheidung (B063 9.6), DNAT53 fuer alle Zustaende (B210)
+    Policy-Paritaet (B120, B063 9.4), Zaehler je Entscheidung (B063
+    9.6), DNAT53 fuer alle Zustaende (B210)
   ANGEPASST
+  - Anti-Scan (B063 9.1, B100): am WAN fuer IKE und Echo je Nachricht
+    ohne Verbindungsverfolgung statt je neuem Fluss, WireGuard ohne
+    Grenze in der Firewall, der Notzugang weiter je neuem Fluss
+    (DEC-FW-24; seit v1.5 und v1.6; eingetragen in v1.6, F-G028-05 a)
   - Reihenfolge: Zustands-Sperren vor Established (DEC-FW-09)
   - DNAT-Kriterium: Interface statt Quellnetz (DEC-FW-12)
   - DoT/DoQ und Restricted-WAN: Abweisung statt stillem Verwerfen

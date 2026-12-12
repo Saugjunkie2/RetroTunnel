@@ -99,7 +99,8 @@ LADEN, ZUSTAENDE, VERLUSTSCHUTZ
          Tabelle im Riegel verloren, wird wieder der Riegel geladen
          (ergaenzt in v1.4). Kein Lader ersetzt einen Riegel, den er
          nicht gelesen hat: activate, reload und recover Schritt 2
-         tragen die Ladeprobe, recover Schritt 1 legt die Tabelle nur an,
+         loeschen genau die gelesene Tabelle (ueber ihre Kennung, seit
+         v1.6), recover Schritt 1 legt die Tabelle nur an,
          wenn sie fehlt; activate endet im Riegel ohne Aenderung
          (ergaenzt in v1.5, F-G027-03).
          BEGRUENDUNG: "Kein Regelwerk" darf nie "offener Host" bedeuten,
@@ -169,17 +170,19 @@ WAN
   FW-16  Die Tunnel-Endpunkte am WAN - IKE samt ESP in UDP,
          entschluesseltes L2TP, WireGuard - und Echo werden nicht
          verfolgt; ihre Grenzen gelten je Nachricht, vor jeder
-         Verfolgung: IKE je Quelle und je Klasse (Budget), Initiationen
-         von WireGuard und Echo-Anfragen je Quelle und insgesamt.
+         Verfolgung: IKE je Quelle und je Klasse (Budget), Echo-Anfragen
+         je Quelle und insgesamt; WireGuard hat keine Grenze in der
+         Firewall und schuetzt seine Handshakes selbst (seit v1.6).
          Verfolgt werden vom WAN nur neue Flows des Notzugangs (je
          Quelle und insgesamt begrenzt) und DHCP-Antworten (begrenzt).
          Ein voller Zaehlerspeicher fuehrt zum Verwerfen. Echo, bekannte
-         und unbekannte IKE-Quellen, WireGuard und der Notzugang haben je
+         und unbekannte IKE-Quellen und der Notzugang haben je
          eigene Speicher und je ein eigenes Budget bzw. einen eigenen
          Gesamtdeckel; keine Klasse verbraucht Speicher oder Deckel einer
          anderen (seit v1.3). Daten der Tunnel sind nicht begrenzt (neu
-         gefasst in v1.5, BF-0168; DEC-FW-24; bis v1.4 Grenzen fuer neue
-         Flows und hoechstens 40 % von vpn_fw_conntrack_max).
+         gefasst in v1.5, BF-0168, und v1.6, F-G028-02; DEC-FW-24; bis
+         v1.4 Grenzen fuer neue Flows und hoechstens 40 % von
+         vpn_fw_conntrack_max).
          BEGRUENDUNG: B063 9.1 verlangt, neue Verbindungen zu begrenzen,
          bevor es teuer wird. Eine Grenze fuer neue Flows begrenzt aber
          nicht die Zahl der Eintraege, sobald der Server antwortet: Wer
@@ -188,7 +191,10 @@ WAN
          aller Kunden scheitern (BASE-050_040 Abschnitt 3). Ohne
          Verfolgung gilt die Grenze je Nachricht - strenger als je Fluss
          - und die Belegung vom WAN haengt nicht mehr davon ab, ob der
-         Server antwortet.
+         Server antwortet. WireGuard ohne Grenze (v1.6): Eine Grenze,
+         die eine Flut saettigt, traefe auch die Erneuerung laufender
+         Tunnel; die Cookies von WireGuard unterscheiden echte von
+         gefaelschten Quellen, die Firewall kann das nicht (F-G028-02).
 
   FW-51  An der WAN-Adresse und an allen Adressen (0.0.0.0, ::) lauschen
          nur die erlaubten Endpunkte (IKE, L2TP, wg_listen_port,
@@ -339,10 +345,24 @@ NAT, LECK-SCHUTZ, CONNTRACK
 
   FW-36  Client-Verkehr verlaesst das WAN ausschliesslich mit der Adresse
          des Servers als Quelle: NAT44 und NAT66 ueber den gesamten
-         RetroTunnel-Adressraum (NQ-01, NQ-02).
+         RetroTunnel-Adressraum (NQ-01 bis NQ-04; NQ-03 und NQ-04 seit
+         v1.6).
 
   FW-37  Kein Paket verlaesst das WAN mit einer Quell- oder Zieladresse
          aus dem RetroTunnel-Adressraum (PG-01, PG-02).
+
+  FW-57  Kein UDP-Fluss eines Clients verlaesst das WAN mit einem
+         Quellport, den die Firewall am WAN nicht verfolgt (500 und 4500
+         ueber IPv4, wg_port): Die Masquerade waehlt sie nie, auch nicht
+         bei einer Kollision (NQ-03, NQ-04; neu in v1.6). Eintraege, die
+         einen dieser Ports am WAN schon tragen (nach einem Wechsel von
+         wg_port), loescht vpn-fw-load nach jedem Laden (BASE-050_070
+         Abschnitt 3).
+         BEGRUENDUNG: Pakete an diese Ports stellt pre_raw nicht
+         verfolgt (FW-16); eine Antwort auf einen Fluss eines Clients
+         bliebe dort ohne Umkehr-NAT und ginge an strongSwan bzw. awg0
+         statt an den Client (F-G028-01). In keiner Quelle geregelt -
+         die Vorgaenger verfolgten diese Ports.
 
   FW-38  Ungueltige Pakete werden verworfen (IN-03, FD-01). TCP wird nur
          ab Verbindungsaufbau verfolgt. Es werden keine conntrack-Helfer
@@ -459,7 +479,7 @@ PORTABBILDUNG UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN (neu in v1.2)
          mit eigener SA bekannt wird, konkurriert nur im Budget erster
          Nachrichten der bekannten (BASE-030_060 Abschnitt 5c; Rest
          getragen, BM-0042; die Folge fuer bestehende Sitzungen beim
-         Neuaufbau ihrer IKE-SA ist vorgelegt, OP-FW-01).
+         Neuaufbau ihrer IKE-SA ebenfalls, BM-0045).
 
   FW-54  TCP-Verbindungen zur Verwaltungsschnittstelle von accel-ppp
          (127.0.0.1:2001) werden nur von Prozessen des Benutzers root
@@ -488,8 +508,11 @@ PORTABBILDUNG UND SCHUTZ NEUER IPSEC-/L2TP-VERBINDUNGEN (neu in v1.2)
          vpn-policy-apply und unseal enthaelt die Probe auf den
          Ladestand, den der Schreiber gelesen hat; nach einem Laden -
          auch ohne Lock - scheitert sie ganz (BASE-050_030 SV-7;
-         DEC-FW-23; neu in v1.4). Ebenso die Ladetransaktionen von
-         activate, reload und recover Schritt 2 (seit v1.5, F-G027-03).
+         DEC-FW-23; neu in v1.4). Die Lader activate, reload und recover
+         Schritt 2 loeschen in ihrer Transaktion genau die gelesene
+         Tabelle ueber deren Kennung; wurde sie ersetzt, scheitert das
+         Laden ganz (seit v1.5, F-G027-03; ueber die Kennung seit v1.6,
+         F-G028-04).
          BEGRUENDUNG: recover laedt bei fehlender Tabelle ohne den Lock,
          damit der Host nicht ohne Filter bleibt; ohne die Probe loeste
          ein Schreiber mit altem Stand das Siegel einer leeren Tabelle

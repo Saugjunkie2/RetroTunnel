@@ -88,50 +88,58 @@ ZWECK:
 ================================================================================
 
   SETTINGS (katalogisiert in BASE-090_060 Abschnitt 3; Wirkung RENDER,
-  Fehlerklasse FAIL_CLOSED; Regelgruppen FK-a, FK-b; Bedeutung und
-  Vorgang, der bei einem Fehler unterbleibt: BASE-050_070 Abschnitt 1)
+  Fehlerklasse FAIL_CLOSED; Regelgruppe FK-a, die Gruppe FK-b ist seit
+  v1.6 ohne Key; Bedeutung und Vorgang, der bei einem Fehler
+  unterbleibt: BASE-050_070 Abschnitt 1)
 
     KEY                                    TYP / BEREICH     VORSCHLAG
     -------------------------------------- ----------------- ---------
     vpn_fw_wan_new_rate_per_sec            INT 1..1000       20
     vpn_fw_wan_new_burst                   INT 1..5000       40
-    vpn_fw_wan_new_global_rate_per_sec     INT 100..100000   2000
-    vpn_fw_wan_new_global_burst            INT 100..200000   4000
     vpn_fw_wan_ping_rate_per_sec           INT 0..100        5
+    (vpn_fw_wan_new_global_rate_per_sec und _burst entfielen in v1.6:
+    Ihr Gesamtdeckel galt zuletzt allein den Initiationen von WireGuard,
+    F-G028-02; Wegfall im Katalog: ANF-FW-04.)
 
   WIRKUNG (neu gefasst in v1.5, BF-0168; DEC-FW-24)
   - VERFOLGUNG: IKE (UDP 500, 4500) samt ESP in UDP und NAT-Keepalives,
     entschluesseltes L2TP, WireGuard und Echo werden am WAN nicht
     verfolgt (PR-12 bis PR-15, OUT-01). Ihre Grenzen gelten je
     Nachricht: IKE in ike_in (Abschnitt 3a), Anfragen nach L2TP-
-    Sitzungen in l2tp_neu, Echo-Anfragen in IW-01, Initiationen von
-    WireGuard in IW-06 (a). Daten von WireGuard, ESP, ESP in UDP und
-    L2TP sind nicht begrenzt; laufende Tunnel sind von einer Ueberlast
-    nicht betroffen. Verfolgt werden vom WAN nur neue Flows des
-    Notzugangs (IW-07) und DHCP-Antworten (IN-02 c); fuer sie ist "neu"
-    das erste Paket eines Flows, und Pakete bestehender Flows
-    durchlaufen die Grenze nicht (IN-07).
-  - KLASSEN (neu gefasst in v1.3, F-G025-01, und v1.5): Echo (IW-01),
-    bekannte und unbekannte IKE-Quellen (ike_in), WireGuard (IW-06 a)
-    und der Notzugang (IW-07). Jede Klasse hat ihren eigenen Speicher je
-    Quelle (m_wan_ping_v4/_v6, m_ike_bek_erst_v4 und m_ike_bek_v4,
-    m_ike_v4, m_wan_wg_v4/_v6, m_wan_mgmt_v4/_v6; Ablauf 60 s ohne
-    Paket; Groessen fuer IKE Abschnitt 3a, sonst je 65.536 Schluessel).
+    Sitzungen in l2tp_neu, Echo-Anfragen in IW-01. WireGuard hat seit
+    v1.6 keine Grenze in der Firewall: Es schuetzt seine Handshakes
+    selbst (Cookies unter Last; Annahme E-FW-17 e), und eine Grenze,
+    die eine Flut saettigt, traefe die Erneuerung laufender Tunnel
+    (F-G028-02). Daten von WireGuard, ESP, ESP in UDP und L2TP sind
+    nicht begrenzt; laufende Tunnel sind von einer Ueberlast der
+    Firewall nicht betroffen. Verfolgt werden vom WAN nur neue Flows des
+    Notzugangs (IW-07) und DHCP-Antworten (IN-02 c); Pakete
+    beantworteter Flows durchlaufen die Grenze nicht (IN-07),
+    Folgepakete unbeantworteter bleiben "neu" und zaehlen erneut.
+    Antworten auf Fluesse der Clients kommen nie an einem nicht
+    verfolgten Port an (NQ-03, NQ-04; F-G028-01).
+  - KLASSEN (neu gefasst in v1.3, F-G025-01, v1.5 und v1.6): Echo
+    (IW-01), bekannte und unbekannte IKE-Quellen (ike_in) und der
+    Notzugang (IW-07). Jede Klasse hat ihren eigenen Speicher je Quelle
+    (m_wan_ping_v4/_v6, m_ike_bek_erst_v4 und m_ike_bek_v4, m_ike_v4,
+    m_wan_mgmt_v4/_v6; Ablauf 60 s ohne Paket; Groessen fuer IKE
+    Abschnitt 3a, sonst je 65.536 Schluessel). WireGuard ist keine
+    Klasse der Firewall mehr (v1.6).
     Eine Flut an einem Port verbraucht so nur Speicher und Deckel ihrer
     Klasse.
-  - Je Quelladresse: IW-06 (a) laesst Initiationen und IW-07 neue Flows
-    nur durch, solange die Quelle unter ihrer Grenze liegt (Settings
-    vpn_fw_wan_new_rate_per_sec und _burst, fuer beide dieselben Werte;
-    fuer IKE gelten die Grenzen von ike_in, fuer Echo
+  - Je Quelladresse: IW-07 laesst neue Flows nur durch, solange die
+    Quelle unter ihrer Grenze liegt (Settings vpn_fw_wan_new_rate_per_sec
+    und _burst; vpn_fw_wan_new_global_* liest der Renderer seit v1.6
+    nicht mehr, Wegfall im Katalog: ANF-FW-04; fuer IKE gelten die
+    Grenzen von ike_in, fuer Echo
     vpn_fw_wan_ping_rate_per_sec). Ist ein Zaehlerspeicher voll, wird
     verworfen (DEC-FW-15; Annahme E-FW-17 a).
-  - Gesamtdeckel (neu gefasst in v1.4, F-G026-02, und v1.5): IW-06 (a)
-    nach vpn_fw_wan_new_global_*; IW-01 (Echo) 50 je Sekunde, Spitze
-    100, und IW-07 (Notzugang) 20 je Sekunde, Spitze 40, beide fest
-    (DEC-FW-15, FW-46); fuer IKE die Budgets von ike_in; IN-02 (c) ist
-    auf 10 je Sekunde begrenzt. Ohne Gesamtdeckel sind IW-03 (ESP),
-    IW-04 (L2TP) und IW-06 (b) (Daten von WireGuard); keine von ihnen
-    nimmt verfolgte Flows an (F-G027-05).
+  - Gesamtdeckel (neu gefasst in v1.4, F-G026-02, v1.5 und v1.6):
+    IW-01 (Echo) 50 je Sekunde, Spitze 100, und IW-07 (Notzugang) 20 je
+    Sekunde, Spitze 40, beide fest (DEC-FW-15, FW-46); fuer IKE die
+    Budgets von ike_in; IN-02 (c) ist auf 10 je Sekunde begrenzt. Ohne
+    Gesamtdeckel sind IW-03 (ESP), IW-04 (L2TP) und IW-06 (WireGuard);
+    keine von ihnen nimmt verfolgte Flows an (F-G027-05).
   - CONNTRACK (neu gefasst in v1.5, BF-0168): v1.4 rechnete je Regel
     "Rate x 30 s + Spitze" (194.545 Eintraege, hoechstens 40 % von
     vpn_fw_conntrack_max; R-e, ANF-FW-16). Das war keine Obergrenze:
@@ -173,9 +181,18 @@ ZWECK:
     den letzten 7 Tagen von derselben Adresse verbunden haben, verbinden
     weiter - sie teilen mit unbekannten Quellen weder Budget noch
     Speicher (Abschnitt 3a). Waehrend der Flut scheitern nur Kunden mit
-    neuer oder geaenderter Adresse; eine Flut auf den WireGuard-Port
-    trifft nur WireGuard. Wer die Adressen vieler bekannter Kunden
-    faelscht, belegt deren Klasse.
+    neuer oder geaenderter Adresse. Eine Flut auf den WireGuard-Port
+    trifft keine Grenze der Firewall; WireGuard verlangt dann Cookies,
+    die gefaelschte Quellen nicht erhalten, und laufende wie neue Tunnel
+    echter Peers verbinden (seit v1.6, F-G028-02; Annahme E-FW-17 e).
+    Echte Adressen erhalten Cookies; ihre Handshakes begrenzt WireGuard
+    unter Last je Adresse (IPv6 je /64). Ab wie vielen echten Adressen
+    sich die Erneuerung laufender Tunnel verzoegert, misst T-FW-98. Eine
+    Flut so vieler echter Adressen, dass sie die Rechenleistung von
+    WireGuard bindet, wehrt - wie eine, die die Leitung fuellt - nur der
+    Anbieter ab (ergaenzt in v1.6).
+    Wer die Adressen vieler bekannter Kunden faelscht, belegt deren
+    Klasse.
   - NACH boot UND recover ist ipsec_bekannt leer (BASE-050_030 Abschnitt
     4a): Bis zu ihrer ersten L2TP-Nachricht gelten alle Kunden als
     unbekannt. Ohne Flut bauen 1.000 Kunden im Budget der unbekannten
@@ -199,16 +216,25 @@ ZWECK:
     solchen Flut, endet die Sitzung spaetestens mit ihrer ESP-SA, und
     der Kunde verbindet nach der Flut neu. Rund 100 solcher Adressen
     fuellen zudem in zwei Minuten die Speicher der Anfragen nach neuen
-    Sitzungen (BASE-050_020 Abschnitt 3b). Gegenmittel ist die Sperre der
-    Adressen ueber banned (PR-08 steht vor PR-10; MOD-005, ANF-FW-07).
-    Die unbekannten Quellen trifft das nicht.
+    Sitzungen (BASE-050_020 Abschnitt 3b). Die uebrigen Nachrichten
+    bekannter Quellen haben keine Summe: viele solcher Adressen
+    belasten strongSwan mit je bis zu 10 Nachrichten je Sekunde (T-FW-92
+    misst die Last). Gegenmittel ist die Sperre der Adressen ueber
+    banned (PR-08 steht vor PR-10; MOD-005, ANF-FW-07); dafuer muss
+    MOD-005 die Adressen erkennen - die Firewall zaehlt nicht je Quelle,
+    und die WAN-Kennzeichen sind im Vorschlag aus (ergaenzt in v1.6,
+    F-G028-05 e). Ein Filter beim Anbieter unterscheidet einige hundert
+    echte Adressen nicht von Kunden; wirksam waeren Zertifikate statt des
+    oeffentlichen PSK (BM-0039) oder ein kleineres Budget. Die
+    unbekannten Quellen trifft das nicht.
   - Eine Flut, die die Leitung selbst fuellt, wehrt nur der Anbieter ab.
     Das verbleibende Restrisiko fuer neue L2TP-Verbindungen traegt der
     Betreiber (BM-0042; BASE-030_060 Abschnitt 5c; die Beschreibung dort
     gleicht BASE-030 an, ANF-FW-14 a). Die Folge fuer laufende
-    Sitzungen beim Neuaufbau ihrer IKE-SA und der Neuaufbau nach boot
-    und recover waehrend einer Flut sind ihm vorgelegt (OP-FW-01,
-    BASE-050_INDEX Abschnitt 9; neu in v1.5).
+    Sitzungen beim Neuaufbau ihrer IKE-SA und den Neuaufbau nach boot
+    und recover waehrend einer Flut traegt er ebenfalls (BM-0045;
+    OP-FW-01, BASE-050_INDEX Abschnitt 9; neu in v1.5, entschieden am
+    2026-12-12).
   - Eine Flut an mgmt_port mit gefaelschten Quellen belegt Speicher und
     Deckel des Notzugangs; ein Handshake des Betreibers kann dann
     scheitern, und es bleibt die Konsole des Hosters (Abschnitt 6.7).
@@ -218,8 +244,8 @@ ZWECK:
   - Mehrere Clients hinter einer gemeinsamen oeffentlichen Adresse teilen
     sich die Grenze je Quelle; der Vorschlag ist dafuer bemessen.
   - Die Dienste haben eigene Schutzmechanismen, die bestehen bleiben:
-    WireGuard-Cookies unter Last; strongSwan-Grenzen fuer halboffene
-    IKE-SAs (ANF-FW-02).
+    WireGuard-Cookies unter Last (seit v1.6 allein, E-FW-17 e);
+    strongSwan-Grenzen fuer halboffene IKE-SAs (ANF-FW-02).
 
   ABNAHMEBEZUG: B063 9.1 DoD-1..3 -> T-FW-21..23.
 
