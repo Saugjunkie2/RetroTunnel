@@ -322,7 +322,10 @@ ZWECK:
           (Cursorwerte und Epoche), mit Tagesreihe.
     ES-4  Die Datei wird erst NACH dem Commit geloescht. Der Cursor einer
           Connection wird nicht genullt (A4 a, Generationswechsel),
-          solange ein Einzel-Snapshot von ihr im Spool liegt.
+          solange ein noch zaehlender Einzel-Snapshot von ihr im Spool
+          liegt - nicht gebucht und nicht beiseite gelegt (NICHT
+          BUCHBARE DATEIEN, unten; BASE-040_030 A4 0; praezisiert in
+          v1.7, F-G024-03).
     ES-5  Fehlt die Connection-Zeile inzwischen, wird der Snapshot mit
           Ereignis verworfen; es gibt nichts mehr zu buchen.
 
@@ -358,25 +361,35 @@ ZWECK:
     der Treiber keinen Peer ein (BASE-040_030 A1a). v1.5 loeste den
     Wechsel einmal je Abweichung aus; scheiterte er, blieb er aus.
 
-  NICHT BUCHBARE DATEIEN (neu in v1.6; F-G023-01): Laesst sich ein
-  Snapshot - Gesamt oder Einzel - nicht lesen oder nicht auswerten
-  (Lesefehler, Format unbekannt, Inhalt unvollstaendig), versucht der
-  Nachbucher es nach 1 s ein zweites Mal und verschiebt die Datei dann
-  nach /var/lib/vpn-accounting/wg-snapshot/beiseite/ (root 0700; nicht
-  geloescht, fuer die Klaerung von Hand): Ereignisse
-  WG_SNAPSHOT_SET_ASIDE (ALERT) und WG_ACCOUNTING_LOSS. Eine beiseite
-  gelegte Datei zaehlt fuer keine Regel mehr (BASE-040_030 A1a und A4 0,
-  ES-4). Ein Fehler der Datenbank ist kein Dateifehler: Die Datei bleibt,
-  es gilt der Grace-Automat. Laesst sich eine Datei nach dem Commit ihrer
-  Buchung nicht loeschen, wird sie ebenso beiseite gelegt. Scheitert auch
-  das Verschieben (etwa ein nur lesbares Dateisystem), meldet der
-  Nachbucher CRITICAL WG_SPOOL_BLOCKED; die Datei gilt dann als
-  erledigt, sobald ihre Buchung committet ist: Ein Gesamt-Snapshot
-  gehoert nach dem Wechsel zu einer abgeschlossenen Generation, ein
-  Einzel-Snapshot nach A4 a zu einer abgeschlossenen Epoche (ES-1) -
-  beide werden danach nur noch verworfen, nie doppelt gebucht, und sie
-  sperren nichts. Dateien in beiseite/ loescht der Controller nach 30
-  Tagen; sie zaehlen gegen SPOOL_HARD_MAX_BYTES (ANF-WT-21).
+  NICHT BUCHBARE DATEIEN (neu in v1.6; F-G023-01; ergaenzt in v1.7,
+  F-G024-10): Laesst sich ein Snapshot - Gesamt oder Einzel - nicht
+  lesen oder nicht auswerten (Lesefehler, Format unbekannt, Inhalt
+  unvollstaendig), versucht der Nachbucher es nach 1 s ein zweites Mal
+  und verschiebt die Datei dann nach
+  /var/lib/vpn-accounting/wg-snapshot/beiseite/ (root 0700; nicht
+  geloescht): Ereignisse WG_SNAPSHOT_SET_ASIDE (ALERT) und
+  WG_ACCOUNTING_LOSS. Eine beiseite gelegte Datei zaehlt fuer keine Regel
+  mehr (BASE-040_030 A1a und A4 0, ES-4). Ein Fehler der Datenbank ist
+  kein Dateifehler: Die Datei bleibt, es gilt der Grace-Automat. Laesst
+  sich eine Datei nach dem Commit ihrer Buchung nicht loeschen, wird sie
+  ebenso beiseite gelegt - mit WG_SNAPSHOT_SET_ASIDE, ohne
+  WG_ACCOUNTING_LOSS, denn es ging nichts verloren. Scheitert auch das
+  Verschieben (etwa ein nur lesbares Dateisystem), meldet der Nachbucher
+  CRITICAL WG_SPOOL_BLOCKED (je Datei hoechstens einmal je Stunde) und
+  traegt die Datei in die Liste /run/retrotunnel/wg/snapshot-ignoriert
+  ein (root 0600; ueberlebt einen Neustart des Controllers). Eine
+  gebuchte Datei gilt dann als erledigt - ein Gesamt-Snapshot gehoert
+  nach dem Wechsel zu einer abgeschlossenen Generation, ein
+  Einzel-Snapshot nach A4 a zu einer abgeschlossenen Epoche (ES-1) -,
+  eine nicht buchbare zaehlt wie beiseite gelegt; keine sperrt etwas,
+  keine wird doppelt gebucht. Dateien in beiseite/ loescht der
+  Controller nach 30 Tagen; sie zaehlen gegen SPOOL_HARD_MAX_BYTES
+  (ANF-WT-21).
+  KLAERUNG VON HAND: Eine beiseite gelegte Datei bucht niemand
+  automatisch nach. Legt root sie zurueck, wird sie als abgeschlossene
+  Generation bzw. Epoche verworfen, nie doppelt gebucht. Einen Verlust
+  auszugleichen ist eine Handlung des Betreibers ausserhalb dieses
+  Moduls (Verbrauch: BASE-070).
 
   START-AKTION (DB stabil):
     T1  systemctl start --no-block awg-quick@awg0 (Gating gegen nftables
@@ -469,7 +482,11 @@ ZWECK:
   Start-Zeitlimit und Abbruch); danach laesst das Startlimit fuenf
   Neustarts zu, je hoechstens 43 s - 215 s -; dann startet OnFailure
   vpn-wg-failclosed (Marker und Alarm vorweg, Stop ohne Warten;
-  TimeoutStartSec 30 s): zusammen hoechstens etwa 285 s. v1.5 nannte
+  TimeoutStartSec 30 s): zusammen hoechstens etwa 285 s. Zaehlt das
+  Startlimit den ersten Start mit (Annahme E-WT-08 b), sind es nach der
+  ersten Instanz nur vier Neustarts; 285 s ist dann eine obere Schranke.
+  Je Ende kommt die Laufzeit von ExecStopPost hinzu, Bruchteile einer
+  Sekunde (neu in v1.7; F-G024-11). v1.5 nannte
   etwa 250 s und zaehlte die erste Instanz nicht; v1.4 rechnete fuer alle
   Faelle mit dem Watchdog (ein Haengen vor READY endete ueber
   TimeoutStopSec 30 s, zusammen etwa 345 s). Ist die Grenze der
@@ -497,7 +514,15 @@ ZWECK:
       seiner Dauer startet er vpn-wg-failclosed.service: Marker,
       CRITICAL-Ereignis WG_HALT_LIMIT, Stop von awg0 (BASE-040_020
       Abschnitt 6). Den Wiederanlauf fuehrt der Controller nach seinem
-      naechsten Start wie aus GESTOPPT (Abschnitt 5).
+      naechsten Start wie aus GESTOPPT (Abschnitt 5). Der Zeitgeber
+      laeuft auf die Sekunde genau (AccuracySec 1 s) und wird nach
+      Ablauf oder Fehler entladen, so bleibt sein Name frei (Annahme
+      E-WT-08 d; neu in v1.7, F-G024-02).
+    HERUNTERFAHREN DES SERVERS (neu in v1.7; F-G024-01): Meldet systemd
+      "stopping" (systemctl is-system-running), endet vpn-wg-haltgrenze
+      ohne Wirkung mit 0 - kein Zeitgeber, kein Alarm, kein Marker. awg0
+      faehrt ohnehin herunter; nach dem Boot gilt KALTSTART (Abschnitt
+      3). Jedes andere Ende stellt den Zeitgeber wie beschrieben.
     DAUER: grenze aus grace.state, im Zustand STOERUNG abzueglich der
       Stoerzeit nach der pessimistischen Regel (g und die Zeit seit
       geschrieben_um; Abschnitt 3), mindestens 0 - eine laufende Stoerung
